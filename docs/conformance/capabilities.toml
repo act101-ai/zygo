@@ -493,3 +493,63 @@ client = "opencode"
 criterion = "A-1.4"
 reason = "OpenCode has no key-helper command: it reads the session token through the {file:} reference in provider.zygo.options.apiKey (base spec 8.7, POC1), so no key-helper command runs in any shell; a core criterion cannot be n/a"
 approved = "operator 2026-11-25, docs/specs/2026-11-25-client-model-design.md K-D18"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-1.1"
+reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid relaying AGY model traffic through a zygo proxy."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-1.2"
+reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid third-party use of AGY OAuth tokens, so no key helper or session token exists."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-1.3"
+reason = "Local-only native client only; AGY keeps its native login and Google model host under terms 6(a)/6(b)."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-1.4"
+reason = "Local-only native client only; AGY has no key-helper command and retains its native authentication."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-2.1"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Session."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-2.2"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Agent-Version."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-2.3"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Repo."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-2.4"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Work."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-5.3"
+reason = "Precedence of user-wide AGY hooks, MCP, or plugins merging with per-session --add-dir bundles is not yet exhaustively probed."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+
+[[bar_exception]]
+client = "agy"
+criterion = "A-8.2"
+reason = "Subagent zygo-<role> mechanics text delivery is unavailable on local-only AGY; AGY does not deliver zygo-owned role declarations."
+approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"

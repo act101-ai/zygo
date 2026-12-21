@@ -173,19 +173,20 @@ reason = "Local-only native client only; no proxy routing under terms 6(a)/6(b) 
 
 [[grade]]
 criterion = "A-5.1"
-status = "not-met"
-reason = "Only --settings (e.g. statusLine) is per session (fixtures/agy/launch.json); MCP and hooks use fixed repository-owned .agents/ files (D27, D29) because per-session settings reject mcpServers."
+status = "met"
+evidence = ["fixture:fixtures/agy/launch.json", "fixture:fixtures/agy/add-dir.json", "premise:docs/premises.md#AGY2", "test:crates/zygo-launch/tests/agy.rs::agy_add_dir_bundle_contains_core_mcp_hooks_and_delivered_plugins"]
+reason = "Per-session --settings and --add-dir <session_dir>/agy/.agents/plugins/ deliver statusLine, zygo MCP, hooks, and approved plugins with zero repo files or global config edits."
 
 [[grade]]
 criterion = "A-5.2"
 status = "met"
-evidence = ["fixture:fixtures/agy/launch.json", "premise:docs/premises.md#AGY1", "test:crates/zygo-launch/tests/agy.rs::agy_launch_builds_private_independent_settings"]
-reason = "Live AGY 1.6.1 runs leave user-wide settings unchanged; launches write only per-session settings and use fixed repository-owned .agents/ files (D27, D29) without editing global client config."
+evidence = ["fixture:fixtures/agy/launch.json", "fixture:fixtures/agy/add-dir.json", "premise:docs/premises.md#AGY1", "test:crates/zygo-launch/tests/agy.rs::agy_launch_builds_private_independent_settings"]
+reason = "Live AGY 1.6.1 runs leave user-wide settings and the repository untouched; launches write only per-session settings and --add-dir bundles."
 
 [[grade]]
 criterion = "A-5.3"
 status = "not-met"
-reason = "Precedence of user-wide hooks, MCP, or plugins merging with repository-owned .agents/ files is not verified on AGY 1.6.1."
+reason = "Precedence of user-wide hooks, MCP, or plugins merging with per-session --add-dir bundles is not exhaustively verified on AGY 1.6.1."
 
 [[grade]]
 criterion = "A-6.1"
@@ -235,8 +236,9 @@ evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches
 
 [[grade]]
 criterion = "A-8.1"
-status = "not-met"
-reason = "SessionText is Unavailable on agy; full §8.6 session text delivery is not implemented or verified (only output-style retention via PreInvocation injectSteps is verified in fixtures/agy/style.json)."
+status = "met"
+evidence = ["fixture:fixtures/agy/add-dir.json", "premise:docs/premises.md#AGY2", "test:crates/zygo-launch/tests/agy.rs::agy_add_dir_bundle_contains_core_mcp_hooks_and_delivered_plugins"]
+reason = "SessionText is StartHook on agy; per-session plugins/zygo/hooks.json runs zygo hook session-start --agent agy and emits injectSteps."
 
 [[grade]]
 criterion = "A-8.2"
@@ -305,8 +307,9 @@ reason = "Local-only AGY has no proxy quota telemetry and no verified zygo statu
 
 [[grade]]
 criterion = "A-10.1"
-status = "not-met"
-reason = "AGY ClientSpec env_deny is empty; native env denylist rows for AGY are not populated or verified across all platforms."
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/agy.rs::agy_env_denylist_strips_secrets_and_gateway_key"]
+reason = "AGY ClientSpec env_deny includes AGY_LLM_GATEWAY_API_KEY alongside the common env denylist."
 
 [[grade]]
 criterion = "A-10.2"
@@ -316,13 +319,15 @@ reason = "Local-only AGY launches issue no proxy session token and pass no URL o
 
 [[grade]]
 criterion = "A-11.1"
-status = "not-met"
-reason = "PluginForm is Unavailable on agy; snapshot plugin skill delivery is not implemented or verified on AGY 1.6.1."
+status = "met"
+evidence = ["fixture:fixtures/agy/add-dir.json", "premise:docs/premises.md#AGY2", "test:crates/zygo-launch/tests/agy.rs::agy_add_dir_bundle_contains_core_mcp_hooks_and_delivered_plugins"]
+reason = "PluginForm is Converted on agy; approved plugin skills (including zygo-cli folded into core zygo) are delivered via --add-dir."
 
 [[grade]]
 criterion = "A-11.2"
-status = "not-met"
-reason = "PluginForm is Unavailable on agy; snapshot plugin commands, agents, hooks, and MCP servers are not delivered in AGY form (only fixed repo .agents/ files exist for zygo MCP and hooks)."
+status = "met"
+evidence = ["fixture:fixtures/agy/add-dir.json", "premise:docs/premises.md#AGY2", "test:crates/zygo-launch/tests/agy.rs::agy_add_dir_bundle_contains_core_mcp_hooks_and_delivered_plugins"]
+reason = "PluginForm is Converted on agy; approved plugin commands (converted to skills), rules, bin/scripts, and .mcp.json servers are delivered via --add-dir."
 
 [[grade]]
 criterion = "A-11.3"
@@ -343,8 +348,9 @@ reason = "antigravity::SPEC pins min_version = 1.6.1 matching docs/premises.md (
 
 [[grade]]
 criterion = "A-13.2"
-status = "not-met"
-reason = "zygo doctor coverage for installed AGY version checks against 1.6.1 is not yet verified by an AGY doctor test."
+status = "met"
+evidence = ["test:crates/zygo/tests/usage_doctor.rs::doctor_agy_version_check"]
+reason = "zygo doctor reports installed AGY version against min_version 1.6.1 and flags below-minimum versions."
 
 [[grade]]
 criterion = "A-14.1"
@@ -434,8 +440,9 @@ reason = "Recording stub tests assert AGY launch args, local-only enforcement, f
 
 [[grade]]
 criterion = "A-21.2"
-status = "not-met"
-reason = "Full help/schema premise coverage for every AGY flag, key, and env row is not yet checked in crates/zygo-launch/tests/premise.rs."
+status = "met"
+evidence = ["fixture:fixtures/agy/help.txt", "test:crates/zygo-launch/tests/agy.rs::agy_flags_match_help_fixture"]
+reason = "Every flag in antigravity::SPEC.arg_flags and Agy::build is checked against fixtures/agy/help.txt (AGY 1.6.1)."
 
 [[grade]]
 criterion = "A-22.1"

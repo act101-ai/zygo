@@ -75,7 +75,7 @@ fn agy_mail_unverified_behaviors_are_not_mapped() {
         (spec.hook_output)(&HookReply::Block { reason: turn["first_stop"]["reason"].as_str().unwrap(), suppress_prompt: false }),
         serde_json::json!({"decision": "continue", "reason": turn["first_stop"]["reason"]})
     );
-    assert_eq!((spec.hook_output)(&HookReply::Deny { reason: "x" }), serde_json::Value::Null);
+    assert_eq!((spec.hook_output)(&HookReply::Deny { reason: "x" }), serde_json::json!({"decision": "deny", "reason": "x"}));
 
     let root = tempfile::tempdir().unwrap();
     let ctx = context(root.path(), "mail");
@@ -89,9 +89,148 @@ fn agy_mail_unverified_behaviors_are_not_mapped() {
 }
 
 #[test]
-fn agy_callbacks_repository_registration_schema() {
-    let registration: serde_json::Value = serde_json::from_str(include_str!("../../../.agents/mcp_config.json")).unwrap();
-    assert_eq!(registration, serde_json::json!({"mcpServers": {"zygo": {"command": "zygo", "args": ["mcp", "--agent", "agy"]}}}));
+fn agy_add_dir_bundle_contains_core_mcp_hooks_and_delivered_plugins() {
+    use std::time::{Duration, Instant};
+    use zygo_plugins::select::PluginId;
+    use zygo_plugins::snapshot::{Delivered, DeliveredPlugin};
+    use zygo_plugins::store;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut ctx = context(root.path(), "bundle");
+    ctx.yolo = true;
+    let deadline = Instant::now() + Duration::from_secs(60);
+
+    let put = |mk: &str, name: &str, version: &str, files: &[(&str, &str)]| {
+        let src = tempfile::tempdir().unwrap();
+        let manifest = format!(r#"{{"name":"{name}","version":"{version}"}}"#);
+        let mut all: Vec<(&str, String)> = files.iter().map(|(r, c)| (*r, c.to_string())).collect();
+        all.push((".claude-plugin/plugin.json", manifest));
+        for (rel, text) in &all {
+            let p = rel.split('/').fold(src.path().to_path_buf(), |p, s| p.join(s));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let copied: Vec<String> = all.iter().map(|(r, _)| r.to_string()).collect();
+        let staged = store::stage(&ctx.paths.plugin_store, mk, src.path(), &copied, &Default::default(), deadline).unwrap();
+        store::swap_in(&ctx.paths.plugin_store, &staged).unwrap();
+        DeliveredPlugin {
+            id: PluginId { marketplace: mk.into(), plugin: name.into() },
+            dir: store::entry_dir(&ctx.paths.plugin_store, &staged.entry),
+            entry: staged.entry,
+        }
+    };
+
+    // 1. Client plugin zygo:zygo folds its skills into the core `zygo` plugin dir (no duplicate "name": "zygo").
+    let core_p = put(
+        "zygo",
+        "zygo",
+        "1.3.1",
+        &[
+            ("skills/cli/SKILL.md", "---\nname: cli\ndescription: CLI skill\n---\nBody.\n"),
+            ("commands/ignored.md", "---\ndescription: Skip\n---\nIgnored.\n"),
+        ],
+    );
+    // 2. External/content plugin with skill, command (converted to skill), rule, and .mcp.json.
+    let ext_p = put(
+        "team",
+        "demo",
+        "2.0.0",
+        &[
+            ("skills/help/SKILL.md", "---\nname: help\ndescription: Help skill\n---\nHelp.\n"),
+            ("commands/check.md", "---\ndescription: Check cmd\n---\nRun check.\n"),
+            ("scripts/run.sh", "#!/bin/sh\necho ok\n"),
+            (".mcp.json", r#"{"mcpServers":{"svc":{"url":"https://example.invalid/mcp"}}}"#),
+        ],
+    );
+    let delivered = Delivered {
+        plugins: vec![core_p, ext_p],
+        lines: vec![],
+        details: vec![],
+        choice: None,
+        lock: store::lock_until(&ctx.paths.plugin_store, false, deadline).unwrap().unwrap(),
+    };
+    ctx.plugins = PluginValue::new(delivered);
+
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("/usr/local/bin/zygo"));
+    let child = adapter.build(&ctx).unwrap();
+    assert_eq!(child.args[0], "--settings");
+    assert_eq!(child.args[2], "--add-dir");
+    assert!(child.args.contains(&"--dangerously-skip-permissions".to_string()));
+
+    let plugins_dir = PathBuf::from(&child.args[3]).join(".agents/plugins");
+    assert!(!plugins_dir.join("zygo-plugin-zygo-zygo").exists(), "zygo:zygo must fold into core zygo plugin");
+
+    let core = plugins_dir.join("zygo");
+    let core_manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(core.join("plugin.json")).unwrap()).unwrap();
+    assert_eq!(core_manifest["name"], "zygo");
+    assert!(core_manifest["version"].as_str().is_some());
+    assert!(core.join("skills/zygo-cli/SKILL.md").exists());
+    assert!(!core.join("skills/zygo-ignored/SKILL.md").exists());
+
+    let core_mcp: serde_json::Value = serde_json::from_slice(&std::fs::read(core.join("mcp_config.json")).unwrap()).unwrap();
+    assert_eq!(core_mcp["mcpServers"]["zygo"]["command"], "/usr/local/bin/zygo");
+    assert_eq!(core_mcp["mcpServers"]["zygo"]["args"], serde_json::json!(["mcp", "--agent", "agy"]));
+    assert_eq!(core_mcp["mcpServers"]["zygo"]["env"]["ZYGO_AGENT"], "agy");
+    assert_eq!(core_mcp["mcpServers"]["zygo"]["env"]["ZYGO_SESSION_DIR"], zygo_core::paths::plain(&ctx.session_dir.root).to_string_lossy().as_ref());
+
+    let core_hooks: serde_json::Value = serde_json::from_slice(&std::fs::read(core.join("hooks.json")).unwrap()).unwrap();
+    for event in ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"] {
+        assert!(core_hooks["zygo"].get(event).is_some(), "missing hook {event}");
+    }
+
+    let demo = plugins_dir.join("zygo-plugin-team-demo");
+    let demo_manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(demo.join("plugin.json")).unwrap()).unwrap();
+    assert_eq!(demo_manifest["name"], "demo");
+    assert_eq!(demo_manifest["version"], "2.0.0");
+    assert!(demo.join("skills/demo-help/SKILL.md").exists());
+    assert!(demo.join("skills/demo-check/SKILL.md").exists());
+    assert!(demo.join("scripts/run.sh").exists());
+    let demo_mcp: serde_json::Value = serde_json::from_slice(&std::fs::read(demo.join("mcp_config.json")).unwrap()).unwrap();
+    assert_eq!(demo_mcp["mcpServers"]["demo-svc"]["url"], "https://example.invalid/mcp");
+}
+
+#[test]
+fn agy_env_denylist_strips_secrets_and_gateway_key() {
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "env");
+    let agent: Agent = "agy".parse().unwrap();
+    assert!(agent.spec().env_deny.contains(&"AGY_LLM_GATEWAY_API_KEY"));
+    let parent = Env(vec![
+        ("PATH".into(), "/usr/bin".into()),
+        ("ANTHROPIC_API_KEY".into(), "secret-1".into()),
+        ("AGY_LLM_GATEWAY_API_KEY".into(), "secret-2".into()),
+    ]);
+    let (rows, _) = zygo_launch::env::child_env(&parent, &ctx.cfg, agent.spec(), &[]);
+    let keys: Vec<_> = rows.0.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+    assert!(keys.contains(&"PATH".to_string()), "{keys:?}");
+    assert!(!keys.contains(&"ANTHROPIC_API_KEY".to_string()), "{keys:?}");
+    assert!(!keys.contains(&"AGY_LLM_GATEWAY_API_KEY".to_string()), "{keys:?}");
+}
+
+#[test]
+fn agy_flags_match_help_fixture() {
+    let help = include_str!("../../../fixtures/agy/help.txt");
+    let spec = "agy".parse::<Agent>().unwrap().spec();
+    for flag in spec.arg_flags {
+        for name in flag.names {
+            assert!(
+                help.lines().any(|line| {
+                    let trimmed = line.trim_start();
+                    trimmed == *name || trimmed.starts_with(&format!("{name} "))
+                }),
+                "flag {name} missing from fixtures/agy/help.txt"
+            );
+        }
+    }
+    for built in ["--settings", "--add-dir", "--dangerously-skip-permissions", "--conversation"] {
+        assert!(
+            help.lines().any(|line| {
+                let trimmed = line.trim_start();
+                trimmed == built || trimmed.starts_with(&format!("{built} "))
+            }),
+            "built flag {built} missing from fixtures/agy/help.txt"
+        );
+    }
 }
 
 #[test]
@@ -169,7 +308,6 @@ fn recording_launch(rig: &harness::Rig, tweak: impl FnOnce(&mut zygo_launch::Lau
     std::fs::copy(env!("CARGO_BIN_EXE_stub-agent"), rig.bin.join(format!("agy{}", std::env::consts::EXE_SUFFIX))).unwrap();
     let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), rig.zygo.clone());
     harness::launch(rig, adapter.as_ref(), "1.6.1", |opts| {
-        opts.env.0.push(("ZYGO_PREVIEW_CLIENT".into(), "agy".into()));
         tweak(opts);
     })
 }
@@ -182,8 +320,9 @@ fn agy_launch_recording_fresh_and_resume() {
     let fresh = recording_launch(&rig, |opts| opts.args = vec!["--model".into(), "native".into()]);
     assert_eq!(fresh.code, 0, "{}", fresh.stderr);
     assert!(fresh.outcome.spawned);
-    assert_eq!(&fresh.cap.argv[2..], ["--model", "native"]);
     assert_eq!(fresh.cap.argv[0], "--settings");
+    assert_eq!(fresh.cap.argv[2], "--add-dir");
+    assert_eq!(&fresh.cap.argv[4..], ["--model", "native"]);
     assert_eq!(fresh.cap.settings["statusLine"]["enabled"], true);
     assert!(!fresh.cap.settings.to_string().contains("token"));
     assert!(!fresh.cap.settings.to_string().contains("127.0.0.1"));
@@ -203,7 +342,9 @@ fn agy_launch_recording_fresh_and_resume() {
     });
     assert_eq!(resumed.code, 0, "{}", resumed.stderr);
     assert!(resumed.outcome.spawned);
-    assert_eq!(&resumed.cap.argv[2..], ["--conversation", id, "--model", "native"]);
+    assert_eq!(resumed.cap.argv[0], "--settings");
+    assert_eq!(resumed.cap.argv[2], "--add-dir");
+    assert_eq!(&resumed.cap.argv[4..], ["--conversation", id, "--model", "native"]);
     let resumed_settings = PathBuf::from(&resumed.cap.argv[1]);
     assert_ne!(first_settings, resumed_settings);
     assert_eq!(resumed.cap.session.get("agy-identity").map(String::as_str), Some(id));
@@ -268,7 +409,8 @@ fn agy_launch_builds_private_independent_settings() {
     let one = adapter.build(&a).unwrap();
     let two = adapter.build(&b).unwrap();
     assert_ne!(one.args[1], two.args[1]);
-    assert_eq!(&one.args[2..], ["--model", "native"]);
+    assert_eq!(one.args[2], "--add-dir");
+    assert_eq!(&one.args[4..], ["--model", "native"]);
     let content = std::fs::read(&one.args[1]).unwrap();
     let settings: serde_json::Value = serde_json::from_slice(&content).unwrap();
     assert_eq!(settings["statusLine"]["type"], "command");
@@ -365,7 +507,8 @@ fn agy_launch_merges_explicit_settings_and_replaces_status_line() {
     let mut ctx = context(root.path(), "a");
     ctx.args = vec!["--settings".into(), settings.to_string_lossy().into_owned(), "--model".into(), "native".into()];
     let child = adapter.build(&ctx).unwrap();
-    assert_eq!(&child.args[2..], ["--model", "native"]);
+    assert_eq!(child.args[2], "--add-dir");
+    assert_eq!(&child.args[4..], ["--model", "native"]);
     let merged: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
     assert_eq!(merged["notifications"], false);
     assert_eq!(merged["statusLine"]["enabled"], true);
@@ -404,11 +547,7 @@ fn agy_launch_resolves_transport_before_server_contact() {
         let root = tempfile::tempdir().unwrap();
         let ctx = context(root.path(), "setup");
         std::fs::write(&ctx.paths.config_file, config).unwrap();
-        let mut opts = LaunchOpts::new(
-            Env(vec![("PATH".into(), root.path().as_os_str().into()), ("ZYGO_PREVIEW_CLIENT".into(), "agy".into())]),
-            root.path().into(),
-            ctx.paths.clone(),
-        );
+        let mut opts = LaunchOpts::new(Env(vec![("PATH".into(), root.path().as_os_str().into())]), root.path().into(), ctx.paths.clone());
         let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
         builtin.remove("marketplace");
         opts.builtin = Some(builtin);
@@ -685,7 +824,7 @@ fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
         deadline,
         work_size: None,
     });
-    assert!(off.value.is_none());
+    assert!(off.value.get::<zygo_plugins::snapshot::Delivered>().is_some_and(|d| d.plugins.is_empty()));
     assert!(off.value.resolved_style().is_none());
     assert!(off.lines.is_empty());
     assert!(!off.navigation);
@@ -702,7 +841,7 @@ fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
         deadline,
         work_size: None,
     });
-    assert!(missing.value.is_none());
+    assert!(missing.value.get::<zygo_plugins::snapshot::Delivered>().is_some_and(|d| d.plugins.is_empty()));
     assert!(missing.value.resolved_style().is_none());
     assert!(!missing.navigation);
     assert!(missing.navigation_plugin.is_none());

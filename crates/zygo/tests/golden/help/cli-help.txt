@@ -5,6 +5,7 @@ Usage: zygo <COMMAND>
 Commands:
   claude        Launch Claude Code
   opencode      Launch OpenCode
+  agy           Launch Antigravity
   serve         Serve mode
   status        Mode, server, profile, work item, repo policy, session status
   doctor        Check agents, keys, server and plugins

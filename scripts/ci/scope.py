@@ -166,8 +166,6 @@ OUTSIDE_READS = (
 # conformance_reads() gives more alone inputs of zygo-core at run time. The whole manifest directory of each crate
 # is an alone input of that crate too (unit_inputs); it is not listed here.
 ALONE_READS = (
-    (".agents/hooks.json", ("zygo",)),
-    (".agents/mcp_config.json", ("zygo-launch",)),
     (".gitattributes", ("zygo-hooks",)),
     # MK-6: crates/zygo-config/tests/release_pin.rs reads the record MK-P1.json and the asset marketplace-pin.toml.
     ("fixtures/zygo-marketplace", ("zygo-config",)),

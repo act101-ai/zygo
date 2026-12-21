@@ -21,7 +21,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(a.min_version, "1.6.1");
     assert_eq!(a.max_version, None);
     assert_eq!(a.refuse_below, None);
-    assert!(!a.supported);
+    assert!(a.supported);
     assert!(!a.status_line);
     let c = "claude-code".parse::<Agent>().unwrap().spec();
     assert_eq!(c.id, "claude-code");
@@ -169,8 +169,7 @@ fn client_update_facts_match_the_pu_records() {
     for a in Agent::ALL {
         let s = a.spec();
         let path = root.join("fixtures").join(s.id).join("update/summary.txt");
-        if !s.supported && !path.exists() {
-            assert_eq!(s.release_source, None, "{}", s.id);
+        if s.release_source.is_none() && !path.exists() {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();

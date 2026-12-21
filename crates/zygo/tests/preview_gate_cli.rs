@@ -59,7 +59,7 @@ fn zygo_doctor_omits_an_unlisted_client() {
     assert!(checked > 0);
 }
 
-#[test] // K§6.2.7, K-D3: both shipped supported clients stay listed: in the help, not hidden, and in the doctor report
+#[test] // K§6.2.7, K-D3: shipped supported clients stay listed: in the help, not hidden, and in the doctor report
 fn both_shipped_clients_stay_listed() {
     let cmd = cli_command();
     for a in Agent::ALL {
@@ -72,7 +72,7 @@ fn both_shipped_clients_stay_listed() {
         }
     }
     let specs: Vec<&ClientSpec> = Agent::ALL.iter().map(|a| a.spec()).collect();
-    assert_eq!(agent_lines(&specs, &|_| Probe::NotFound), ["agent claude-code: not found", "agent opencode: not found"]);
+    assert_eq!(agent_lines(&specs, &|_| Probe::NotFound), ["agent agy: not found", "agent claude-code: not found", "agent opencode: not found"]);
 }
 
 #[test] // K§6.2.7: `member::run_wrapped` (the member wrapper that `ws run` calls) with the options of a saved launch and

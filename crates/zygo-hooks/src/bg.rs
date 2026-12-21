@@ -127,6 +127,9 @@ pub fn pre_tool(out: HookOutput, input: &HookInput, sd: &SessionDir, zygo: &Path
     let mut tin = input.tool_input.clone().unwrap_or(Value::Null);
     tin["command"] = Value::String(command);
     let reply = (input.agent.spec().hook_output)(&HookReply::Rewrite { input: &tin });
+    if reply.is_null() {
+        return out;
+    }
     match out {
         HookOutput::Json(Value::Object(mut m)) => {
             add_missing(&mut m, reply);

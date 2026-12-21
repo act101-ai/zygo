@@ -1539,7 +1539,10 @@ fn enlist_session_start_item_8_has_the_tail_of_the_client() {
         if i == 2 {
             let mut out = Vec::new();
             let res = session_start::run_member(&input, &f.dir, &f.paths, &missing, &mut out).unwrap();
-            assert!(matches!(res, HookOutput::None) && out.is_empty(), "{agent:?}: {res:?} {out:?}");
+            assert!(matches!(res, HookOutput::None), "{agent:?}: {res:?}");
+            let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            let text = v["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+            assert!(text.contains("Workspace mail:") && !text.contains(DIRECT_CC_TAIL) && !text.contains(DIRECT_OC_TAIL), "{agent:?}: {text}");
             continue;
         }
         let text = ss_text(&f, &input, &missing);

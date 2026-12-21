@@ -1,12 +1,25 @@
 //! Native Antigravity launch adapter.
+//!
+//! Delivers zygo's MCP server, hooks, and approved plugins per session via `--add-dir <session_dir>/agy`
+//! containing `.agents/plugins/`, with zero repository edits and zero global config edits.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, PluginDelivery, PluginRequest, PluginValue, Preflight};
+use serde_json::{json, Map, Value};
 use zygo_core::{Agent, Transport};
+use zygo_plugins::snapshot::{command_found, Delivered, DeliveredPlugin};
+use zygo_plugins::store;
+
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, PluginDelivery, PluginRequest, Preflight};
 
 pub use zygo_hooks::agy_style::{clear_session_style, pre_invocation_style_reply, style_marker, write_session_style, ID};
+
+const ROOT_VAR: &str = "${CLAUDE_PLUGIN_ROOT}";
+const BUNDLE_SUBDIR: &str = "agy";
+
+type Files = Vec<(String, Vec<u8>, bool)>;
 
 pub fn adapter(zygo: PathBuf) -> Box<dyn AgentAdapter> {
     Box::new(Agy { zygo })
@@ -14,6 +27,342 @@ pub fn adapter(zygo: PathBuf) -> Box<dyn AgentAdapter> {
 
 struct Agy {
     zygo: PathBuf,
+}
+
+fn plain_abs(path: &Path) -> String {
+    zygo_core::paths::plain(path).to_string_lossy().into_owned()
+}
+
+fn create_private_dir(path: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn write_bundle_file(dir: &Path, rel: &str, bytes: &[u8], exec: bool) -> anyhow::Result<PathBuf> {
+    let dest = rel.split('/').fold(dir.to_path_buf(), |p, s| p.join(s));
+    if let Some(parent) = dest.parent() {
+        create_private_dir(parent)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(if exec { 0o755 } else { 0o600 });
+    }
+    let mut file = options.open(&dest)?;
+    file.write_all(bytes)?;
+    #[cfg(unix)]
+    if exec {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(dest)
+}
+
+fn hook_prefix(zygo: &Path, session_root: &Path) -> String {
+    #[cfg(unix)]
+    {
+        let z = crate::client::claude_code::shell_quote(zygo);
+        let session = crate::client::claude_code::shell_quote(session_root);
+        format!("env ZYGO_SESSION_DIR={session} ZYGO_AGENT=agy {z}")
+    }
+    #[cfg(not(unix))]
+    {
+        let z = format!("\"{}\"", plain_abs(zygo).replace('"', "\\\""));
+        let session = format!("\"{}\"", plain_abs(session_root).replace('"', "\\\""));
+        format!("set ZYGO_SESSION_DIR={session}&& set ZYGO_AGENT=agy&& {z}")
+    }
+}
+
+fn write_core_plugin(plugins_dir: &Path, zygo: &Path, session_root: &Path) -> anyhow::Result<()> {
+    let core_dir = plugins_dir.join("zygo");
+    create_private_dir(&core_dir)?;
+    write_bundle_file(&core_dir, "plugin.json", &serde_json::to_vec(&json!({ "name": "zygo", "version": env!("CARGO_PKG_VERSION") }))?, false)?;
+    let mcp = json!({
+        "mcpServers": {
+            "zygo": {
+                "command": plain_abs(zygo),
+                "args": ["mcp", "--agent", "agy"],
+                "env": {
+                    "ZYGO_SESSION_DIR": plain_abs(session_root),
+                    "ZYGO_AGENT": "agy"
+                }
+            }
+        }
+    });
+    write_bundle_file(&core_dir, "mcp_config.json", &serde_json::to_vec_pretty(&mcp)?, false)?;
+    let pfx = hook_prefix(zygo, session_root);
+    let hooks = json!({
+        "zygo": {
+            "enabled": true,
+            "SessionStart": [
+                { "type": "command", "command": format!("{pfx} hook session-start --agent agy"), "timeout": 5 }
+            ],
+            "PreInvocation": [
+                { "type": "command", "command": format!("{pfx} hook workspace --event prompt --agent agy"), "timeout": 5 }
+            ],
+            "PreToolUse": [
+                {
+                    "matcher": ".*",
+                    "hooks": [
+                        { "type": "command", "command": format!("{pfx} hook guard --agent agy"), "timeout": 5 }
+                    ]
+                }
+            ],
+            "PostToolUse": [
+                {
+                    "matcher": ".*",
+                    "hooks": [
+                        { "type": "command", "command": format!("{pfx} hook workspace --event tool-end --agent agy"), "timeout": 5 }
+                    ]
+                }
+            ],
+            "Stop": [
+                { "type": "command", "command": format!("{pfx} hook workspace --event stop --agent agy"), "timeout": 5 }
+            ]
+        }
+    });
+    write_bundle_file(&core_dir, "hooks.json", &serde_json::to_vec_pretty(&hooks)?, false)?;
+    Ok(())
+}
+
+fn frontmatter(text: &str) -> Option<(usize, usize, usize)> {
+    let line = |at: usize| text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
+    let is_fence = |a: usize, b: usize| text[a..b].trim_end_matches(['\r', '\n']) == "---";
+    let first = line(0);
+    if first == text.len() || !is_fence(0, first) {
+        return None;
+    }
+    let mut at = first;
+    while at < text.len() {
+        let end = line(at);
+        if is_fence(at, end) {
+            return Some((first, at, end));
+        }
+        at = end;
+    }
+    None
+}
+
+fn unquote(v: &str) -> String {
+    match (v.strip_prefix('"').and_then(|r| r.strip_suffix('"')), v.strip_prefix('\'').and_then(|r| r.strip_suffix('\''))) {
+        (Some(d), _) => d.replace("\\\"", "\"").replace("\\\\", "\\"),
+        (_, Some(s)) => s.to_string(),
+        _ => v.to_string(),
+    }
+}
+
+fn markdown(text: &str) -> (Option<String>, &str) {
+    let Some((a, b, end)) = frontmatter(text) else { return (None, text) };
+    let description = text[a..b].lines().find_map(|l| l.strip_prefix("description:")).map(|v| unquote(v.trim()));
+    (description, &text[end..])
+}
+
+fn rewrite_skill_name(text: &str, name: &str) -> String {
+    let Some((a, b, _)) = frontmatter(text) else { return format!("---\nname: {name}\n---\n{text}") };
+    let mut out = text[..a].to_string();
+    let eol = if text[..a].ends_with("\r\n") { "\r\n" } else { "\n" };
+    let mut done = false;
+    for l in text[a..b].split_inclusive('\n') {
+        if !done && l.starts_with("name:") {
+            out.push_str(&format!("name: {name}{}", &l[l.trim_end_matches(['\r', '\n']).len()..]));
+            done = true;
+        } else {
+            out.push_str(l);
+        }
+    }
+    if !done {
+        out.insert_str(a, &format!("name: {name}{eol}"));
+    }
+    out.push_str(&text[b..]);
+    out
+}
+
+fn is_client_plugin(id: &zygo_plugins::select::PluginId) -> bool {
+    id.plugin == "zygo" && id.marketplace == zygo_config::marketplace_pin::MARKETPLACE
+}
+
+fn read_plugin(ctx: &LaunchCtx, p: &DeliveredPlugin) -> anyhow::Result<Files> {
+    let used = |rel: &str| {
+        ["skills/", "commands/", "rules/", "bin/", "scripts/"].iter().any(|d| rel.starts_with(d))
+            || matches!(rel, ".mcp.json" | ".claude-plugin/plugin.json")
+    };
+    p.entry
+        .files
+        .iter()
+        .filter(|(rel, _)| used(rel))
+        .map(|(rel, fe)| Ok((rel.clone(), store::read_verified(&ctx.paths.plugin_store, &p.entry, rel)?, fe.exec)))
+        .collect()
+}
+
+fn homepage(files: &Files) -> Option<String> {
+    let (_, b, _) = files.iter().find(|(r, _, _)| r == ".claude-plugin/plugin.json")?;
+    serde_json::from_slice::<Value>(b).ok()?.get("homepage")?.as_str().map(str::to_string)
+}
+
+fn claim(claimed: &mut BTreeMap<(&'static str, String), String>, lines: &mut Vec<String>, kind: &'static str, key: &str, id: &str) -> bool {
+    match claimed.get(&(kind, key.to_string())) {
+        Some(from) => {
+            lines.push(format!("plugin {id}: {kind} {} already delivered from {from}", zygo_core::esc(key)));
+            false
+        }
+        None => {
+            claimed.insert((kind, key.to_string()), id.to_string());
+            true
+        }
+    }
+}
+
+fn install_delivered_plugin(
+    plugins_dir: &Path,
+    p: &DeliveredPlugin,
+    files: &Files,
+    search: Option<&std::ffi::OsStr>,
+    claimed: &mut BTreeMap<(&'static str, String), String>,
+    lines: &mut Vec<String>,
+) -> anyhow::Result<()> {
+    let id = p.id.to_string();
+    let plugin = &p.id.plugin;
+    let is_core = is_client_plugin(&p.id);
+    let dir_name = if is_core { "zygo".to_string() } else { format!("zygo-plugin-{}-{plugin}", p.id.marketplace) };
+    let pdir = plugins_dir.join(&dir_name);
+    create_private_dir(&pdir)?;
+    if !is_core {
+        let ver = if p.entry.version.is_empty() { "0.0.0" } else { p.entry.version.as_str() };
+        write_bundle_file(&pdir, "plugin.json", &serde_json::to_vec(&json!({ "name": plugin, "version": ver }))?, false)?;
+    }
+
+    // Copy skills (namespaced on collision)
+    let skills: BTreeSet<&str> =
+        files.iter().filter_map(|(r, _, _)| r.strip_prefix("skills/")?.strip_suffix("/SKILL.md")).filter(|s| !s.contains('/')).collect();
+    let mut written_skills: BTreeSet<String> = BTreeSet::new();
+    for skill in skills {
+        let key = format!("{plugin}-{skill}");
+        if !claim(claimed, lines, "skill", &key, &id) {
+            continue;
+        }
+        let prefix = format!("skills/{skill}/");
+        for (rel, bytes, exec) in files.iter().filter(|(r, _, _)| r.starts_with(&prefix)) {
+            let rest = &rel[prefix.len()..];
+            let dest = format!("skills/{key}/{rest}");
+            let bytes = if rest == "SKILL.md" { rewrite_skill_name(&String::from_utf8_lossy(bytes), &key).into_bytes() } else { bytes.clone() };
+            write_bundle_file(&pdir, &dest, &bytes, *exec)?;
+        }
+        written_skills.insert(key);
+    }
+
+    // Convert commands/<cmd>.md to skills/<plugin>-<cmd>/SKILL.md if not already present.
+    for (rel, bytes, _) in files {
+        let Some(name) = rel.strip_prefix("commands/").and_then(|f| f.strip_suffix(".md")).filter(|n| !n.contains('/')) else {
+            continue;
+        };
+        let key = format!("{plugin}-{name}");
+        if written_skills.contains(&key) || !claim(claimed, lines, "skill", &key, &id) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(bytes);
+        let (description, body) = markdown(&text);
+        let desc = description.unwrap_or_else(|| format!("Run the {plugin} {name} command."));
+        let desc_json = serde_json::to_string(&desc)?;
+        let skill_md = format!("---\nname: {key}\ndescription: {desc_json}\n---\n{body}");
+        write_bundle_file(&pdir, &format!("skills/{key}/SKILL.md"), skill_md.as_bytes(), false)?;
+        written_skills.insert(key);
+    }
+
+    // Copy rules, bin, scripts preserving exec bits on bin/scripts.
+    for (rel, bytes, exec) in files.iter().filter(|(r, _, _)| ["rules/", "bin/", "scripts/"].iter().any(|d| r.starts_with(d))) {
+        write_bundle_file(&pdir, rel, bytes, *exec)?;
+    }
+
+    // Convert .mcp.json -> mcp_config.json with ${CLAUDE_PLUGIN_ROOT} substituted.
+    if let Some((_, mcp_bytes, _)) = files.iter().find(|(r, _, _)| r == ".mcp.json")
+        && let Ok(v) = serde_json::from_slice::<Value>(mcp_bytes)
+    {
+        let servers = v.get("mcpServers").filter(|s| s.is_object()).unwrap_or(&v);
+        let home = homepage(files);
+        let here = plain_abs(&pdir);
+        let sub = |s: &str| s.replace(ROOT_VAR, &here);
+        let mut out_servers = Map::new();
+        let mut missing: Vec<&str> = Vec::new();
+        for (name, s) in servers.as_object().into_iter().flatten() {
+            let server_key = format!("{plugin}-{name}");
+            if let Some(url) = s.get("url").or_else(|| s.get("serverUrl")).and_then(Value::as_str) {
+                if !claim(claimed, lines, "mcp", &server_key, &id) {
+                    continue;
+                }
+                let mut entry = Map::from_iter([("url".to_string(), json!(sub(url)))]);
+                if let Some(headers) = s.get("headers").and_then(Value::as_object) {
+                    let h: Map<String, Value> = headers.iter().filter_map(|(k, v)| Some((k.clone(), json!(sub(v.as_str()?))))).collect();
+                    if !h.is_empty() {
+                        entry.insert("headers".into(), Value::Object(h));
+                    }
+                }
+                out_servers.insert(server_key, Value::Object(entry));
+                continue;
+            }
+            let Some(command) = s.get("command").and_then(Value::as_str) else { continue };
+            if !command_found(command, &pdir, search) {
+                if !missing.contains(&command) {
+                    missing.push(command);
+                    lines.push(match &home {
+                        Some(h) => format!("plugin {id}: {} not found ({})", zygo_core::esc(command), zygo_core::esc(h)),
+                        None => format!("plugin {id}: {} not found", zygo_core::esc(command)),
+                    });
+                }
+                continue;
+            }
+            if !claim(claimed, lines, "mcp", &server_key, &id) {
+                continue;
+            }
+            let cmd = sub(command);
+            let args: Vec<String> = s.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(sub).collect();
+            let mut entry = Map::from_iter([("command".to_string(), json!(cmd)), ("args".to_string(), json!(args))]);
+            let env: Map<String, Value> = s
+                .get("env")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), json!(sub(v.as_str()?)))))
+                .collect();
+            if !env.is_empty() {
+                entry.insert("env".into(), Value::Object(env));
+            }
+            out_servers.insert(server_key, Value::Object(entry));
+        }
+        if !out_servers.is_empty() {
+            write_bundle_file(&pdir, "mcp_config.json", &serde_json::to_vec_pretty(&json!({ "mcpServers": out_servers }))?, false)?;
+        }
+    }
+    Ok(())
+}
+
+fn deliver_bundle(ctx: &LaunchCtx, plugins_dir: &Path) -> anyhow::Result<(Vec<String>, Vec<String>, BTreeSet<String>)> {
+    let mut lines = Vec::new();
+    let mut log = Vec::new();
+    let mut installed = BTreeSet::new();
+    let Some(x) = ctx.plugins.get::<Delivered>() else {
+        return Ok((lines, log, installed));
+    };
+    lines.extend(x.lines.iter().cloned());
+    log.extend(x.details.iter().cloned());
+    let mut claimed: BTreeMap<(&'static str, String), String> = BTreeMap::new();
+    let search = ctx.env.get("PATH");
+    for p in &x.plugins {
+        let Ok(files) = read_plugin(ctx, p) else {
+            log.push(format!("plugin {}: store copy differs from its manifest; run zygo plugins sync", p.id));
+            continue;
+        };
+        let files = if is_client_plugin(&p.id) { files.into_iter().filter(|(r, _, _)| r.starts_with("skills/")).collect() } else { files };
+        install_delivered_plugin(plugins_dir, p, &files, search, &mut claimed, &mut lines)?;
+        installed.insert(p.id.to_string());
+    }
+    Ok((lines, log, installed))
 }
 
 impl AgentAdapter for Agy {
@@ -55,14 +404,12 @@ impl AgentAdapter for Agy {
             }
         }
         let mut merged = match supplied {
-            Some(path) => serde_json::from_slice::<serde_json::Value>(&std::fs::read(ctx.cwd.join(path))?)?,
-            None => serde_json::json!({}),
+            Some(path) => serde_json::from_slice::<Value>(&std::fs::read(ctx.cwd.join(path))?)?,
+            None => json!({}),
         };
         let object = merged.as_object_mut().ok_or_else(|| anyhow::anyhow!("agy settings must be a JSON object"))?;
-        let z = crate::client::claude_code::shell_quote(&self.zygo);
-        let session = crate::client::claude_code::shell_quote(&ctx.session_dir.root);
-        let command = format!("env ZYGO_SESSION_DIR={session} ZYGO_AGENT=agy {z} hook statusline");
-        object.insert("statusLine".into(), serde_json::json!({"type":"command","command":command,"enabled":true}));
+        let command = format!("{} hook statusline", hook_prefix(&self.zygo, &ctx.session_dir.root));
+        object.insert("statusLine".into(), json!({"type":"command","command":command,"enabled":true}));
         let settings = ctx.session_dir.settings_json();
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -73,22 +420,33 @@ impl AgentAdapter for Agy {
         }
         let mut file = options.open(&settings)?;
         file.write_all(&serde_json::to_vec(&merged)?)?;
+
         match ctx.plugins.resolved_style() {
             Some(style) => write_session_style(&ctx.session_dir, &style.native_name, &style.body)?,
             None => clear_session_style(&ctx.session_dir)?,
         }
-        let mut args = vec!["--settings".into(), settings.to_string_lossy().into_owned()];
+
+        // Materialize per-session `.agents/plugins/` under `<session_dir>/agy` and attach via `--add-dir`.
+        let bundle_root = ctx.session_dir.root.join(BUNDLE_SUBDIR);
+        let plugins_dir = bundle_root.join(".agents").join("plugins");
+        if plugins_dir.exists() {
+            let _ = std::fs::remove_dir_all(&plugins_dir);
+        }
+        create_private_dir(&plugins_dir)?;
+        write_core_plugin(&plugins_dir, &self.zygo, &ctx.session_dir.root)?;
+        let (lines, log, installed) = deliver_bundle(ctx, &plugins_dir)?;
+        crate::adapter::retain_work_size_from(&ctx.session_dir, &installed);
+
+        let mut args = vec!["--settings".into(), settings.to_string_lossy().into_owned(), "--add-dir".into(), plain_abs(&bundle_root)];
+        if ctx.yolo && !forwarded.iter().any(|a| a == "--dangerously-skip-permissions") {
+            args.push("--dangerously-skip-permissions".into());
+        }
         args.extend(forwarded);
-        Ok(ChildSpec { args, env: vec![], lines: vec![], log: vec![] })
+        Ok(ChildSpec { args, env: vec![], lines, log })
     }
 
     fn deliver_plugins(&self, req: &PluginRequest<'_>) -> PluginDelivery {
-        let mut delivery = crate::adapter::converted_delivery(req);
-        let style = delivery.value.resolved_style().cloned();
-        delivery.value = PluginValue::with_style(style);
-        delivery.navigation = false;
-        delivery.navigation_plugin = None;
-        delivery
+        crate::adapter::converted_delivery(req)
     }
 
     fn preflight(&self, _ctx: &LaunchCtx) -> Result<(), Preflight> {
@@ -100,7 +458,11 @@ impl AgentAdapter for Agy {
     }
 
     fn has_session_arg(&self, args: &[String]) -> bool {
-        args.iter().any(|a| a == "--conversation" || a.starts_with("--conversation="))
+        args.iter().any(|a| {
+            matches!(a.as_str(), "--conversation" | "-r" | "--resume" | "-c" | "--continue")
+                || a.starts_with("--conversation=")
+                || a.starts_with("--resume=")
+        })
     }
 
     fn resume_args(&self, id: &str) -> Vec<String> {

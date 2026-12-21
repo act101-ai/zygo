@@ -2700,8 +2700,9 @@ mod tests {
         assert!(is_hand_resume(oc, &s(&["--session", "ses_1"])));
         assert!(is_hand_resume(oc, &s(&["-s", "ses_1"])));
         assert!(!is_hand_resume(oc, &s(&[])));
-        // AGY currently declares `session_id_flags: &[]`, so `own_session` and `kept` never match it.
-        assert!(!is_hand_resume(agy, &s(&["--conversation", "conv-1"])));
+        assert!(is_hand_resume(agy, &s(&["--conversation", "conv-1"])));
+        assert!(is_hand_resume(agy, &s(&["-r", "conv-1"])));
+        assert!(is_hand_resume(agy, &s(&["--resume", "conv-1"])));
         assert!(!is_hand_resume(agy, &s(&[])));
     }
 }

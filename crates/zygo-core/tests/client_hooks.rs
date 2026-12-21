@@ -118,3 +118,37 @@ fn oc2_plugin_normalize_maps_the_pv3_keys() {
     // A present Claude Code key wins.
     assert_eq!(pre("edit", json!({"path": "a", "file_path": "b"})), json!({"path": "a", "file_path": "b"}));
 }
+
+#[test]
+fn agy_descriptor_supports_start_hook_deny_and_hook_input_normalization() {
+    let a = spec("agy");
+    assert!(a.supported);
+    assert_eq!(a.session_text, SessionText::StartHook);
+    assert_eq!((a.hook_output)(&HookReply::Deny { reason: "blocked" }), json!({"decision": "deny", "reason": "blocked"}));
+    assert_eq!(
+        (a.hook_output)(&HookReply::Context { event: "SessionStart", text: "hello" }),
+        json!({"injectSteps": [{"systemMessage": {"systemMessage": "hello"}}]})
+    );
+
+    let main_ev = (a.hook_input)(json!({
+        "hookEventName": "PreToolUse",
+        "conversationId": "11111111-1111-4111-8111-111111111111",
+        "rootConversationId": "11111111-1111-4111-8111-111111111111",
+        "toolCall": {"id": "c1", "name": "run_command", "args": {"CommandLine": "cargo test"}}
+    }));
+    assert_eq!(main_ev["hook_event_name"], "PreToolUse");
+    assert_eq!(main_ev["session_id"], "11111111-1111-4111-8111-111111111111");
+    assert!(main_ev.get("agent_id").is_none());
+    assert_eq!(main_ev["tool_name"], "Bash");
+    assert_eq!(main_ev["tool_input"]["command"], "cargo test");
+
+    let child_ev = (a.hook_input)(json!({
+        "hookEventName": "PreToolUse",
+        "conversationId": "22222222-2222-4222-8222-222222222222",
+        "rootConversationId": "11111111-1111-4111-8111-111111111111",
+        "toolCall": {"id": "c2", "name": "read_file", "args": {"Path": "/tmp/a.rs"}}
+    }));
+    assert_eq!(child_ev["agent_id"], "22222222-2222-4222-8222-222222222222");
+    assert_eq!(child_ev["tool_name"], "Read");
+    assert_eq!(child_ev["tool_input"]["file_path"], "/tmp/a.rs");
+}

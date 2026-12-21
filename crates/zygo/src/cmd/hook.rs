@@ -164,7 +164,16 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
             Ok(HookOutput::None) => Ok(HookOutput::Json(style)),
             Ok(HookOutput::Json(serde_json::Value::Object(mut obj))) => {
                 if let serde_json::Value::Object(s) = style {
-                    merge(&mut obj, s);
+                    if let (Some(serde_json::Value::Array(existing)), Some(serde_json::Value::Array(added))) =
+                        (obj.get_mut("injectSteps"), s.get("injectSteps"))
+                    {
+                        existing.extend(added.iter().cloned());
+                        let mut rest = s;
+                        rest.remove("injectSteps");
+                        merge(&mut obj, rest);
+                    } else {
+                        merge(&mut obj, s);
+                    }
                 }
                 Ok(HookOutput::Json(serde_json::Value::Object(obj)))
             }
@@ -383,17 +392,23 @@ mod agy_identity_tests {
     fn agy_callback_rejects_null_and_mismatches() {
         let dir = tempfile::tempdir().unwrap();
         let sd = SessionDir::new(dir.path().to_path_buf());
-        assert!(!agy_callback_allowed(&sd, br#"{"session_id":null,"conversation_id":null}"#, true));
-        assert!(!agy_callback_allowed(&sd, br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":null}"#, true));
+        assert!(!agy_callback_allowed(&sd, br#"{"session_id":null,"conversation_id":null}"#, true, false));
+        assert!(!agy_callback_allowed(&sd, br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":null}"#, true, false));
         let a = br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":"11111111-1111-4111-8111-111111111111"}"#;
         let b = br#"{"session_id":"22222222-2222-4222-8222-222222222222","conversation_id":"22222222-2222-4222-8222-222222222222"}"#;
-        assert!(agy_callback_allowed(&sd, a, true));
-        assert!(!agy_callback_allowed(&sd, b, true));
-        assert!(agy_callback_allowed(&sd, a, true));
+        assert!(agy_callback_allowed(&sd, a, true, false));
+        assert!(!agy_callback_allowed(&sd, b, true, false));
+        assert!(agy_callback_allowed(&sd, a, true, false));
+        // Child PreToolUse (guard) is allowed when rootConversationId matches the bound main conversation.
+        let child_of_a = br#"{"rootConversationId":"11111111-1111-4111-8111-111111111111","conversationId":"33333333-3333-4333-8333-333333333333"}"#;
+        let child_of_b = br#"{"rootConversationId":"22222222-2222-4222-8222-222222222222","conversationId":"33333333-3333-4333-8333-333333333333"}"#;
+        assert!(agy_callback_allowed(&sd, child_of_a, false, true));
+        assert!(!agy_callback_allowed(&sd, child_of_a, false, false));
+        assert!(!agy_callback_allowed(&sd, child_of_b, false, true));
     }
 }
 
-fn agy_callback_allowed(sd: &SessionDir, bytes: &[u8], statusline: bool) -> bool {
+fn agy_callback_allowed(sd: &SessionDir, bytes: &[u8], statusline: bool, allow_child: bool) -> bool {
     serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
         .and_then(|v| {
@@ -401,7 +416,11 @@ fn agy_callback_allowed(sd: &SessionDir, bytes: &[u8], statusline: bool) -> bool
                 if statusline { ("session_id", "conversation_id") } else { ("rootConversationId", "conversationId") };
             let session = v.get(session_key)?.as_str()?;
             let conversation = v.get(conversation_key)?.as_str()?;
-            sd.bind_agy_identity(session, conversation).ok()
+            if allow_child && !statusline {
+                sd.bind_agy_identity(session, session).ok()
+            } else {
+                sd.bind_agy_identity(session, conversation).ok()
+            }
         })
         .unwrap_or(false)
 }
@@ -443,7 +462,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
             }
             bytes
         };
-        if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE) {
+        if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE, name == "guard") {
             return 0;
         }
         agy_stdin = Some(bytes);

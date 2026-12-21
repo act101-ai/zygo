@@ -1211,6 +1211,17 @@ fn doctor_agents_versions() {
 }
 
 #[test]
+fn doctor_agy_version_check() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let min = mn("agy".parse::<Agent>().unwrap());
+    let ok = lines(&p, &|prog| if prog == "agy" { found(&min) } else { Probe::NotFound });
+    assert!(has(&ok, &format!("agent agy: {min} (minimum {min})")), "{ok:?}");
+    let old = lines(&p, &|prog| if prog == "agy" { found("1.5.0") } else { Probe::NotFound });
+    assert!(has(&old, &format!("agent agy: 1.5.0 (minimum {min}; below minimum)")), "{old:?}");
+}
+
+#[test]
 fn doctor_agents_below_minimum_missing_unreadable() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());

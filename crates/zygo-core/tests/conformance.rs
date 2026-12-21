@@ -824,7 +824,7 @@ fn check_clients_from_agent_all() {
     assert_eq!(
         c,
         vec![
-            Client { id: "agy".into(), name: "Antigravity".into(), version: "1.6.1".into(), supported: false },
+            Client { id: "agy".into(), name: "Antigravity".into(), version: "1.6.1".into(), supported: true },
             Client { id: "claude-code".into(), name: "Claude Code".into(), version: "2.1.332".into(), supported: true },
             Client { id: "opencode".into(), name: "OpenCode".into(), version: "2.4.3".into(), supported: true },
         ]

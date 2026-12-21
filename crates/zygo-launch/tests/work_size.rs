@@ -114,9 +114,6 @@ fn launch_client(rig: &harness::Rig, client: &str, version: &str, tweak: impl Fn
     harness::launch(rig, adapter.as_ref(), version, |opts| {
         opts.transport = Some(Transport::LocalOnly);
         opts.top = Some(Some(rig.cwd.clone()));
-        if client == "agy" {
-            opts.env.0.push(("ZYGO_PREVIEW_CLIENT".into(), "agy".into()));
-        }
         tweak(opts);
     })
 }
