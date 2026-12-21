@@ -50,7 +50,7 @@
 | E1 | Apply role-specific default effort (20 🥟) | E3 | DONE | implementation | 8d0aba96; acceptance pass |
 | S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4, E1 | DONE | judgment | e2796f59; acceptance pass |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | DONE | judgment | 17889bae; acceptance pass |
-| P1 | Synchronize compatible plugin releases independently of zygo (20 🥟) | S4 | TODO | judgment | D12; publication and privileged-plugin trust premises |
+| P1 | Synchronize compatible plugin releases independently of zygo (20 🥟) | S4 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/P1; attempts=0 |
 | S5 | Verify compatible act-lite and establish its minimum version (13 🥟) | P1 | TODO | judgment | companion act-lite compatibility premise |
 
 ## Delivery
