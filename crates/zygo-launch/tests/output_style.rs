@@ -275,7 +275,7 @@ fn launch(fx: &Fx, l: Launch<'_>) -> Out {
     let mut v = view();
     v.agent = agent;
     v.save(&sd).unwrap();
-    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline() };
+    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline(), work_size: None };
     let claude = ClaudeCode::new("claude", fx.root.join("managed-settings.json"), fx.root.join("bin").join("zygo"));
     let open = OpenCode { zygo: PathBuf::from("/opt/zy go/zygo") };
     let delivery = if l.agent == "claude-code" { claude.deliver_plugins(&req) } else { open.deliver_plugins(&req) };
@@ -722,7 +722,7 @@ fn failed_snapshot_lines(user: &str) -> Vec<String> {
     let blocked = fx.root.join("session-is-a-file");
     std::fs::write(&blocked, "x").unwrap();
     let sd = SessionDir::new(blocked);
-    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline() };
+    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline(), work_size: None };
     let claude = ClaudeCode::new("claude", fx.root.join("managed-settings.json"), fx.root.join("bin").join("zygo"));
     claude.deliver_plugins(&req).lines
 }

@@ -683,6 +683,7 @@ fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
         selection: &Selection { output_style: StyleRequest::Off, ..Selection::default() },
         search: None,
         deadline,
+        work_size: None,
     });
     assert!(off.value.is_none());
     assert!(off.value.resolved_style().is_none());
@@ -699,6 +700,7 @@ fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
         },
         search: None,
         deadline,
+        work_size: None,
     });
     assert!(missing.value.is_none());
     assert!(missing.value.resolved_style().is_none());

@@ -35,7 +35,7 @@ fn far() -> Instant {
 }
 
 fn deliver(a: &dyn AgentAdapter, paths: &Paths, sd: &SessionDir, sel: &Selection) -> PluginDelivery {
-    a.deliver_plugins(&PluginRequest { paths, session_dir: sd, selection: sel, search: None, deadline: far() })
+    a.deliver_plugins(&PluginRequest { paths, session_dir: sd, selection: sel, search: None, deadline: far(), work_size: None })
 }
 
 fn ids(d: Option<&Delivered>) -> Vec<String> {

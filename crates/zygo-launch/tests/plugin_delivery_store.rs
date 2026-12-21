@@ -190,7 +190,8 @@ fn store_lock_free(fx: &Fx) -> bool {
 /// `PATH`.
 fn deliver(fx: &Fx, id: &str, sd: &SessionDir, search: &Path) -> Out {
     let a = adapter_for(id.parse::<Agent>().unwrap(), fx.root.join("zygo"));
-    let req = PluginRequest { paths: &fx.paths, session_dir: sd, selection: &fx.sel, search: Some(search.as_os_str()), deadline: far() };
+    let req =
+        PluginRequest { paths: &fx.paths, session_dir: sd, selection: &fx.sel, search: Some(search.as_os_str()), deadline: far(), work_size: None };
     let d = a.deliver_plugins(&req);
     let plugins = match (d.value.get::<Snapshot>(), d.value.get::<Delivered>()) {
         (Some(s), _) => snapshot_ids(s),

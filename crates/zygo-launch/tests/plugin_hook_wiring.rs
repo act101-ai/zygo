@@ -80,7 +80,7 @@ fn ctx(fx: &Fx, agent: &str) -> LaunchCtx {
         guards: cfg.config.guards.clone(),
     };
     let plugins = if agent.spec().id == "claude-code" {
-        PluginValue::new(Snapshot { plugins: vec![], lines: vec![], details: vec![], output_style: None })
+        PluginValue::new(Snapshot { plugins: vec![], lines: vec![], details: vec![], output_style: None, work_size: None })
     } else {
         PluginValue::none()
     };
