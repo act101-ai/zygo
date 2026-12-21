@@ -24,16 +24,58 @@ fn agy_callbacks_native_evidence_keeps_unverified_events_distinct() {
 
 #[test]
 fn agy_mail_unverified_behaviors_are_not_mapped() {
+    use zygo_core::{client::TurnEnd, hook::HookReply};
+
     let evidence: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/mail.json")).unwrap();
     assert_eq!(evidence["version"], "1.6.1");
-    let addressed = evidence["addressed_send_read"].as_str().unwrap();
-    assert!(addressed.contains("Bob-to-Alice send"));
-    assert!(addressed.contains("after resume"));
-    assert!(addressed.contains("remain unverified"));
-    let turn = evidence["turn_delivery"].as_str().unwrap();
-    assert!(turn.contains("decision continue"));
-    assert!(turn.contains("uninterrupted native mail consumption at the turn boundary remains unverified"));
+    assert_eq!(evidence["observations"]["idle_wake_available"], false);
+    assert_eq!(evidence["observations"]["turn_end_wiring"], "Unavailable");
     assert!(evidence["idle_wake"].as_str().unwrap().starts_with("Not verified"));
+
+    let obs = &evidence["observations"];
+    let send = &obs["bob_to_alice_send"];
+    assert_eq!(send["tool"], "mail_send");
+    assert_eq!(send["to"], "alice");
+    assert_eq!(send["is_error"], false);
+    assert_eq!(send["delivered_to_new"], true);
+
+    let reply = &obs["alice_read_and_reply"];
+    assert_eq!(reply["distinct_conversation"], true);
+    assert_ne!(send["conversation"], reply["conversation"]);
+    assert_eq!(reply["read_tool"], "mail_read");
+    assert_eq!(reply["read_from"], "bob");
+    assert_eq!(reply["reply_tool"], "mail_send");
+    assert_eq!(reply["reply_to"], "bob");
+    assert_eq!(reply["delivered_to_new"], true);
+
+    let turn = &obs["turn_boundary_replay"];
+    assert_eq!(turn["same_conversation"], true);
+    assert_eq!(turn["same_run"], true);
+    assert_eq!(turn["first_stop"]["fullyIdle"], true);
+    assert_eq!(turn["first_stop"]["continuationActive"], false);
+    assert_eq!(turn["first_stop"]["terminationReason"], "NO_TOOL_CALL");
+    assert_eq!(turn["first_stop"]["decision"], "continue");
+    assert_eq!(turn["consumed_tool"], "mail_read");
+    assert_eq!(turn["consumed_from"], "alice");
+    assert_eq!(turn["mail_new_after"], 0);
+    assert_eq!(turn["mail_cur_after"], 1);
+    assert_eq!(turn["final_stop"]["continuationActive"], true);
+    assert!(turn["final_stop"]["decision"].is_null());
+
+    let rejected = &obs["wrong_member_rejection"];
+    assert_ne!(rejected["presented_conversation"], reply["conversation"]);
+    for entry in rejected["mcp_rejected"].as_array().unwrap() {
+        assert_eq!(entry["code"], -32602);
+        assert!(entry["message"].as_str().unwrap().contains("AGY identity rejected"));
+    }
+
+    let spec = "agy".parse::<Agent>().unwrap().spec();
+    assert_eq!(spec.turn_end, TurnEnd::Unavailable);
+    assert_eq!(
+        (spec.hook_output)(&HookReply::Block { reason: turn["first_stop"]["reason"].as_str().unwrap(), suppress_prompt: false }),
+        serde_json::json!({"decision": "continue", "reason": turn["first_stop"]["reason"]})
+    );
+    assert_eq!((spec.hook_output)(&HookReply::Deny { reason: "x" }), serde_json::Value::Null);
 
     let root = tempfile::tempdir().unwrap();
     let ctx = context(root.path(), "mail");
@@ -42,6 +84,8 @@ fn agy_mail_unverified_behaviors_are_not_mapped() {
     let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
     assert_eq!(settings.as_object().unwrap().len(), 1);
     assert!(settings.get("statusLine").is_some());
+    assert!(!settings.to_string().contains("token"));
+    assert!(!settings.to_string().contains("127.0.0.1"));
 }
 
 #[test]
