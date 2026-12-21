@@ -13,7 +13,18 @@ pub fn run(agent: Option<Agent>) -> i32 {
         return ExitCode::Usage as i32;
     };
     let paths = Paths::from_env();
-    let ctx = match McpCtx::resolve(agent, &paths, std::env::current_dir().ok(), SessionDir::from_env()) {
+    let session = SessionDir::from_env();
+    if agent.spec().id == "agy"
+        && !session.as_ref().is_some_and(|sd| {
+            let locked = std::fs::File::open(sd.root.join(zygo_core::session_dir::PID_FILE))
+                .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+            locked && zygo_core::session_view::SessionView::load(sd).is_ok_and(|view| view.agent == agent)
+        })
+    {
+        super::print_err("zygo mcp: a live AGY session is required\n");
+        return ExitCode::ConfigInvalid as i32;
+    }
+    let ctx = match McpCtx::resolve(agent, &paths, std::env::current_dir().ok(), session) {
         Ok(c) => c,
         Err(e) => {
             super::print_err(&format!("zygo mcp: {e:#}\n"));
@@ -44,8 +55,13 @@ pub fn run(agent: Option<Agent>) -> i32 {
             None => (None, None),
         }
     };
-    let served = tools::build_with_plugins(&ctx, tools::results::tools, tools::work::tools, plugins)
-        .and_then(|t| serve_recorded(agent, &t, std::io::stdin().lock(), std::io::stdout().lock(), &calls));
+    let served = tools::build_with_plugins(&ctx, tools::results::tools, tools::work::tools, plugins).and_then(|t| {
+        if agent.spec().id == "agy" {
+            zygo_mcp::server::serve_agy_recorded(&t, std::io::stdin().lock(), std::io::stdout().lock(), &calls, ctx.session_dir.as_ref().unwrap())
+        } else {
+            serve_recorded(agent, &t, std::io::stdin().lock(), std::io::stdout().lock(), &calls)
+        }
+    });
     match served {
         Ok(()) => 0,
         Err(e) => {

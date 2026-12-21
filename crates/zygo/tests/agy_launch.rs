@@ -14,6 +14,19 @@ use zygo_launch::launcher::AgentSession;
 use zygo_launch::{LaunchOpts, Launcher};
 
 #[test]
+fn agy_mcp_without_a_live_session_is_refused() {
+    let out = Command::new(env!("CARGO_BIN_EXE_zygo"))
+        .args(["mcp", "--agent", "agy"])
+        .env_remove("ZYGO_SESSION_DIR")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("live AGY session"));
+}
+
+#[test]
 fn agy_launch_callback_guard() {
     let root = tempfile::tempdir().unwrap();
     let paths = common::home_paths(root.path());
@@ -88,6 +101,36 @@ fn agy_launch_callback_guard() {
                 let rejected = callback(Some(b), Some(b));
                 assert!(rejected.stdout.is_empty() && rejected.stderr.is_empty());
                 assert_eq!(sd.agy_identity().as_deref(), Some(a));
+                let requests = [
+                    serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"}),
+                    serde_json::json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{"name":"result_view", "arguments":{"id":"missing"}}}),
+                    serde_json::json!({"jsonrpc":"2.0", "id":3, "method":"tools/call", "params":{"name":"result_view", "arguments":{"id":"missing"}, "_meta":{"antigravity.google/conversation_id":b, "antigravity.google/root_conversation_id":b}}}),
+                    serde_json::json!({"jsonrpc":"2.0", "id":4, "method":"tools/call", "params":{"name":"result_view", "arguments":{"id":"missing"}, "_meta":{"antigravity.google/conversation_id":a, "antigravity.google/root_conversation_id":a}}}),
+                ];
+                let mut child = Command::new(env!("CARGO_BIN_EXE_zygo"))
+                    .args(["mcp", "--agent", "agy"])
+                    .env("ZYGO_SESSION_DIR", &sd.root)
+                    .env("HOME", root.path())
+                    .current_dir(root.path())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let mut stdin = child.stdin.take().unwrap();
+                for request in requests {
+                    writeln!(stdin, "{request}").unwrap();
+                }
+                drop(stdin);
+                let output = child.wait_with_output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                let replies: Vec<serde_json::Value> =
+                    output.stdout.split(|b| *b == b'\n').filter(|s| !s.is_empty()).map(|s| serde_json::from_slice(s).unwrap()).collect();
+                assert!(replies[0]["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "result_view"));
+                assert!(replies[1]["error"]["message"].as_str().unwrap().contains("identity rejected"));
+                assert!(replies[2]["error"]["message"].as_str().unwrap().contains("identity rejected"));
+                assert_eq!(replies[3]["id"], 4);
+                assert_ne!(replies[3]["error"]["message"], "Invalid params: AGY identity rejected");
             });
             std::fs::write(root.path().join("stop"), "").unwrap();
             let outcome = launch.join().unwrap();

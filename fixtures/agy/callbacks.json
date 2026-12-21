@@ -43,6 +43,12 @@
       "limits": "The native callback is observed, but this test did not invoke zygo's status handler or establish its identity enforcement. The client also invoked status before it supplied an identity."
     }
   },
+  "repository_round_six": {
+    "source": "/tmp/agy-a2-r6-egl6miqo/repo.log (sanitized recorder output)",
+    "observed": "Three server processes started in the working directory. Each inherited ZYGO_SESSION_DIR, ZYGO_AGENT, AGY_PROBE_CANARY, HOME and XDG_CONFIG_HOME, and received server/discover, initialize, notifications/initialized and tools/list. The third received one tools/call.",
+    "tool_call": "The call had params._meta keys antigravity.google/artifacts_dir, antigravity.google/conversation_id, antigravity.google/root_conversation_id and progressToken, plus name and arguments.message. Both identity fields were strings with the same sanitized UUID digest 5e8dcd8bc68d4fe9. Neither matched the probe's conversation comparator, session directory or canary. The message matched the canary.",
+    "limits": "The log records request shapes and comparisons, not a tool reply, native status invocation, result callback, lifecycle callback or proof that a distinct child conversation is authorized."
+  },
   "status_callback": "Observed in the native interactive client; zygo status handling and identity enforcement remain unverified.",
   "tool_result_callback": "Not observed; the headless tool step output is not evidence of a separate result callback.",
   "lifecycle_callback": "Not observed.",

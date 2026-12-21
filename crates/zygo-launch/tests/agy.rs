@@ -5,6 +5,50 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use zygo_core::{paths::Paths, session_dir::SessionDir, session_view::SessionView, Agent, Transport};
 use zygo_launch::{env::Env, LaunchCtx, PluginValue};
 
+#[test]
+fn agy_callbacks_native_evidence_keeps_unverified_events_distinct() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/callbacks.json")).unwrap();
+    assert_eq!(fixture["version"], "1.6.1");
+    let calls = fixture["headless_round_four"]["observed_calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 2);
+    for call in calls {
+        assert_eq!(call["method"], "tools/call");
+        assert_eq!(call["conversation"], call["conversation_metadata"]);
+        assert_eq!(call["conversation"], call["root_conversation_metadata"]);
+        assert_eq!(call["reply_text"], call["client_tool_output"]);
+    }
+    assert_ne!(calls[0]["conversation"], calls[1]["conversation"]);
+    assert!(fixture["tool_result_callback"].as_str().unwrap().starts_with("Not observed"));
+    assert!(fixture["lifecycle_callback"].as_str().unwrap().starts_with("Not observed"));
+}
+
+#[test]
+fn agy_callbacks_repository_registration_schema() {
+    let registration: serde_json::Value = serde_json::from_str(include_str!("../../../.agents/mcp_config.json")).unwrap();
+    assert_eq!(registration, serde_json::json!({"mcpServers": {"zygo": {"command": "zygo", "args": ["mcp", "--agent", "agy"]}}}));
+}
+
+#[test]
+fn agy_callbacks_status_mapping_uses_observed_native_schema() {
+    let evidence: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/callbacks.json")).unwrap();
+    assert_eq!(evidence["interactive_round_five"]["status_callback"]["observed"], true);
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "status");
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let child = adapter.build(&ctx).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+    let status = &settings["statusLine"];
+    assert_eq!(status["type"], "command");
+    assert_eq!(status["enabled"], true);
+    let command = status["command"].as_str().unwrap();
+    assert!(command.contains(ctx.session_dir.root.to_str().unwrap()));
+    assert!(command.contains("ZYGO_AGENT=agy"));
+    assert!(command.ends_with(" hook statusline"));
+    assert_eq!(settings.as_object().unwrap().len(), 1);
+    assert!(evidence["tool_result_callback"].as_str().unwrap().starts_with("Not observed"));
+    assert!(evidence["lifecycle_callback"].as_str().unwrap().starts_with("Not observed"));
+}
+
 fn context(root: &std::path::Path, name: &str) -> LaunchCtx {
     let paths = Paths {
         config_file: root.join("config.toml"),

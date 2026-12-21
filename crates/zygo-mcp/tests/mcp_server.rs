@@ -78,6 +78,32 @@ fn one(line: Value) -> Value {
 const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}";
 
 #[test]
+fn agy_native_identity_binds_and_rejects_foreign_or_missing() {
+    use zygo_core::session_dir::SessionDir;
+    use zygo_mcp::{Clock, ToolCalls};
+    let tmp = tempfile::tempdir().unwrap();
+    let sd = SessionDir::new(tmp.path().to_path_buf());
+    let calls = ToolCalls::new(tmp.path().join("usage.db"), None, std::time::Duration::ZERO, Clock::real());
+    let a = "11111111-1111-4111-8111-111111111111";
+    let b = "22222222-2222-4222-8222-222222222222";
+    let call =
+        |id, meta| json!({"jsonrpc":"2.0", "id":id, "method":"tools/call", "params":{"name":"echo", "arguments":{"message":"hello"}, "_meta":meta}});
+    let meta = |conversation, root| json!({"antigravity.google/conversation_id":conversation, "antigravity.google/root_conversation_id":root});
+    let requests = [call(1, json!({})), call(2, meta(a, b)), call(3, meta(a, a)), call(4, meta(b, b)), call(5, meta(a, a))];
+    let input = requests.iter().map(|r| format!("{r}\n")).collect::<String>();
+    let mut out = Vec::new();
+    zygo_mcp::server::serve_agy_recorded(&tools(), input.as_bytes(), &mut out, &calls, &sd).unwrap();
+    let replies: Vec<Value> = out.split(|b| *b == b'\n').filter(|s| !s.is_empty()).map(|s| serde_json::from_slice(s).unwrap()).collect();
+    assert!(replies[0].get("error").is_some());
+    assert!(replies[1].get("error").is_some());
+    assert_eq!(replies[2]["id"], 3);
+    assert_eq!(replies[2]["result"]["content"][0]["text"], "{\"message\":\"hello\"}");
+    assert!(replies[3].get("error").is_some());
+    assert_eq!(replies[4]["result"]["isError"], false);
+    assert_eq!(sd.agy_identity().as_deref(), Some(a));
+}
+
+#[test]
 fn initialize_echoes_a_supported_version() {
     for v in ["2025-06-18", "2024-11-05"] {
         let r = one(
