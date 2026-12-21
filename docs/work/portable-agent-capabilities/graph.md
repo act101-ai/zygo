@@ -64,3 +64,11 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | S1 attempt 1: use typed TOML metadata via existing parser (D9); YAML text extractor accepted malformed values, despite passing fixture acceptance. |
 | 2026-12-20 | C1 attempt 1: use a code-writing implementer; design-only role could not write tests or implementation. |
 | 2026-12-20 | T2 attempt 1: use code-writing implementer and migrate existing context constructors and adapter callers (D10); original file list would break existing test compilation and design-only role could not implement. |
+| 2026-12-20 | C1 attempt 2: keep red/green selector allowlist and complete layer selection, validation, list and approval tests; cold compile consumed most command duration, and CLI list lacked repository context (D11). |
+| 2026-12-20 | T2 attempt 2: retain draft recording-child tests; prepare dependencies before scoped test run because cold compilation was stopped before any test executed. |
+| 2026-12-20 | C1 attempt 3: retain failed layer test (missing m:builtin); complete the already-triaged list preservation and resolver before running acceptance again. Implementer stopped after red test. |
+| 2026-12-20 | T2 attempt 3: preserve compile-red transport tests (missing LaunchOpts.transport); next implement the launch interfaces and routing, then client builders and acceptance. Agent stopped after red output without code changes. |
+| 2026-12-20 | C1 attempt 4: layer precedence fixed and both tests passed; complete source-aware validation and remaining CLI acceptance cases before keep. |
+| 2026-12-20 | T2 attempt 4: transport fields, early resolution and optional directory connection implemented partially; local-only path still refuses. Finish common lifecycle and optional connection before adapter migration. |
+| 2026-12-20 | C1 attempt 5: source-aware local validation implemented and four tests pass; remaining default-branch, profile, list/config commands and approval delivery acceptance cases require proof. |
+| 2026-12-20 | T2 attempt 5: migrate optional LaunchCtx proxy and six fixtures; remaining local-only lifecycle, native environment and flags, full acceptance. Current edits unverified. |
