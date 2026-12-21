@@ -28,7 +28,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | T1 | Resolve and check transport settings (8 🥟) | — | DONE | implementation | 2c297579; acceptance pass |
-| T2 | Start Claude and OpenCode on the selected transport (20 🥟) | T1 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/T2; attempts=0 |
+| T2 | Start Claude and OpenCode on the selected transport (20 🥟) | T1 | DONE | judgment | adabe53a; acceptance pass |
 | T3 | Save next-start transport and resolve it on resume (20 🥟) | T2 | TODO | judgment | normal resume identity premise |
 | T4 | Report and use local session state without a proxy (13 🥟) | T3 | TODO | judgment | native callback premise |
 | C1 | Repository selection uses the existing approval gate (13 🥟) | T1 | DONE | judgment | 6379e1b9; acceptance pass |
