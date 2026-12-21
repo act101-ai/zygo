@@ -142,6 +142,9 @@ impl PluginValue {
     pub fn new<T: Any + Send>(value: T) -> PluginValue {
         PluginValue(Some(Box::new(value)), None)
     }
+    pub fn with_style(style: Option<ResolvedStyle>) -> PluginValue {
+        PluginValue(None, style)
+    }
     pub fn resolved_style(&self) -> Option<&ResolvedStyle> {
         self.1.as_ref()
     }

@@ -156,6 +156,22 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     if let Ok(zygo) = std::env::current_exe() {
         zygo_hooks::mail::start_for_event(&sd, &paths, &zygo, event, &input.raw, None, None);
     }
+    if input.agent.spec().id == "agy"
+        && event == "prompt"
+        && let Some(style) = zygo_launch::client::agy::pre_invocation_style_reply(&sd, &input.raw)
+    {
+        return match output {
+            Ok(HookOutput::None) => Ok(HookOutput::Json(style)),
+            Ok(HookOutput::Json(serde_json::Value::Object(mut obj))) => {
+                if let serde_json::Value::Object(s) = style {
+                    merge(&mut obj, s);
+                }
+                Ok(HookOutput::Json(serde_json::Value::Object(obj)))
+            }
+            Ok(other) => Ok(other),
+            Err(e) => Err(e),
+        };
+    }
     output
 }
 

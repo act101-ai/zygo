@@ -271,3 +271,84 @@ fn agy_hook_registration_and_identity_guard() {
         assert_eq!(std::fs::read_dir(&session).unwrap().count(), before);
     }
 }
+
+#[test]
+fn agy_hook_style_pre_invocation_lifecycle() {
+    let root = tempfile::tempdir().unwrap();
+    let session = root.path().join("session");
+    std::fs::create_dir(&session).unwrap();
+    let sd = SessionDir::new(session.clone());
+    let tx = root.path().join("transcript.jsonl");
+    let main_id = "11111111-1111-4111-8111-111111111111";
+    let child_id = "22222222-2222-4222-8222-222222222222";
+    let body = "STYLE_MK_A4_R1: concise bullet style";
+    let marker = zygo_launch::client::agy::style_marker("zygo:concise", body);
+
+    let run = |conv: &str, root_conv: &str| {
+        let payload = serde_json::json!({
+            "hookEventName": "PreInvocation",
+            "conversationId": conv,
+            "rootConversationId": root_conv,
+            "transcriptPath": tx.to_string_lossy(),
+            "initialNumSteps": 1,
+            "invocationNum": 0
+        });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_zygo"))
+            .args(["hook", "workspace", "--event", "prompt", "--agent", "agy"])
+            .env("HOME", root.path())
+            .env("ZYGO_SESSION_DIR", &session)
+            .env_remove("ZYGO_WORKSPACE")
+            .current_dir(root.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+
+    // Absent agy-style.json (`none`): emits zero output.
+    assert!(run(main_id, main_id).is_empty());
+
+    // Selected style startup: emits injectSteps with systemMessage.
+    zygo_launch::client::agy::write_session_style(&sd, "zygo:concise", body).unwrap();
+    let out = run(main_id, main_id);
+    let reply: serde_json::Value = serde_json::from_slice(&out).expect("startup must emit injectSteps JSON");
+    let injected = reply["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    assert!(injected.contains(&marker) && injected.contains(body), "{reply}");
+
+    // Child subagent: emits zero output.
+    assert!(run(child_id, main_id).is_empty());
+
+    // Resume / duplicate: active SYSTEM_SDK SYSTEM_MESSAGE suppresses re-injection.
+    let active_tx = format!(
+        "{}\n{}\n",
+        serde_json::json!({"source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "hi"}),
+        serde_json::json!({"source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "status": "DONE", "content": injected})
+    );
+    std::fs::write(&tx, &active_tx).unwrap();
+    assert!(run(main_id, main_id).is_empty());
+
+    // Compaction CHECKPOINT drops earlier active copy: restores once, then skips again.
+    let after_compact = format!(
+        "{active_tx}{}\n",
+        serde_json::json!({"source": "SYSTEM", "type": "CHECKPOINT", "status": "DONE", "content": format!("summary {marker}")})
+    );
+    std::fs::write(&tx, &after_compact).unwrap();
+    let restored: serde_json::Value = serde_json::from_slice(&run(main_id, main_id)).expect("post-CHECKPOINT must restore");
+    let restored_text = restored["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    assert!(restored_text.contains(&marker));
+    std::fs::write(
+        &tx,
+        format!(
+            "{after_compact}{}\n",
+            serde_json::json!({"source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "status": "DONE", "content": restored_text})
+        ),
+    )
+    .unwrap();
+    assert!(run(main_id, main_id).is_empty());
+}

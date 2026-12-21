@@ -146,5 +146,5 @@
       "coding_instructions_active": true
     }
   },
-  "runtime_wiring_note": "In the live probes, PreInvocation used a disposable probe hook in .agents/hooks.json. Full end-to-end runtime wiring requires two small changes outside nodes/A4.md's 4-file contract: (1) crates/zygo-launch/src/adapter.rs to expose PluginValue::with_style so Agy::deliver_plugins can pass ResolvedStyle without breaking PluginForm::Unavailable checks in plugin_delivery.rs; and (2) crates/zygo/src/cmd/hook.rs to invoke zygo_launch::client::agy::pre_invocation_style_reply for PreInvocation events because hook_reply::OUTPUT_FIELDS strips injectSteps from plugin hook replies."
+  "runtime_wiring_note": "In the live probes, PreInvocation used a disposable probe hook in .agents/hooks.json. Runtime wiring uses D31: PluginValue::with_style in crates/zygo-launch/src/adapter.rs lets Agy::deliver_plugins pass ResolvedStyle without altering PluginForm::Unavailable, and crates/zygo/src/cmd/hook.rs invokes zygo_launch::client::agy::pre_invocation_style_reply for AGY PreInvocation (prompt) events without hook_reply::OUTPUT_FIELDS stripping injectSteps."
 }

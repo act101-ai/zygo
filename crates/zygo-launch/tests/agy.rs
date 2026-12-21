@@ -668,13 +668,41 @@ fn agy_style_child_subagent_receives_zero_markers() {
 
 #[test]
 fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
-    use zygo_plugins::select::StyleRequest;
-    use zygo_plugins::style::{resolve_snapshot, ResolvedStyleChoice};
+    use zygo_launch::adapter::PluginRequest;
+    use zygo_plugins::select::{Selection, StyleRequest};
 
-    assert_eq!(resolve_snapshot(&StyleRequest::Off, &[]), ResolvedStyleChoice::None);
-    let missing = resolve_snapshot(&StyleRequest::Named { text: "zygo:missing-style".into(), key: "output_style".into() }, &[]);
-    match missing {
-        ResolvedStyleChoice::NotApplied(line) => assert!(line.contains("not delivered"), "{line}"),
-        other => panic!("expected NotApplied, got {other:?}"),
-    }
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-deliver");
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+
+    let off = adapter.deliver_plugins(&PluginRequest {
+        paths: &ctx.paths,
+        session_dir: &ctx.session_dir,
+        selection: &Selection { output_style: StyleRequest::Off, ..Selection::default() },
+        search: None,
+        deadline,
+    });
+    assert!(off.value.is_none());
+    assert!(off.value.resolved_style().is_none());
+    assert!(off.lines.is_empty());
+    assert!(!off.navigation);
+    assert!(off.navigation_plugin.is_none());
+
+    let missing = adapter.deliver_plugins(&PluginRequest {
+        paths: &ctx.paths,
+        session_dir: &ctx.session_dir,
+        selection: &Selection {
+            output_style: StyleRequest::Named { text: "zygo:missing-style".into(), key: "output_style".into() },
+            ..Selection::default()
+        },
+        search: None,
+        deadline,
+    });
+    assert!(missing.value.is_none());
+    assert!(missing.value.resolved_style().is_none());
+    assert!(!missing.navigation);
+    assert!(missing.navigation_plugin.is_none());
+    assert_eq!(missing.lines.len(), 1);
+    assert!(missing.lines[0].contains("not delivered"), "{:?}", missing.lines);
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight};
+use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, PluginDelivery, PluginRequest, PluginValue, Preflight};
 use zygo_core::hook::HookReply;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::{Agent, Transport};
@@ -211,6 +211,15 @@ impl AgentAdapter for Agy {
         let mut args = vec!["--settings".into(), settings.to_string_lossy().into_owned()];
         args.extend(forwarded);
         Ok(ChildSpec { args, env: vec![], lines: vec![], log: vec![] })
+    }
+
+    fn deliver_plugins(&self, req: &PluginRequest<'_>) -> PluginDelivery {
+        let mut delivery = crate::adapter::converted_delivery(req);
+        let style = delivery.value.resolved_style().cloned();
+        delivery.value = PluginValue::with_style(style);
+        delivery.navigation = false;
+        delivery.navigation_plugin = None;
+        delivery
     }
 
     fn preflight(&self, _ctx: &LaunchCtx) -> Result<(), Preflight> {
