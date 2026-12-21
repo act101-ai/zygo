@@ -12,6 +12,8 @@ pub struct Overrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<crate::Transport>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_effort: BTreeMap<String, String>,

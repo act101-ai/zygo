@@ -212,6 +212,10 @@ pub struct Launch {
     pub output_style: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_output_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_work_size: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -443,6 +447,8 @@ impl Launch {
             pane_transport: None,
             output_style: None,
             pane_output_style: None,
+            work_size: None,
+            pane_work_size: None,
             role_effort: BTreeMap::new(),
             pane_role_effort: BTreeMap::new(),
             compact: None,

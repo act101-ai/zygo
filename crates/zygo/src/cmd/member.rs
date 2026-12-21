@@ -1314,6 +1314,8 @@ pub(crate) fn launch_hand(
                     .and_then(|o| o.transport);
                 opts.pane_output_style = rec.launch.pane_output_style.clone();
                 opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
+                opts.pane_work_size = rec.launch.pane_work_size.clone().map(toml::Value::String);
+                opts.session_work_size = rec.overrides.as_ref().and_then(|v| v.get("work_size")).and_then(|v| v.as_str()).map(str::to_owned);
                 opts.pane_role_effort = rec.launch.pane_role_effort.clone();
                 opts.session_role_effort = rec
                     .overrides

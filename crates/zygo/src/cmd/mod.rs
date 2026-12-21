@@ -54,6 +54,7 @@ pub mod update;
 pub mod usage;
 pub mod verbs;
 pub mod work;
+pub mod work_size;
 pub mod workspace;
 mod workspace_approve;
 mod workspace_files;
@@ -473,6 +474,8 @@ enum Cmd {
     OutputStyle { value: String },
     /// Set a role's reasoning effort for the next session start
     RoleEffort { role: String, level: String },
+    /// Work-size definition for the next session start, or active session JSON
+    WorkSize(VerbArgs),
     /// Redaction passes: [content on|off]
     Redaction(VerbArgs),
     /// Guard levels: [<guard> <level>]

@@ -41,6 +41,7 @@ pub const VERBS: &[&str] = &[
     "workspace",
     "decision",
     "mail",
+    "work-size",
 ];
 
 /// The order of the sentences of the mechanics text (FM§6.8; `mechanics`, `crates/zygo-hooks/src/session_text.rs`).

@@ -26,6 +26,9 @@ pub(crate) struct LaunchAgy {
     /// Output style selector
     #[arg(long)]
     pub(crate) output_style: Option<String>,
+    /// Work-size definition selector, or none
+    #[arg(long)]
+    pub(crate) work_size: Option<String>,
     /// Per-role reasoning effort override: role=level (repeatable)
     #[arg(long = "role-effort", value_name = "role=level")]
     pub(crate) role_effort: Vec<String>,
@@ -93,6 +96,9 @@ pub(crate) fn launch_opts(a: &LaunchAgy, env: Env, cwd: PathBuf, paths: Paths) -
     if a.output_style.as_deref().is_some_and(|v| v != "none" && zygo_config::style_name::StyleName::parse(v).is_none()) {
         return Err("zygo agy: --output-style expects none or a style name".into());
     }
+    if a.work_size.as_deref().is_some_and(|v| !zygo_config::work_size::valid_selector(v)) {
+        return Err("zygo agy: --work-size expects none or a qualified work size id".into());
+    }
     let learn_capture = parse_learn_capture_flag(this_client().spec().verb, a.learn_capture.as_deref())?;
     let role_effort = parse_role_effort_flags(this_client().spec().verb, &a.role_effort)?;
     let mut o = LaunchOpts::new(env, cwd, paths);
@@ -101,6 +107,7 @@ pub(crate) fn launch_opts(a: &LaunchAgy, env: Env, cwd: PathBuf, paths: Paths) -
     o.server = a.server.clone();
     o.transport = a.transport;
     o.output_style = a.output_style.clone();
+    o.work_size = a.work_size.clone();
     o.role_effort = role_effort;
     o.compact = compact;
     o.statusline_program = a.statusline_program.clone();
@@ -118,6 +125,7 @@ fn saved_launch(a: &LaunchAgy) -> zygo_workspace::state::Launch {
         server: a.server.clone(),
         transport: a.transport,
         output_style: a.output_style.clone(),
+        work_size: a.work_size.clone(),
         role_effort: parse_role_effort_flags(this_client().spec().verb, &a.role_effort).unwrap_or_default(),
         compact: a.compact.clone(),
         statusline_program: a.statusline_program.clone(),
@@ -136,6 +144,7 @@ pub(crate) fn launch_agy_of(rec: &MemberRecord) -> LaunchAgy {
         server: l.server.clone(),
         transport: l.transport,
         output_style: l.output_style.clone(),
+        work_size: l.work_size.clone(),
         role_effort: l.role_effort.iter().map(|(r, e)| format!("{r}={e}")).collect(),
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
@@ -154,6 +163,8 @@ fn member_launch_opts(rec: &MemberRecord, _resumed: bool, env: Env, cwd: PathBuf
     opts.pane_transport = rec.launch.pane_transport;
     opts.pane_output_style = rec.launch.pane_output_style.clone();
     opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
+    opts.pane_work_size = rec.launch.pane_work_size.clone().map(toml::Value::String);
+    opts.session_work_size = rec.overrides.as_ref().and_then(|v| v.get("work_size")).and_then(|v| v.as_str()).map(str::to_owned);
     opts.pane_role_effort = rec.launch.pane_role_effort.clone();
     opts.session_role_effort = member_role_effort_override(rec);
     Ok(opts)
@@ -175,6 +186,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(style) = l.output_style {
         named.push(("output-style", Some(style)));
+    }
+    if let Some(work_size) = l.work_size {
+        named.push(("work-size", Some(work_size)));
     }
     for pair in l.role_effort {
         named.push(("role-effort", Some(pair)));
@@ -218,5 +232,19 @@ mod tests {
         assert_eq!(saved.transport, opts.transport);
         assert_eq!(saved.output_style, opts.output_style);
         assert_eq!(saved.args, opts.args);
+    }
+
+    #[test]
+    fn work_size_saved_launch_and_resume_flags() {
+        let a = Cli::try_parse_from(["zygo", "--work-size", "mk:sizing:points"]).unwrap().launch;
+        let mut rec = MemberRecord::new(this_client());
+        rec.launch = saved_launch(&a);
+        rec.launch.pane_work_size = Some("mk:sizing:units".into());
+        assert_eq!(launch_agy_of(&rec).work_size.as_deref(), Some("mk:sizing:points"));
+        assert!(resume_flags(&rec).0.contains(&("work-size", Some("mk:sizing:points".into()))));
+        rec.launch.work_size = None;
+        assert!(!resume_flags(&rec).0.iter().any(|(k, _)| *k == "work-size"));
+        let bad = Cli::try_parse_from(["zygo", "--work-size", "bad"]).unwrap().launch;
+        assert!(launch_opts(&bad, Env::default(), PathBuf::from("w"), Paths::from_env()).is_err());
     }
 }

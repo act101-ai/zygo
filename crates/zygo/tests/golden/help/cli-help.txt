@@ -24,6 +24,7 @@ Commands:
   update        Replace the binary from the latest release
   help          Every verb, or one verb's details
   results       Result trimming: on|off|threshold <bytes>
+  work-size     Work-size definition for the next session start, or active session JSON
   redaction     Redaction passes: [content on|off]
   guards        Guard levels: [<guard> <level>]
   units         Work units: on|off

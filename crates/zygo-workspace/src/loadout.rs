@@ -79,6 +79,7 @@ pub struct PlanPane {
     pub server: Option<String>,
     pub pane_transport: Option<zygo_core::Transport>,
     pub pane_output_style: Option<String>,
+    pub work_size: Option<String>,
     pub pane_role_effort: std::collections::BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<String>,
     /// The pane's `statusline_program` (status line design SL§6.6), copied.
@@ -264,6 +265,16 @@ fn plan_of(
             if p.output_style.as_ref().is_some_and(|v| !v.is_str()) {
                 warnings.push("pane.output_style: expected a style name; ignoring value".into());
             }
+            let work_size = match p.work_size.as_ref() {
+                None => None,
+                Some(v) => match v.as_str().filter(|s| zygo_config::work_size::valid_selector(s)) {
+                    Some(s) => Some(s.to_string()),
+                    None => {
+                        warnings.push("pane.work_size ignored: must be none or a qualified work size id".into());
+                        None
+                    }
+                },
+            };
             let mut pane_role_effort = std::collections::BTreeMap::new();
             if let Some(val) = &p.role_effort {
                 match val.as_table() {
@@ -302,6 +313,7 @@ fn plan_of(
                 server: p.server.clone(),
                 pane_transport,
                 pane_output_style: p.output_style.as_ref().and_then(|v| v.as_str()).map(str::to_owned),
+                work_size,
                 pane_role_effort,
                 compact: p.compact.clone(),
                 statusline_program: p.statusline_program.clone(),
