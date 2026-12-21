@@ -1929,6 +1929,8 @@ fn workspace_and_loadout_defaults() {
     assert_eq!(
         LoadoutPane::default(),
         LoadoutPane {
+            output_style: None,
+            transport: None,
             kind: String::new(),
             name: None,
             job: None,
@@ -1960,6 +1962,8 @@ fn loadout_parses_as_w11_writes_it() {
     assert_eq!(m.config.workspace, WorkspaceConfig::default());
     assert_eq!(m.config.loadout.keys().collect::<Vec<_>>(), ["pair"]);
     let agent = LoadoutPane {
+        output_style: None,
+        transport: None,
         kind: "claude-code".into(),
         name: None,
         job: None,
@@ -2446,7 +2450,7 @@ fn style_name_config_check_warns_for_an_unknown_marketplace() {
 fn style_name_output_style_merges_by_layer() {
     let team = "[plugins]\noutput_style = \"team:p\"\n";
     let m = load_with_builtin(&team_ctx(team, "[plugins]\noutput_style = \"none\"\n"), toml::Table::new()).unwrap();
-    assert_eq!(m.config.plugins.output_style.as_deref(), Some("none"));
+    assert_eq!(m.config.plugins.output_style.as_ref().and_then(toml::Value::as_str), Some("none"));
     assert_eq!(loaded("").config.plugins.output_style, None);
 }
 

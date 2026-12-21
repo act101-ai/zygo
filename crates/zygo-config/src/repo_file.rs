@@ -399,6 +399,19 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
             table.insert(k, v);
         } else if KEPT.contains(&k.as_str()) {
             table.insert(k, v);
+        } else if k == "user" {
+            let Value::Table(mut user) = v else {
+                ignored.push(k);
+                continue;
+            };
+            let mut selected = Table::new();
+            if let Some(value) = user.remove("output_style") {
+                selected.insert("output_style".into(), value);
+            }
+            ignored.extend(user.keys().map(|other| format!("{k}.{other}")));
+            if !selected.is_empty() {
+                table.insert(k, Value::Table(selected));
+            }
         } else if k == "plugins" {
             let Value::Table(mut plugins) = v else {
                 ignored.push(k);

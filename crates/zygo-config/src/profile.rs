@@ -25,7 +25,7 @@ pub struct Profile {
     pub roles: BTreeMap<String, CustomRole>,
     /// The output style of the profile (plugin sources design PS§6.6): a style name or `"none"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_style: Option<String>,
+    pub output_style: Option<toml::Value>,
     /// The Claude account of the profile (auth providers design A§5.5): a name of `zygo_core::paths::valid_account_name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,

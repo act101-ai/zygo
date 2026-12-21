@@ -97,7 +97,7 @@ fn mk_upgrade_2_a_profile_map_and_an_output_style_with_legacy_ids_are_rewritten(
     let after = selection(&cfg, Some(&profile));
     assert_eq!(ids(&after.selected), ids(&before.selected));
     assert_eq!(ids(&after.disabled), ids(&before.disabled));
-    assert_eq!(profile.output_style.as_deref(), Some("zygo:structured-dialog:plain"));
+    assert_eq!(profile.output_style.as_ref().and_then(toml::Value::as_str), Some("zygo:structured-dialog:plain"));
     assert!(ids(&after.disabled).contains(&"zygo:zygo-shaping".to_string()));
 }
 

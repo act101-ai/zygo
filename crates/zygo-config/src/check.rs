@@ -672,12 +672,18 @@ const NO_RELEASE_SOURCE: &str = "this client has no release source";
 /// valid; a value that is not a style name is an error; a style name of a marketplace that is not configured is a
 /// warning. The value is user text: no message holds it. First, `plugins_exact` outside a profile (PH§6.9).
 fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
-    let keys = std::iter::once(("plugins.output_style".to_string(), cfg.plugins.output_style.as_ref()))
-        .chain(cfg.profile.iter().map(|(name, p)| (format!("profile.{}.output_style", seg(name)), p.output_style.as_ref())));
+    let keys =
+        [("plugins.output_style".to_string(), cfg.plugins.output_style.as_ref()), ("user.output_style".to_string(), cfg.user.output_style.as_ref())]
+            .into_iter()
+            .chain(cfg.profile.iter().map(|(name, p)| (format!("profile.{}.output_style", seg(name)), p.output_style.as_ref())));
     let mut v = plugins_exact_outside_profile(cfg);
     v.extend(legacy_ids(cfg));
     for (path, value) in keys {
-        let Some(text) = value else { continue };
+        let Some(value) = value else { continue };
+        let Some(text) = value.as_str() else {
+            v.push(error(path, format!("must be a style name: {FORM}")));
+            continue;
+        };
         if text == "none" {
             continue;
         }
@@ -689,6 +695,15 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
             Some(_) => {}
         }
     }
+    for (name, loadout) in &cfg.loadout {
+        for (wi, window) in loadout.window.iter().enumerate() {
+            for (pi, pane) in window.pane.iter().enumerate() {
+                if pane.output_style.as_ref().is_some_and(|v| !valid_output_style(v)) {
+                    v.push(error(format!("loadout.{}.window[{wi}].pane[{pi}].output_style", seg(name)), format!("must be a style name: {FORM}")));
+                }
+            }
+        }
+    }
     if let Some(shaping) = cfg.plugin.get(crate::filters_file::SHAPING_PLUGIN)
         && let Err(msg) = crate::filters_file::validate_filters_table("plugin.zygo-shaping", shaping)
     {
@@ -696,6 +711,44 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         v.push(error("plugin.zygo-shaping".into(), clean));
     }
     v
+}
+
+fn valid_output_style(value: &toml::Value) -> bool {
+    value.as_str().is_some_and(|text| text == "none" || StyleName::parse(text).is_some())
+}
+
+/// Check source values that can be hidden by a higher configuration layer.
+pub fn output_style_layer_violations(merged: &crate::layers::Merged) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (layer, table) in merged.output_style_layers() {
+        let mut record = |path: String, value: Option<&toml::Value>| {
+            if value.is_some_and(|v| !valid_output_style(v)) {
+                out.push(error(path, format!("must be a style name: {FORM} ({} config)", layer.name())));
+            }
+        };
+        for section in ["plugins", "user"] {
+            record(format!("{section}.output_style"), table.get(section).and_then(|v| v.get("output_style")));
+        }
+        if let Some(profiles) = table.get("profile").and_then(toml::Value::as_table) {
+            for (name, profile) in profiles {
+                record(format!("profile.{}.output_style", seg(name)), profile.get("output_style"));
+            }
+        }
+        if let Some(loadouts) = table.get("loadout").and_then(toml::Value::as_table) {
+            for (name, loadout) in loadouts {
+                if let Some(windows) = loadout.get("window").and_then(toml::Value::as_array) {
+                    for (wi, window) in windows.iter().enumerate() {
+                        if let Some(panes) = window.get("pane").and_then(toml::Value::as_array) {
+                            for (pi, pane) in panes.iter().enumerate() {
+                                record(format!("loadout.{}.window[{wi}].pane[{pi}].output_style", seg(name)), pane.get("output_style"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// MK§6.8: one warning for each legacy plugin id (`act101:<moved plugin>`) that the merged config holds, with the new
@@ -707,10 +760,10 @@ fn legacy_ids(cfg: &Config) -> Vec<Violation> {
     for (key, list) in [("enable", &cfg.plugins.enable), ("disable", &cfg.plugins.disable)] {
         found.extend(list.iter().enumerate().map(|(i, id)| (format!("plugins.{key}[{i}]"), id.as_str())));
     }
-    found.extend(cfg.plugins.output_style.as_deref().map(|t| ("plugins.output_style".to_string(), t)));
+    found.extend(cfg.plugins.output_style.as_ref().and_then(toml::Value::as_str).map(|t| ("plugins.output_style".to_string(), t)));
     for (name, p) in &cfg.profile {
         found.extend(p.plugins.keys().map(|k| (format!("profile.{}.plugins.{}", seg(name), seg(k)), k.as_str())));
-        found.extend(p.output_style.as_deref().map(|t| (format!("profile.{}.output_style", seg(name)), t)));
+        found.extend(p.output_style.as_ref().and_then(toml::Value::as_str).map(|t| (format!("profile.{}.output_style", seg(name)), t)));
     }
     found
         .into_iter()

@@ -650,7 +650,7 @@ fn style_name_profile_that_sets_only_output_style_is_valid() {
 #[test]
 fn style_name_profile_select_copies_output_style() {
     let cfg = merged("[profile.rust]\noutput_style = \"none\"\n");
-    assert_eq!(select(&cfg, Some("rust")).unwrap().output_style.as_deref(), Some("none"));
+    assert_eq!(select(&cfg, Some("rust")).unwrap().output_style.as_ref().and_then(toml::Value::as_str), Some("none"));
 }
 
 // ---- AP-10: claude_account (auth providers design A§5.5, A-D31) ----

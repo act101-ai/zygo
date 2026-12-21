@@ -354,6 +354,7 @@ fn run_in(
             violations.retain(|v| v.message != "must be proxy or local-only");
             violations.extend(zygo_plugins::select::repository_plugin_violations(&merged, &ctx.paths));
             violations.extend(zygo_config::check::transport_layer_violations(&merged));
+            violations.extend(zygo_config::check::output_style_layer_violations(&merged));
             violations.extend(shadowed_program_check(&merged));
             violations.extend(zygo_config::check::check_filters_file(&ctx.paths.config_file));
             // K§6.2.7: the loadout check of the release gate reads the config with the repository loadout of approved
