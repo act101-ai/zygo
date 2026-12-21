@@ -1,3 +1,6 @@
+#[path = "stub_agent/harness.rs"]
+mod harness;
+
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use zygo_core::{paths::Paths, session_dir::SessionDir, session_view::SessionView, Agent, Transport};
 use zygo_launch::{env::Env, LaunchCtx, PluginValue};
@@ -49,6 +52,100 @@ fn context(root: &std::path::Path, name: &str) -> LaunchCtx {
         env: Env::default(),
         paths,
     }
+}
+
+fn recording_launch(rig: &harness::Rig, tweak: impl FnOnce(&mut zygo_launch::LaunchOpts)) -> harness::Run {
+    std::fs::copy(env!("CARGO_BIN_EXE_stub-agent"), rig.bin.join(format!("agy{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), rig.zygo.clone());
+    harness::launch(rig, adapter.as_ref(), "1.6.1", |opts| {
+        opts.env.0.push(("ZYGO_PREVIEW_CLIENT".into(), "agy".into()));
+        tweak(opts);
+    })
+}
+
+#[test]
+fn agy_launch_recording_fresh_and_resume() {
+    use zygo_launch::launcher::AgentSession;
+
+    let rig = harness::rig();
+    let fresh = recording_launch(&rig, |opts| opts.args = vec!["--model".into(), "native".into()]);
+    assert_eq!(fresh.code, 0, "{}", fresh.stderr);
+    assert!(fresh.outcome.spawned);
+    assert_eq!(&fresh.cap.argv[2..], ["--model", "native"]);
+    assert_eq!(fresh.cap.argv[0], "--settings");
+    assert_eq!(fresh.cap.settings["statusLine"]["enabled"], true);
+    assert!(!fresh.cap.settings.to_string().contains("token"));
+    assert!(!fresh.cap.settings.to_string().contains("127.0.0.1"));
+    #[cfg(unix)]
+    assert_eq!(fresh.cap.settings_mode, Some(0o600));
+    assert!(!fresh.cap.env.contains_key("ANTHROPIC_BASE_URL"));
+    assert!(!fresh.cap.env.contains_key("ANTHROPIC_AUTH_TOKEN"));
+    let first_settings = PathBuf::from(&fresh.cap.argv[1]);
+    assert!(!fresh.cap.session.contains_key("agy-identity"));
+    assert!(!fresh.cap.session.contains_key("token"));
+    assert!(!fresh.cap.session.contains_key("url"));
+
+    let id = "11111111-1111-4111-8111-111111111111";
+    let resumed = recording_launch(&rig, |opts| {
+        opts.agent_session = Some(AgentSession::Resume(id.into()));
+        opts.args = vec!["--model".into(), "native".into()];
+    });
+    assert_eq!(resumed.code, 0, "{}", resumed.stderr);
+    assert!(resumed.outcome.spawned);
+    assert_eq!(&resumed.cap.argv[2..], ["--conversation", id, "--model", "native"]);
+    let resumed_settings = PathBuf::from(&resumed.cap.argv[1]);
+    assert_ne!(first_settings, resumed_settings);
+    assert_eq!(resumed.cap.session.get("agy-identity").map(String::as_str), Some(id));
+    assert_ne!(fresh.cap.settings["statusLine"]["command"], resumed.cap.settings["statusLine"]["command"]);
+}
+
+#[test]
+fn agy_launch_recording_refuses_proxy_and_server() {
+    for server in [false, true] {
+        let rig = harness::rig();
+        let run = recording_launch(&rig, |opts| {
+            if server {
+                opts.server = Some("http://127.0.0.1:1".into());
+            } else {
+                opts.transport = Some(Transport::Proxy);
+            }
+        });
+        assert_eq!(run.code, 2, "{}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.cap.argv.is_empty());
+    }
+}
+
+#[test]
+fn agy_launch_recording_simultaneous_sessions() {
+    use std::time::Duration;
+
+    let rigs = [harness::rig(), harness::rig()];
+    let controls: Vec<_> = rigs.iter().map(|rig| rig.root.join("control")).collect();
+    let threads: Vec<_> = rigs
+        .into_iter()
+        .zip(controls.iter().cloned())
+        .map(|(rig, control)| {
+            std::thread::spawn(move || {
+                recording_launch(&rig, |opts| {
+                    opts.env.0.push(("ZYGO_STUB_CONTROL".into(), control.into_os_string()));
+                })
+            })
+        })
+        .collect();
+    let started: Vec<_> = controls.iter().map(|c| harness::stub_started(c, Duration::from_secs(3))).collect();
+    for control in &controls {
+        harness::stub_control(control, "exit 0").unwrap();
+    }
+    let runs: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert!(started.iter().all(Option::is_some), "both children must be running at once");
+    for run in &runs {
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(run.outcome.spawned);
+    }
+    assert_ne!(runs[0].cap.argv[1], runs[1].cap.argv[1]);
+    assert_ne!(runs[0].cap.env.get("ZYGO_SESSION"), runs[1].cap.env.get("ZYGO_SESSION"));
+    assert_ne!(runs[0].cap.settings["statusLine"]["command"], runs[1].cap.settings["statusLine"]["command"]);
 }
 
 #[test]
