@@ -1,6 +1,9 @@
-//! The pin of the built-in marketplace `zygo` (MK§6.5, D17): the commit of the tag `v<version>` and the code digest of
-//! each default plugin that has code. The release writes the pin file (`pin_digests render`); `build.rs` compiles the
-//! file that `ZYGO_MARKETPLACE_PIN` names into the binary, and refuses a bad one. This file is also `#[path]`-included by
+//! The baseline pin of the built-in marketplace `zygo` (MK§6.5, D17, D12, D40): the baseline commit of the tag
+//! `v<version>` and the compiled-in code digests of each default plugin that has code (used by
+//! `first_party::is_first_party` for privileged first-party host rights under D40). Semantic-version compatibility
+//! updates (D12) select newer compatible tags for non-privileged content without altering this compiled-in baseline
+//! evidence. The release writes the pin file (`pin_digests render`); `build.rs` compiles the file that
+//! `ZYGO_MARKETPLACE_PIN` names into the binary, and refuses a bad one. This file is also `#[path]`-included by
 //! `build.rs`, so it uses `std` and `toml` only.
 
 use std::collections::BTreeSet;

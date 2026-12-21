@@ -43,7 +43,9 @@ pub fn defaults() -> Config {
         ..Config::default()
     };
     c.redaction.pattern = builtin_patterns();
-    // MK§6.5: the ref is the tag of this version; the commit comes from the pin file of the build, if it has one.
+    // MK§6.5, D12, D40: `git_ref` is the inclusive minimum compatible semantic-version policy `v<version>`;
+    // `commit` is the baseline revision evidence from the compiled-in pin file (and anchors privileged first-party
+    // host-rights digests in `first_party::is_first_party`, D40).
     for m in &mut c.marketplaces {
         m.git_ref = format!("v{}", env!("CARGO_PKG_VERSION"));
         m.commit = crate::marketplace_pin::builtin().map(|p| p.commit.clone());

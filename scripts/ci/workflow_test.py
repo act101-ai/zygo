@@ -552,6 +552,11 @@ class Release(unittest.TestCase):
         self.assertEqual(re.findall(r"secrets\.([A-Z0-9_]+)", self.text), ["ZYGO_MARKETPLACE_DEPLOY_KEY"])
         self.assertNotIn("plugins-wasm", self.text)
 
+    def test_independent_marketplace_tags_do_not_trigger_binary_release(self):
+        # D12: release.yml triggers on binary `v*` tags only; `marketplace-v*` tags publish independently.
+        self.assertIn("tags: ['v*']\n", self.text)
+        self.assertNotIn("tags: ['marketplace-", self.text)
+
     def test_tag_version_check_runs_in_the_marketplace_job_with_the_crate_version(self):
         run = script(step(job(self.text, "marketplace"), "Tag matches the crate version"))
         root = os.path.join(WORKFLOWS, "..", "..")

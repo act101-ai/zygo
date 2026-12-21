@@ -331,8 +331,48 @@ fn merge(base: &mut Table, top: Table, layer: Layer, path: &[String], rec: &mut 
 
 /// D67: `r` and `pin` are both semver tags (a leading `v` allowed) and `r` is below `pin`.
 pub fn ref_below(r: &str, pin: &str) -> bool {
-    let v = |s: &str| semver::Version::parse(s.strip_prefix('v').unwrap_or(s)).ok();
-    matches!((v(r), v(pin)), (Some(a), Some(b)) if a < b)
+    matches!((parse_semver_tag(r), parse_semver_tag(pin)), (Some(a), Some(b)) if a < b)
+}
+
+/// D12: parses a tag name (with an optional leading `v`) as a semantic version.
+/// Non-semantic refs (branch names, hex commit ids) return `None`.
+pub fn parse_semver_tag(r: &str) -> Option<semver::Version> {
+    semver::Version::parse(r.strip_prefix('v').unwrap_or(r)).ok()
+}
+
+/// D12: whether `candidate` satisfies the inclusive minimum `min` within the same major version
+/// (including major zero: `0.x` stays strictly below `1.0.0`, preserving prerelease ordering).
+pub fn compatible_version(min: &semver::Version, candidate: &semver::Version) -> bool {
+    candidate.major == min.major && candidate >= min
+}
+
+/// D12: whether `candidate_ref` is a semver tag compatible with the minimum semver tag `min_ref`.
+pub fn compatible_ref(min_ref: &str, candidate_ref: &str) -> bool {
+    matches!((parse_semver_tag(min_ref), parse_semver_tag(candidate_ref)), (Some(m), Some(c)) if compatible_version(&m, &c))
+}
+
+/// D12: the highest semver tag in `tags` compatible with minimum policy `min_ref` (same major,
+/// inclusive minimum, ties broken by tag name). Returns `None` if `min_ref` is not semver or no tag is eligible.
+pub fn highest_compatible_tag(tags: &[String], min_ref: &str) -> Option<String> {
+    let min = parse_semver_tag(min_ref)?;
+    tags.iter().filter_map(|t| Some((parse_semver_tag(t)?, t))).filter(|(v, _)| compatible_version(&min, v)).max().map(|(_, t)| t.clone())
+}
+
+/// D12: the highest semver tag in `tags` compatible with minimum policy `min_ref` and strictly above `above`.
+pub fn highest_compatible_above(tags: &[String], min_ref: &str, above: &semver::Version) -> Option<String> {
+    let min = parse_semver_tag(min_ref)?;
+    tags.iter()
+        .filter_map(|t| Some((parse_semver_tag(t)?, t)))
+        .filter(|(v, _)| compatible_version(&min, v) && v > above)
+        .max()
+        .map(|(_, t)| t.clone())
+}
+
+/// D12: the highest semver tag in `tags` whose major version is strictly above the major of `min_ref`,
+/// for diagnostics when a major upgrade requires an explicit validated policy change.
+pub fn next_major_tag(tags: &[String], min_ref: &str) -> Option<String> {
+    let min = parse_semver_tag(min_ref)?;
+    tags.iter().filter_map(|t| Some((parse_semver_tag(t)?, t))).filter(|(v, _)| v.major > min.major).max().map(|(_, t)| t.clone())
 }
 
 fn keyed(path: &[String]) -> bool {

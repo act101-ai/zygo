@@ -199,6 +199,46 @@ check "a missing tree: nothing pushed" [ -z "$(git -C "$R6" for-each-ref)" ]
 if run "$T/absent.git" v2.0.0 "$A" "$T/tree1" "$T/pin6.toml"; then bad "an unreachable remote is refused"; else ok "an unreachable remote is refused"; fi
 check "an unreachable remote: no pin file" [ ! -e "$T/pin6.toml" ]
 
+# 8. independent marketplace-only release (D12): immutable tag without binary-tag collision or Zygo-Commit requirement
+mktree "$T/tree8" two8
+RM=$(newremote rm)
+if run "$RM" v1.3.0 "$A" "$T/tree1" "$T/pin8_base.toml"; then ok "marketplace-only baseline v1.3.0: exit 0"; else
+	cat "$T/err.log"
+	bad "marketplace-only baseline v1.3.0: exit 0"
+fi
+base_v130=$(tagcommit "$RM" v1.3.0)
+if ZYGO_MARKETPLACE_REMOTE="$RM" MARKETPLACE_OUT="$T/tree8" MARKETPLACE_PIN_OUT="$T/pin8_mp.toml" \
+	sh scripts/publish-marketplace.sh --marketplace-only marketplace-v1.3.1 2>"$T/err.log"; then
+	ok "marketplace-only marketplace-v1.3.1: exit 0"
+else
+	cat "$T/err.log"
+	bad "marketplace-only marketplace-v1.3.1: exit 0"
+fi
+check "marketplace-only: baseline v1.3.0 unchanged" [ "$(tagcommit "$RM" v1.3.0)" = "$base_v130" ]
+check "marketplace-only: no binary v1.3.1 tag created" [ -z "$(git -C "$RM" tag -l v1.3.1)" ]
+check "marketplace-only: marketplace-v1.3.1 created" [ -n "$(git -C "$RM" tag -l marketplace-v1.3.1)" ]
+check "marketplace-only: subject is marketplace marketplace-v1.3.1" [ "$(git -C "$RM" log -1 --format=%s marketplace-v1.3.1^{commit})" = "marketplace marketplace-v1.3.1" ]
+check "marketplace-only: tree is tree8" [ "$(git -C "$RM" show marketplace-v1.3.1:plugins/x/file)" = two8 ]
+# Re-running with same tree is idempotent.
+if ZYGO_MARKETPLACE_REMOTE="$RM" MARKETPLACE_OUT="$T/tree8" MARKETPLACE_PIN_OUT="$T/pin8_mp2.toml" \
+	sh scripts/publish-marketplace.sh --marketplace-only marketplace-v1.3.1 2>"$T/err.log"; then
+	ok "marketplace-only same tree: exit 0"
+else
+	cat "$T/err.log"
+	bad "marketplace-only same tree: exit 0"
+fi
+check "marketplace-only same tree: no new commit" [ "$(count "$RM")" = 2 ]
+# Re-running with different tree is refused (immutable tag).
+mktree "$T/tree3" three
+rm -f "$T/pin8_mp3.toml"
+if ZYGO_MARKETPLACE_REMOTE="$RM" MARKETPLACE_OUT="$T/tree3" MARKETPLACE_PIN_OUT="$T/pin8_mp3.toml" \
+	sh scripts/publish-marketplace.sh --marketplace-only marketplace-v1.3.1 2>"$T/err.log"; then
+	bad "marketplace-only different tree: exit non-zero"
+else
+	ok "marketplace-only different tree: exit non-zero"
+fi
+check "marketplace-only different tree: no pin file" [ ! -e "$T/pin8_mp3.toml" ]
+
 if [ "$fails" -ne 0 ]; then
 	echo "$fails failed"
 	exit 1

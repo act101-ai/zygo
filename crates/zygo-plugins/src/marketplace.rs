@@ -16,7 +16,7 @@ use crate::select::{edit_user_config, selection, set_enabled, PluginId};
 use crate::store;
 use crate::sync::{
     check_failed, checkout_folder, clone_args, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, resolve_external,
-    rewrite_config, sync_with, Git, Scope, SyncOpts, SyncReport, TOTAL,
+    resolve_external_compatible, rewrite_config, sync_with, Git, Scope, SyncOpts, SyncReport, TOTAL,
 };
 
 /// The roots one command works in: paths, the config loader and the git seam.
@@ -409,12 +409,33 @@ impl Update<'_> {
             } else {
                 (None, None)
             };
+            let scope = format!("{}:{}", m.name, x.plugin);
+            // D12: an automatic marketplace update cannot raise an external plugin's allowed major.
+            if x.sha.is_none()
+                && o.repo == x.repo
+                && o.path == x.path
+                && let Some(old_ref) = o.git_ref.as_deref()
+                && let Some(new_ref) = x.git_ref.as_deref()
+                && let (Some(old_min), Some(new_min)) =
+                    (zygo_config::layers::parse_semver_tag(old_ref), zygo_config::layers::parse_semver_tag(new_ref))
+                && new_min.major != old_min.major
+            {
+                report.failures.push((scope, format!("major version policy change {old_ref} -> {new_ref} requires explicit validation")));
+                continue;
+            }
             let one = || -> anyhow::Result<Option<(String, PluginReport)>> {
                 let url = clone_url(&format!("github:{}", x.repo))?;
                 let scope = x.path.as_deref().map_or(Scope::Whole, Scope::Path);
                 let src = Probe::clone(git, &self.env.paths.marketplaces_dir, &url, scope, self.step())?;
                 let commit = match &x.sha {
                     Some(sha) => sha.clone(),
+                    None if x.git_ref.as_deref().and_then(zygo_config::layers::parse_semver_tag).is_some() => {
+                        let min_ref = x.git_ref.as_deref().expect("checked");
+                        match resolve_external_compatible(git, &src.dir, min_ref, self.step()) {
+                            Ok((c, _)) => c,
+                            Err(_) => g(resolve_external(git, &src.dir, Some(min_ref), self.step()))?,
+                        }
+                    }
                     None => g(resolve_external(git, &src.dir, x.git_ref.as_deref(), self.step()))?,
                 };
                 if commit == o.commit && !moved {
@@ -430,7 +451,6 @@ impl Update<'_> {
                 };
                 Ok(Some((commit, check_external_at(&src.dir, x.path.as_deref(), d, modes))))
             };
-            let scope = format!("{}:{}", m.name, x.plugin);
             match one() {
                 Ok(None) => {}
                 // M1: a moved head that fails the check is a failure, as a source that cannot be read; the pin stays.
@@ -478,7 +498,19 @@ impl Update<'_> {
             now = Some(commit);
         }
         let kept = self.pin.clone().or_else(|| now.clone());
-        let above = if m.git_ref.is_empty() { highest(&tags, None) } else { current.as_ref().and_then(|c| highest(&tags, Some(c))) };
+        // D12: stay within the same major (including major zero); report higher major without selecting it.
+        let above = if m.git_ref.is_empty() {
+            highest(&tags, None)
+        } else {
+            current.as_ref().and_then(|c| zygo_config::layers::highest_compatible_above(&tags, &m.git_ref, c))
+        };
+        if let Some(next_major) = (!m.git_ref.is_empty()).then(|| zygo_config::layers::next_major_tag(&tags, &m.git_ref)).flatten() {
+            report.lines.push(format!(
+                "marketplace {}: compatible maximum reached; major update {} requires explicit validated policy change",
+                esc(&m.name),
+                esc(&next_major)
+            ));
+        }
         let (to_ref, to_commit) = match (above, now) {
             (Some(tag), _) => {
                 let commit = probe.resolve(&tag, step())?.0;

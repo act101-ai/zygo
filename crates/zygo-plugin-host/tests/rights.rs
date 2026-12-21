@@ -1505,3 +1505,18 @@ fn concurrent_plugin_runs_parallel_tool_calls_one_at_a_time() {
     });
     assert_eq!(set.lock().unwrap().pool_high_water("alpha"), 1);
 }
+
+#[test] // D40: compatible privileged first-party plugins with changed digests do not acquire host rights without a zygo release
+fn d40_changed_digest_for_privileged_first_party_plugin_does_not_acquire_host_rights() {
+    let changed_digest = "ff".repeat(32);
+    for privileged in ["zygo-workspace", "zygo-work", "zygo-mail"] {
+        assert_ne!(first_party::pinned_digest(privileged), Some(changed_digest.as_str()));
+        assert_ne!(first_party::legacy_digest(privileged), Some(changed_digest.as_str()));
+        assert!(!first_party::is_first_party("zygo", privileged, &changed_digest), "D40: {privileged} with unpinned digest must NOT be first-party");
+    }
+    assert_eq!(first_party::SESSION_FILES, ["zygo-workspace", "zygo-work"]);
+    assert_eq!(first_party::WORK_UNITS, "zygo-work");
+    assert_eq!(first_party::IDLE, "zygo-mail");
+    assert_eq!(first_party::hook_owner("work"), Some("zygo-work"));
+    assert_eq!(first_party::hook_owner("workspace"), Some("zygo-workspace"));
+}

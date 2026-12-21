@@ -520,12 +520,52 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         }
     }
 
-    // D4, D6: resolve `ref`, choose the pin.
-    let (resolved, is_tag) = resolve(&ctx.git, &cache, &m.git_ref, deadline)?;
+    // D4, D6, D12: resolve `ref` (compatible semver minimum policy when semver and not an explicit non-builtin commit pin).
+    let compat_mp = zygo_config::layers::parse_semver_tag(&m.git_ref).is_some() && (layer == "builtin" || m.commit.is_none());
+    let (resolved, resolved_tag, is_tag) = if compat_mp {
+        match resolve_compatible_marketplace(&ctx.git, &cache, &m.git_ref, deadline) {
+            Ok((c, tag)) => (c, tag, true),
+            Err(_) => {
+                let (c, t) = resolve(&ctx.git, &cache, &m.git_ref, deadline)?;
+                (c, m.git_ref.clone(), t)
+            }
+        }
+    } else {
+        let (c, t) = resolve(&ctx.git, &cache, &m.git_ref, deadline)?;
+        (c, m.git_ref.clone(), t)
+    };
     let same_record = recorded.filter(|r| r.source == m.source && r.git_ref == m.git_ref);
-    // D9: `sync_one_in` (enable) syncs at the recorded pin; a full sync takes a configured commit first.
+    // D9, D12: `sync_one_in` (enable) syncs at the recorded pin.
+    // For a compatible semver minimum policy:
+    // - When a strictly higher compatible tag exists (`resolved_tag != m.git_ref`), select it unless the prior
+    //   recorded commit appears to have been force-moved (not an older compatible tag, not the baseline commit,
+    //   and not an ancestor of the resolved commit).
+    // - When `resolved_tag == m.git_ref`, keep the configured/recorded commit and report a moved tag if different.
+    let upgraded_compat = compat_mp
+        && resolved_tag != m.git_ref
+        && match same_record {
+            None => true,
+            Some(r) if r.commit == resolved => false,
+            Some(r) => {
+                if m.commit.as_deref() == Some(r.commit.as_str()) {
+                    true
+                } else {
+                    let prev_tags = tags_pointing_at(&ctx.git, &cache, &r.commit, deadline).unwrap_or_default();
+                    let resolved_ver = zygo_config::layers::parse_semver_tag(&resolved_tag);
+                    // Only treat as a newer compatible release if the prior commit still carries a strictly
+                    // lower compatible tag (e.g. v1.1.0 -> v1.2.0). A force-moved tag leaves its old commit
+                    // untagged and MUST be refused with the moved-tag warning even when fast-forward.
+                    resolved_ver.as_ref().is_some_and(|rv| {
+                        prev_tags.iter().any(|t| zygo_config::layers::parse_semver_tag(t).is_some_and(|pv| pv.major == rv.major && pv < *rv))
+                    })
+                }
+            }
+        };
     let pin = match (ctx.one, same_record) {
         (Some(_), Some(r)) => r.commit.clone(),
+        _ if upgraded_compat => resolved.clone(),
+        _ if compat_mp && same_record.is_some() => same_record.unwrap().commit.clone(),
+        _ if compat_mp && resolved_tag != m.git_ref => resolved.clone(),
         _ => m.commit.clone().or_else(|| same_record.map(|r| r.commit.clone())).unwrap_or_else(|| resolved.clone()),
     };
     let present = |d| ctx.git.run(&cache, &["cat-file", "-e", "--end-of-options", &format!("{pin}^{{commit}}")], d).is_ok();
@@ -545,10 +585,11 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     };
     ensure_pin()?;
     if ctx.one.is_none() && is_tag && pin != resolved {
-        report.lines.push(format!("marketplace {0}: tag {1} moved; run zygo marketplace update {0} --accept", m.name, zygo_core::esc(&m.git_ref)));
+        report.lines.push(format!("marketplace {0}: tag {1} moved; run zygo marketplace update {0} --accept", m.name, zygo_core::esc(&resolved_tag)));
     }
 
-    // D9 item 25: unchanged content is skipped.
+    // D9 item 25, D12: unchanged content is skipped, except when a selected external plugin uses a compatible
+    // semver minimum policy (it must be checked independently of marketplace commit changes).
     let mine = |e: &&StoredEntry| e.marketplace == m.name;
     let selected: Vec<&PluginId> = ctx.set.iter().filter(|i| i.marketplace == m.name).collect();
     if ctx.one.is_none()
@@ -560,6 +601,7 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
             .iter()
             .filter(|(i, _)| i.marketplace == m.name)
             .all(|(i, c)| old.plugins.iter().any(|e| mine(&e) && e.plugin == i.plugin && e.origin.as_ref().is_some_and(|o| o.commit == *c)))
+        && !has_compatible_external(&cache, &selected)
         && leftovers(root, &m.name, &old, &[]).is_empty()
         && manifest_tmps(root).is_empty()
     {
@@ -768,8 +810,62 @@ fn entry_versions(cache: &Path) -> HashMap<String, String> {
     list.iter().filter_map(|e| Some((e.get("name")?.as_str()?.to_string(), e.get("version")?.as_str()?.to_string()))).collect()
 }
 
-/// PS§6.2, PS§6.3: the pin of `x` (sha, update pin, record, ref, default branch), then keep the store entry, or fetch
-/// into `<mdir>/<m>.src/<p>`, check the root as one plugin and stage it with its `origin`. `mpin` is the marketplace pin.
+/// D12: whether the cached `marketplace.json` lists any selected external plugin with a semver minimum `ref`
+/// and no `sha`, meaning it must be checked independently of marketplace commit changes.
+fn has_compatible_external(cache: &Path, selected: &[&PluginId]) -> bool {
+    let Some(v) =
+        std::fs::read(cache.join(".claude-plugin/marketplace.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    else {
+        return false;
+    };
+    let Some(list) = v.get("plugins").and_then(serde_json::Value::as_array) else { return false };
+    list.iter().any(|e| {
+        let Some(name) = e.get("name").and_then(serde_json::Value::as_str) else { return false };
+        if !selected.iter().any(|i| i.plugin == name) {
+            return false;
+        }
+        let Some(src) = e.get("source").and_then(serde_json::Value::as_object) else { return false };
+        src.get("sha").is_none() && src.get("ref").and_then(serde_json::Value::as_str).and_then(zygo_config::layers::parse_semver_tag).is_some()
+    })
+}
+
+/// D12: all tag names in `cache`.
+pub(crate) fn list_tags(git: &Git, cache: &Path, deadline: Instant) -> Result<Vec<String>, String> {
+    let out = git.run(cache, &["for-each-ref", "--format=%(refname:strip=2)", "refs/tags"], deadline)?;
+    Ok(out.lines().map(str::to_string).collect())
+}
+
+/// D12: tag names pointing directly at `commit`.
+fn tags_pointing_at(git: &Git, cache: &Path, commit: &str, deadline: Instant) -> Result<Vec<String>, String> {
+    let out = git.run(cache, &["for-each-ref", "--points-at", commit, "--format=%(refname:strip=2)", "refs/tags"], deadline)?;
+    Ok(out.lines().map(str::to_string).collect())
+}
+
+/// D12: resolves the highest semver tag compatible with minimum policy `min_ref` (same major, including major zero)
+/// and returns `(peeled_commit, tag_name)`.
+pub(crate) fn resolve_compatible_marketplace(git: &Git, cache: &Path, min_ref: &str, deadline: Instant) -> Result<(String, String), String> {
+    let tags = list_tags(git, cache, deadline)?;
+    let best = zygo_config::layers::highest_compatible_tag(&tags, min_ref).ok_or_else(|| format!("no compatible semver tag for {min_ref}"))?;
+    let (commit, _) = resolve(git, cache, &best, deadline)?;
+    Ok((commit, best))
+}
+
+/// D12: resolves an external source with a semver minimum `ref` to the highest compatible tag (same major,
+/// including major zero) and returns `(peeled_commit, tag_name)`.
+pub(crate) fn resolve_external_compatible(git: &Git, cache: &Path, min_ref: &str, deadline: Instant) -> Result<(String, String), String> {
+    let tags = list_tags(git, cache, deadline)?;
+    let best = zygo_config::layers::highest_compatible_tag(&tags, min_ref).ok_or_else(|| format!("no compatible semver tag for {min_ref}"))?;
+    let spec = format!("refs/tags/{best}^{{commit}}");
+    let commit = git.run(cache, &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec], deadline)?;
+    if !hex40(&commit) {
+        return Err("ref is not a tag or a branch".into());
+    }
+    Ok((commit, best))
+}
+
+/// PS§6.2, PS§6.3, D12: the pin of `x` (sha, update pin, record, compatible semver minimum, ref, default branch),
+/// then keep the store entry, or fetch into `<mdir>/<m>.src/<p>`, check the root as one plugin and stage it with its
+/// `origin`. `mpin` is the marketplace pin.
 fn sync_external(
     ctx: &Ctx,
     m: &str,
@@ -786,14 +882,55 @@ fn sync_external(
     let root = &ctx.paths.plugin_store;
     let d = (Instant::now() + ctx.per_marketplace).min(ctx.end);
     let id = PluginId { marketplace: m.to_string(), plugin: x.plugin.clone() };
+    let compat_min = if x.sha.is_none() { x.git_ref.as_deref().and_then(zygo_config::layers::parse_semver_tag) } else { None };
+    let compat_ext = compat_min.is_some();
+
+    // D12: an automatic marketplace update cannot raise an external plugin's allowed major.
+    if let (Some(new_min), Some(old_orig)) = (&compat_min, prior.and_then(|e| e.origin.as_ref()))
+        && old_orig.repo == x.repo
+        && old_orig.path == x.path
+        && let Some(old_ref) = old_orig.git_ref.as_deref()
+        && let Some(old_min) = zygo_config::layers::parse_semver_tag(old_ref)
+        && new_min.major != old_min.major
+    {
+        return Err(format!("major version policy change {old_ref} -> {} requires explicit validation", x.git_ref.as_deref().unwrap_or_default()));
+    }
+
     let same = |o: &Origin| o.repo == x.repo && o.path == x.path && o.git_ref == x.git_ref && o.sha == x.sha;
+    // D12: an eligible verified copy may be retained when a compatible external fetch fails.
+    let eligible_prior = || {
+        let min = compat_min.as_ref()?;
+        prior
+            .filter(|e| {
+                e.origin.as_ref().is_some_and(same)
+                    && zygo_config::layers::parse_semver_tag(&e.version).is_some_and(|pv| zygo_config::layers::compatible_version(min, &pv))
+                    && store::verify(root, e)
+            })
+            .map(|e| Ext::Kept(StoredEntry { commit: mpin.to_string(), ..e.clone() }))
+    };
     // design.md §4.5: a record is good only for the marketplace commit at which it was made.
+    // D12: a compatible semver-min external source checks its remote tags independently of marketplace commit changes
+    // (unless an explicit update pin was supplied).
     let record = prior.filter(|e| e.commit == mpin).and_then(|e| e.origin.as_ref()).filter(|o| same(o)).map(|o| o.commit.clone());
-    let known = x.sha.clone().or_else(|| ctx.pins.get(&id).cloned()).or(record).filter(|c| hex40(c));
+    let known = if compat_ext {
+        ctx.pins.get(&id).cloned().filter(|c| hex40(c))
+    } else {
+        x.sha.clone().or_else(|| ctx.pins.get(&id).cloned()).or(record).filter(|c| hex40(c))
+    };
     let kept = |k: &str| {
         prior
             .filter(|e| {
-                e.origin.as_ref().is_some_and(|o| same(o) && o.commit == k) && entry_version.is_none_or(|v| v == e.version) && store::verify(root, e)
+                let ver_ok = match entry_version {
+                    None => true,
+                    Some(v) if compat_ext => {
+                        matches!(
+                            (zygo_config::layers::parse_semver_tag(v), zygo_config::layers::parse_semver_tag(&e.version)),
+                            (Some(ev), Some(pv)) if zygo_config::layers::compatible_version(&ev, &pv)
+                        )
+                    }
+                    Some(v) => v == e.version,
+                };
+                e.origin.as_ref().is_some_and(|o| same(o) && o.commit == k) && ver_ok && store::verify(root, e)
             })
             .map(|e| Ext::Kept(StoredEntry { commit: mpin.to_string(), ..e.clone() }))
     };
@@ -803,7 +940,7 @@ fn sync_external(
         return Ok(e);
     }
     if Instant::now() >= d {
-        return Err("git timed out".into());
+        return eligible_prior().map(Ok).unwrap_or_else(|| Err("git timed out".into()));
     }
     if !valid_name(&x.plugin) {
         return Err("unsafe plugin name".into());
@@ -813,10 +950,13 @@ fn sync_external(
     std::fs::create_dir_all(&sdir).map_err(|e| format!("cache: {e}"))?;
     let cache = sdir.join(&x.plugin);
     let scope = x.path.as_deref().map_or(Scope::Whole, Scope::Path);
-    let fresh = ensure_cache(ctx, &cache, &url, None, "", scope, d)?;
+    let fresh = match ensure_cache(ctx, &cache, &url, None, "", scope, d) {
+        Ok(f) => f,
+        Err(e) => return eligible_prior().map(Ok).unwrap_or(Err(e)),
+    };
     rewrite_config(&cache, &url, scope).map_err(|e| format!("cache config: {e}"))?;
-    if !fresh {
-        ctx.git.run(&cache, &FETCH_ALL, d)?;
+    if !fresh && let Err(e) = ctx.git.run(&cache, &FETCH_ALL, d) {
+        return eligible_prior().map(Ok).unwrap_or(Err(e));
     }
     let pin = match known {
         Some(p) => {
@@ -832,6 +972,25 @@ fn sync_external(
                 }
             }
             p
+        }
+        None if compat_ext => {
+            let min_ref = x.git_ref.as_deref().expect("compat_ext implies git_ref");
+            let (resolved, best_tag) = match resolve_external_compatible(&ctx.git, &cache, min_ref, d) {
+                Ok(pair) => pair,
+                Err(_) => {
+                    let c = resolve_external(&ctx.git, &cache, Some(min_ref), d)?;
+                    (c, min_ref.to_string())
+                }
+            };
+            // Moved-tag guard: if the exact minimum tag moved without a higher compatible tag, keep prior verified copy.
+            if best_tag == min_ref
+                && let Some(prev) = prior.and_then(|e| e.origin.as_ref()).filter(|o| same(o))
+                && prev.commit != resolved
+                && prior.is_some_and(|e| store::verify(root, e))
+            {
+                return Err(format!("marketplace {m}: tag {best_tag} moved; run zygo marketplace update {m} --accept"));
+            }
+            resolved
         }
         None => resolve_external(&ctx.git, &cache, x.git_ref.as_deref(), d)?,
     };
@@ -858,9 +1017,15 @@ fn sync_external(
         return Err(v(Rule::BadName, format!("plugin entry name {:?} is not plugin.json name {:?}", x.plugin, rep.name)));
     }
     if let Some(ev) = entry_version.and_then(|s| semver::Version::parse(s).ok())
-        && semver::Version::parse(&rep.version).is_ok_and(|pv| pv != ev)
+        && let Ok(pv) = semver::Version::parse(&rep.version)
     {
-        return Err(v(Rule::VersionMismatch, format!("plugin {}: marketplace version {ev} is not plugin.json version {}", x.plugin, rep.version)));
+        let ok = if compat_ext { zygo_config::layers::compatible_version(&ev, &pv) } else { pv == ev };
+        if !ok {
+            return Err(v(
+                Rule::VersionMismatch,
+                format!("plugin {}: marketplace version {ev} is not plugin.json version {}", x.plugin, rep.version),
+            ));
+        }
     }
     if let Some(first) = rep.violations.first() {
         return Err(check_failed(first));

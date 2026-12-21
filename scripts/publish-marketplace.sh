@@ -1,16 +1,22 @@
 #!/bin/sh
 # Publishes the zygo marketplace tree, tags it, and writes the pin file (MK§6.4, D17).
 #
-# Usage: sh scripts/publish-marketplace.sh <tag>          (the tag is the zygo tag, for example v0.6.7)
+# Usage:
+#   sh scripts/publish-marketplace.sh <tag>                    (binary release: tag is the zygo tag, e.g. v1.3.0)
+#   sh scripts/publish-marketplace.sh --marketplace-only <tag> (independent marketplace release: e.g. marketplace-v1.3.1 or v1.3.1;
+#                                                               does not tag the zygo binary repo or require a binary release)
 # Reads the tree that scripts/build-marketplace.sh wrote (target/marketplace/). Then, in a clone of the marketplace
 # repository:
-#   - the tag exists and its commit holds the trailer `Zygo-Commit: <this zygo commit>`: nothing is published; the
-#     tag is used (a later run of the same commit gives the same pin);
-#   - the tag exists with another trailer: exit 1 with one line (the version was cut from another commit);
-#   - no tag: the clone content becomes the tree. A commit `zygo <tag>` with the trailer is made when the tree
-#     changed, or when the head commit holds another trailer (so that the tag always names this zygo commit).
+#   - binary release: the tag exists and its commit holds the trailer `Zygo-Commit: <this zygo commit>`: nothing is
+#     published; the tag is used (a later run of the same commit gives the same pin);
+#   - binary release: the tag exists with another trailer: exit 1 with one line (the version was cut from another commit);
+#   - marketplace-only: the tag is immutable (if it already exists with the same tree, exit 0; with another tree, exit 1);
+#     no `Zygo-Commit` requirement and no collision with binary `v*` release tags when using `marketplace-v*`;
+#   - no tag: the clone content becomes the tree. A commit `zygo <tag>` (or `marketplace <tag>` for --marketplace-only)
+#     is made when the tree changed (or when the binary release head commit holds another trailer).
 #     `main` is pushed with no force, then the tag.
-# Then it clones the tag again, and writes the pin file (`pin_digests render <clone> <tag> <commit>`).
+# Then it clones the tag again, and writes the pin file (`pin_digests render <clone> <tag> <commit>` for binary releases,
+# or `PIN_DIGESTS` / minimal ref+commit record for --marketplace-only).
 # Environment:
 #   ZYGO_MARKETPLACE_DEPLOY_KEY  the private SSH key (the text); unset: git uses its own credentials
 #   ZYGO_MARKETPLACE_REMOTE      the remote URL; default git@github.com:act101-ai/zygo-marketplace.git
@@ -29,10 +35,18 @@ fail() {
     exit 1
 }
 
-[ $# -eq 1 ] || fail "usage: publish-marketplace.sh <tag>"
+MARKETPLACE_ONLY=no
+if [ "${1:-}" = "--marketplace-only" ]; then
+    MARKETPLACE_ONLY=yes
+    shift
+fi
+[ $# -eq 1 ] || fail "usage: publish-marketplace.sh [--marketplace-only] <tag>"
 TAG=$1
 case "$TAG" in
 v[0-9]*) ;;
+marketplace-v[0-9]*)
+    MARKETPLACE_ONLY=yes
+    ;;
 *) fail "the tag $TAG does not start with v and a digit" ;;
 esac
 case "$TAG" in
@@ -42,12 +56,22 @@ esac
 REMOTE=${ZYGO_MARKETPLACE_REMOTE:-git@github.com:act101-ai/zygo-marketplace.git}
 TREE=${MARKETPLACE_OUT:-$ROOT/target/marketplace}
 PIN_OUT=${MARKETPLACE_PIN_OUT:-$ROOT/marketplace-pin.toml}
-ZCOMMIT=${ZYGO_COMMIT:-${GITHUB_SHA:-}}
-[ -n "$ZCOMMIT" ] || ZCOMMIT=$(git -C "$ROOT" rev-parse HEAD) || fail "no zygo commit"
-case "$ZCOMMIT" in
-*[!0-9a-f]* | "") fail "the zygo commit is not 40 hex characters" ;;
-esac
-[ ${#ZCOMMIT} -eq 40 ] || fail "the zygo commit is not 40 hex characters"
+if [ "$MARKETPLACE_ONLY" = yes ]; then
+    ZCOMMIT=${ZYGO_COMMIT:-${GITHUB_SHA:-}}
+    if [ -n "$ZCOMMIT" ]; then
+        case "$ZCOMMIT" in
+        *[!0-9a-f]*) fail "the zygo commit is not 40 hex characters" ;;
+        esac
+        [ ${#ZCOMMIT} -eq 40 ] || fail "the zygo commit is not 40 hex characters"
+    fi
+else
+    ZCOMMIT=${ZYGO_COMMIT:-${GITHUB_SHA:-}}
+    [ -n "$ZCOMMIT" ] || ZCOMMIT=$(git -C "$ROOT" rev-parse HEAD) || fail "no zygo commit"
+    case "$ZCOMMIT" in
+    *[!0-9a-f]* | "") fail "the zygo commit is not 40 hex characters" ;;
+    esac
+    [ ${#ZCOMMIT} -eq 40 ] || fail "the zygo commit is not 40 hex characters"
+fi
 [ -f "$TREE/.claude-plugin/marketplace.json" ] || fail "no tree in $TREE (run scripts/build-marketplace.sh)"
 
 W=$(mktemp -d)
@@ -82,13 +106,34 @@ remote_has_tag() {
     [ -n "$out" ]
 }
 
-# The tag exists: fetch it and check its trailer.
+# Compute the git tree hash of a directory without touching the remote.
+tree_hash_of() {
+    local_tmp="$W/tree-idx"
+    rm -rf "$local_tmp"
+    mkdir -p "$local_tmp"
+    cp -R "$1"/. "$local_tmp"/
+    rm -rf "$local_tmp/.git"
+    git -C "$local_tmp" init -q
+    git -C "$local_tmp" add -A
+    git -C "$local_tmp" write-tree
+    rm -rf "$local_tmp"
+}
+
+# The tag exists: fetch it and check its trailer (binary release) or tree immutability (marketplace-only).
 use_tag() {
     g fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" || fail "cannot fetch the tag $TAG"
-    have=$(trailer_of "$TAG^{commit}")
-    [ "$have" = "$ZCOMMIT" ] ||
-        fail "the tag $TAG exists with Zygo-Commit '$have', not $ZCOMMIT: the version was cut from another commit"
-    printf 'publish-marketplace: the tag %s exists for this commit; nothing published\n' "$TAG" >&2
+    if [ "$MARKETPLACE_ONLY" = yes ]; then
+        want_tree=$(tree_hash_of "$TREE") || fail "cannot compute tree hash"
+        have_tree=$(g rev-parse "$TAG^{tree}") || fail "cannot read tree of tag $TAG"
+        [ "$have_tree" = "$want_tree" ] ||
+            fail "the tag $TAG already exists with different content (immutable marketplace release)"
+        printf 'publish-marketplace: the tag %s exists with the same tree; nothing published\n' "$TAG" >&2
+    else
+        have=$(trailer_of "$TAG^{commit}")
+        [ "$have" = "$ZCOMMIT" ] ||
+            fail "the tag $TAG exists with Zygo-Commit '$have', not $ZCOMMIT: the version was cut from another commit"
+        printf 'publish-marketplace: the tag %s exists for this commit; nothing published\n' "$TAG" >&2
+    fi
 }
 
 if remote_has_tag; then
@@ -107,12 +152,22 @@ else
         commit=yes
     elif ! g diff --cached --quiet; then
         commit=yes
-    elif [ "$(trailer_of HEAD)" != "$ZCOMMIT" ]; then
+    elif [ "$MARKETPLACE_ONLY" = no ] && [ "$(trailer_of HEAD)" != "$ZCOMMIT" ]; then
         commit=yes
     fi
     if [ "$commit" = yes ]; then
-        g -c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com \
-            commit -q --allow-empty -m "zygo $TAG" -m "Zygo-Commit: $ZCOMMIT" || fail "cannot commit"
+        if [ "$MARKETPLACE_ONLY" = yes ]; then
+            if [ -n "$ZCOMMIT" ]; then
+                g -c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com \
+                    commit -q --allow-empty -m "marketplace $TAG" -m "Marketplace-Release: $TAG" -m "Zygo-Commit: $ZCOMMIT" || fail "cannot commit"
+            else
+                g -c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com \
+                    commit -q --allow-empty -m "marketplace $TAG" -m "Marketplace-Release: $TAG" || fail "cannot commit"
+            fi
+        else
+            g -c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com \
+                commit -q --allow-empty -m "zygo $TAG" -m "Zygo-Commit: $ZCOMMIT" || fail "cannot commit"
+        fi
         if ! g push -q origin HEAD:refs/heads/main 2>"$W/err"; then
             # A run of the same commit may have pushed first (main is not a fast-forward now): when the remote
             # has the tag, its trailer decides (MK§6.10); otherwise the push failed for another reason.
@@ -144,6 +199,8 @@ git clone -q --branch "$TAG" "$REMOTE" "$PINCLONE" 2>"$W/err" || fail "cannot cl
 PINCOMMIT=$(git -C "$PINCLONE" rev-parse HEAD) || fail "no commit in the clone of the tag"
 if [ -n "${PIN_DIGESTS:-}" ]; then
     $PIN_DIGESTS render "$PINCLONE" "$TAG" "$PINCOMMIT" >"$W/pin.toml" || fail "pin_digests failed"
+elif [ "$MARKETPLACE_ONLY" = yes ]; then
+    printf 'ref = "%s"\ncommit = "%s"\n' "$TAG" "$PINCOMMIT" >"$W/pin.toml"
 else
     cargo run -q --locked --manifest-path "$ROOT/Cargo.toml" -p zygo-plugins --example pin_digests -- \
         render "$PINCLONE" "$TAG" "$PINCOMMIT" >"$W/pin.toml" || fail "pin_digests failed"

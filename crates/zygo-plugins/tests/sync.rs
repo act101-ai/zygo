@@ -2258,3 +2258,133 @@ fn contract_signatures_exist() {
     let _: fn(&str, &str, &str) -> bool = is_approved;
     let _: fn(&str, &str, &str) -> anyhow::Result<()> = approve;
 }
+
+#[test]
+fn compatible_sync_selects_highest_eligible_including_zero_major_and_prerelease() {
+    use zygo_plugins::store;
+    let fx = Fx::new();
+    let repo = market_repo(&fx, &[("demo", "1.0.0")]);
+    let p = paths(&fx);
+
+    // Publish 1.0.0 (lower), 1.1.0-alpha.1, 1.1.0, and 2.0.0 (higher major - must NOT be selected).
+    repo.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.1.0"}]}"#,
+    );
+    plugin_files(&repo, "plugins/demo", "demo", "1.1.0");
+    repo.write("plugins/demo/skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nCompatible 1.1.0.\n");
+    let c110 = repo.commit("v1.1.0");
+    repo.tag("v1.1.0");
+
+    repo.write(".claude-plugin/marketplace.json", r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.2.0-beta.1"}]}"#);
+    plugin_files(&repo, "plugins/demo", "demo", "1.2.0-beta.1");
+    let c120b = repo.commit("v1.2.0-beta.1");
+    repo.tag("v1.2.0-beta.1");
+
+    repo.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"2.0.0"}]}"#,
+    );
+    plugin_files(&repo, "plugins/demo", "demo", "2.0.0");
+    repo.commit("v2.0.0");
+    repo.tag("v2.0.0");
+
+    let cfg = merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo"]), None);
+    let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
+    assert!(r.failures.is_empty(), "{r:?}");
+    let man = store::read_manifest(&p.plugin_store).unwrap().unwrap();
+    assert_eq!(man.marketplaces["team"].git_ref, "v1.0.0");
+    assert_eq!(man.marketplaces["team"].commit, c120b);
+    assert_eq!(man.plugins[0].version, "1.2.0-beta.1");
+    assert_ne!(man.marketplaces["team"].commit, c110);
+
+    // Zero-major: 0.3.0 selects 0.4.0 and ignores 1.0.0.
+    let zfx = Fx::new();
+    let zrepo = market_repo(&zfx, &[("demo", "0.3.0")]);
+    let zp = paths(&zfx);
+    zrepo.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"0.4.0"}]}"#,
+    );
+    plugin_files(&zrepo, "plugins/demo", "demo", "0.4.0");
+    let c040 = zrepo.commit("v0.4.0");
+    zrepo.tag("v0.4.0");
+    zrepo.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}]}"#,
+    );
+    plugin_files(&zrepo, "plugins/demo", "demo", "1.0.0");
+    zrepo.commit("v1.0.0");
+    zrepo.tag("v1.0.0");
+
+    let zcfg = merged(&zfx, &mp("team", &zrepo.src(), "v0.3.0", None, &["demo"]), None);
+    let zr = sync_with(&zcfg, &zp, WIDE_TOTAL, &opts(&zfx));
+    assert!(zr.failures.is_empty(), "{zr:?}");
+    let zman = store::read_manifest(&zp.plugin_store).unwrap().unwrap();
+    assert_eq!(zman.marketplaces["team"].commit, c040);
+    assert_eq!(zman.plugins[0].version, "0.4.0");
+}
+
+#[test]
+fn compatible_sync_updates_builtin_marketplace_with_baseline_commit() {
+    use zygo_plugins::store;
+    let fx = Fx::new();
+    let repo = market_repo(&fx, &[("demo", "1.0.0")]);
+    let base = git(&repo.dir, &["rev-parse", "HEAD"]);
+    let p = paths(&fx);
+
+    let builtin = mp("zygo", &repo.src(), "v1.0.0", Some(&base), &["demo"]);
+    let cfg =
+        zygo_config::load_with_builtin(&zygo_config::LoadContext { paths: p.clone(), repo: None, team: None }, builtin.parse().unwrap()).unwrap();
+    let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
+    assert!(r.failures.is_empty(), "{r:?}");
+    assert_eq!(store::read_manifest(&p.plugin_store).unwrap().unwrap().plugins[0].version, "1.0.0");
+
+    // Publish compatible 1.1.0 with the same built-in minimum v1.0.0 and baseline commit.
+    repo.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"zygo","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.1.0"}]}"#,
+    );
+    plugin_files(&repo, "plugins/demo", "demo", "1.1.0");
+    let c110 = repo.commit("v1.1.0");
+    repo.tag("v1.1.0");
+
+    let r2 = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
+    assert!(r2.failures.is_empty(), "{r2:?}");
+    let man = store::read_manifest(&p.plugin_store).unwrap().unwrap();
+    assert_eq!(man.marketplaces["zygo"].git_ref, "v1.0.0");
+    assert_eq!(man.marketplaces["zygo"].commit, c110);
+    assert_eq!(man.plugins[0].version, "1.1.0");
+}
+
+#[test]
+fn compatible_sync_refuses_force_moved_higher_tag_even_when_fast_forward() {
+    use zygo_plugins::store;
+    let fx = Fx::new();
+    let repo = market_repo(&fx, &[("demo", "1.0.0")]);
+    let p = paths(&fx);
+    repo.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.1.0"}]}"#,
+    );
+    plugin_files(&repo, "plugins/demo", "demo", "1.1.0");
+    repo.write("plugins/demo/skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nORIGINAL-1.1.0\n");
+    let c110 = repo.commit("v1.1.0");
+    repo.tag("v1.1.0");
+
+    let cfg = merged(&fx, &mp("team", &repo.src(), "v1.0.0", None, &["demo"]), None);
+    let r1 = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
+    assert!(r1.failures.is_empty(), "{r1:?}");
+    assert_eq!(store::read_manifest(&p.plugin_store).unwrap().unwrap().marketplaces["team"].commit, c110);
+
+    // Force-move v1.1.0 forward onto a new commit on top of c110 (fast-forward move).
+    repo.write("plugins/demo/skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nMOVED-1.1.0\n");
+    repo.commit("force-move v1.1.0");
+    repo.tag_force("v1.1.0");
+
+    let r2 = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
+    assert!(r2.lines.iter().any(|l| l.contains("tag v1.1.0 moved")), "{r2:?}");
+    assert_eq!(store::read_manifest(&p.plugin_store).unwrap().unwrap().marketplaces["team"].commit, c110);
+    let skill = std::fs::read_to_string(p.plugin_store.join("team/demo/1.1.0/skills/hello/SKILL.md")).unwrap();
+    assert!(skill.contains("ORIGINAL-1.1.0") && !skill.contains("MOVED-1.1.0"), "{skill}");
+}

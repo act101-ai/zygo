@@ -786,3 +786,83 @@ fn clone_url_refuses_dot_segments_in_a_github_source() {
     }
     assert_eq!(zygo_plugins::sync::clone_url("github:o/r.x").unwrap(), "https://github.com/o/r.x.git");
 }
+
+#[test]
+fn compatible_external_sync_updates_without_marketplace_commit_change() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    src.tag("v1.0.0");
+    let m = market_with(&fx, &[r#"{"name":"ext","version":"1.0.0","source":{"source":"github","repo":"o/ext","ref":"v1.0.0"}}"#.to_string()]);
+    let m_commit = git(&m.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    let cfg = cfg_on(&fx, &m, &["demo", "ext"]);
+    let p = paths(&fx);
+    let r = sync(&fx, &cfg);
+    assert!(r.failures.is_empty(), "{r:?}");
+    assert_eq!(ext_entry(&p).unwrap().version, "1.0.0");
+
+    // Publish compatible v1.1.0 and incompatible v2.0.0 in the external repo WITHOUT touching the marketplace.
+    plugin_files(&src, "", "ext", "1.1.0");
+    src.write("skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nExternal 1.1.0.\n");
+    let c110 = src.commit("v1.1.0");
+    src.tag("v1.1.0");
+    plugin_files(&src, "", "ext", "2.0.0");
+    src.commit("v2.0.0");
+    src.tag("v2.0.0");
+
+    let r2 = sync(&fx, &cfg);
+    assert!(r2.failures.is_empty(), "{r2:?}");
+    let e = ext_entry(&p).unwrap();
+    assert_eq!(e.version, "1.1.0");
+    assert_eq!(e.commit, m_commit);
+    assert_eq!(e.origin.unwrap().commit, c110);
+}
+
+#[test]
+fn compatible_external_sync_blocks_major_bump_and_keeps_prior_copy() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    let c100 = git(&src.dir, &["rev-parse", "HEAD"]);
+    src.tag("v1.0.0");
+    let m = market_with(&fx, &[r#"{"name":"ext","version":"1.0.0","source":{"source":"github","repo":"o/ext","ref":"v1.0.0"}}"#.to_string()]);
+    let p = paths(&fx);
+    assert!(sync(&fx, &cfg_on(&fx, &m, &["demo", "ext"])).failures.is_empty());
+    assert_eq!(ext_entry(&p).unwrap().version, "1.0.0");
+
+    // Marketplace updates to ask for major 2 (v2.0.0) without explicit policy change.
+    plugin_files(&src, "", "ext", "2.0.0");
+    src.commit("v2.0.0");
+    src.tag("v2.0.0");
+    m.write(
+        MJ,
+        r#"{"name":"team","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"},{"name":"ext","version":"2.0.0","source":{"source":"github","repo":"o/ext","ref":"v2.0.0"}}]}"#,
+    );
+    m.commit("bump ext major");
+    m.tag("v1.1.0");
+
+    let cfg2 = merged(&fx, &mp("team", &m.src(), "v1.1.0", None, &["demo", "ext"]), None);
+    let r2 = sync(&fx, &cfg2);
+    assert!(r2.failures.iter().any(|(s, w)| s == "team:ext" && w.contains("major")), "{r2:?}");
+    let e = ext_entry(&p).unwrap();
+    assert_eq!(e.version, "1.0.0");
+    assert_eq!(e.origin.unwrap().commit, c100);
+}
+
+#[test]
+fn compatible_external_fetch_failure_retains_eligible_verified_copy() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    let c100 = git(&src.dir, &["rev-parse", "HEAD"]);
+    src.tag("v1.0.0");
+    let m = market_with(&fx, &[r#"{"name":"ext","version":"1.0.0","source":{"source":"github","repo":"o/ext","ref":"v1.0.0"}}"#.to_string()]);
+    let cfg = cfg_on(&fx, &m, &["demo", "ext"]);
+    let p = paths(&fx);
+    assert!(sync(&fx, &cfg).failures.is_empty());
+    std::fs::remove_dir_all(&src.dir).unwrap();
+
+    let r2 = sync(&fx, &cfg);
+    assert!(r2.failures.is_empty(), "{r2:?}");
+    let e = ext_entry(&p).unwrap();
+    assert_eq!(e.version, "1.0.0");
+    assert_eq!(e.origin.as_ref().unwrap().commit, c100);
+    assert!(store::verify(&p.plugin_store, &e));
+}
