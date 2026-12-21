@@ -73,6 +73,39 @@ fn agy_launch_builds_private_independent_settings() {
 }
 
 #[test]
+fn agy_launch_identity_binds_once() {
+    let root = tempfile::tempdir().unwrap();
+    let sd = context(root.path(), "identity").session_dir;
+    let a = "11111111-1111-4111-8111-111111111111";
+    let b = "22222222-2222-4222-8222-222222222222";
+    assert!(!sd.bind_agy_identity("", "").unwrap());
+    assert!(!sd.bind_agy_identity(a, b).unwrap());
+    assert!(sd.bind_agy_identity(a, a).unwrap());
+    assert!(sd.bind_agy_identity(a, a).unwrap());
+    assert!(!sd.bind_agy_identity(b, b).unwrap());
+}
+
+#[test]
+fn agy_launch_identity_concurrent_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let sd = context(root.path(), "race").session_dir;
+    let ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let threads: Vec<_> = ids
+        .into_iter()
+        .map(|id| {
+            let sd = sd.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                sd.bind_agy_identity(id, id).unwrap()
+            })
+        })
+        .collect();
+    assert_eq!(threads.into_iter().map(|t| t.join().unwrap()).filter(|won| *won).count(), 1);
+}
+
+#[test]
 fn agy_launch_rejects_proxy() {
     let root = tempfile::tempdir().unwrap();
     let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::new());

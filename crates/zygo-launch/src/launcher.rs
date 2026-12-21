@@ -846,6 +846,21 @@ impl Launcher {
                 opts.agent_session = None;
             }
         }
+        if agy {
+            let mut args = opts.args.iter();
+            while let Some(arg) = args.next() {
+                let id = if arg == "--conversation" { args.next().map(String::as_str) } else { arg.strip_prefix("--conversation=") };
+                if let Some(id) = id {
+                    if !sd.bind_agy_identity(id, id).unwrap_or(false) {
+                        out.line("zygo: invalid agy conversation identity");
+                        return signals::or_stopped(1);
+                    }
+                } else if arg == "--conversation" {
+                    out.line("zygo: agy conversation identity is missing");
+                    return signals::or_stopped(1);
+                }
+            }
+        }
         if let Some(transport) = opts.transport_override {
             let mut overrides = zygo_core::overrides::Overrides::load(&sd);
             overrides.transport = Some(transport);
