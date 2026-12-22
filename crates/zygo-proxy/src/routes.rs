@@ -17,7 +17,7 @@ use zygo_config::check::SUBSCRIPTION_LOCAL_ONLY;
 use zygo_config::Dialect;
 use zygo_usage::{RequestRow, Store};
 
-use crate::errors::ZygoError;
+use crate::errors::{genai_error, ZygoError};
 use crate::forward;
 use crate::identity::{authenticate, model_identity, team_label};
 use crate::models;
@@ -49,6 +49,8 @@ pub(crate) fn router(app: Arc<App>) -> Router {
         .route("/openai/v1/responses", post(responses))
         .route("/openai/v1/chat/completions", post(not_in_v1))
         .route("/openai/v1/models", get(openai_models))
+        .route("/genai/v1beta/models", get(genai_models))
+        .route("/genai/v1beta/models/{*rest}", post(genai_model_post))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .with_state(app)
@@ -69,7 +71,15 @@ fn path_dialect(uri: &Uri) -> Dialect {
     }
 }
 
+fn is_genai_path(uri: &Uri) -> bool {
+    let p = uri.path();
+    p == "/genai" || p.starts_with("/genai/")
+}
+
 async fn not_found(uri: Uri) -> Response {
+    if is_genai_path(&uri) {
+        return genai_error(StatusCode::NOT_FOUND, "no such route");
+    }
     ZygoError::new(StatusCode::NOT_FOUND, "zygo_not_found", "no such route").response(path_dialect(&uri))
 }
 
@@ -80,6 +90,9 @@ async fn not_in_v1() -> Response {
 }
 
 async fn method_not_allowed(uri: Uri) -> Response {
+    if is_genai_path(&uri) {
+        return genai_error(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+    }
     ZygoError::new(StatusCode::METHOD_NOT_ALLOWED, "zygo_method_not_allowed", "method not allowed").response(path_dialect(&uri))
 }
 
@@ -345,5 +358,42 @@ async fn openai_models(State(app): State<Arc<App>>, h: HeaderMap) -> Response {
     match model_identity(&h, &app.sessions).and_then(|s| app.sessions.accept(&s).map(|()| s)) {
         Ok(s) => Json(models::list_openai(&s)).into_response(),
         Err(e) => e.response(Dialect::Openai),
+    }
+}
+
+/// `GET /genai/v1beta/models`: the session's usable roles with their limits (AP§7.2); errors in Gemini form (AP§7.1).
+/// Counts requests whose `User-Agent` contains `auth_method=gateway` for the launch proof (AP§8.3 step 3).
+async fn genai_models(State(app): State<Arc<App>>, h: HeaderMap) -> Response {
+    match model_identity(&h, &app.sessions).and_then(|s| app.sessions.accept(&s).map(|()| s)) {
+        Ok(s) => {
+            if h.get_all(http::header::USER_AGENT).iter().filter_map(|v| v.to_str().ok()).any(|ua| ua.contains("auth_method=gateway")) {
+                s.note_genai_model_read();
+            }
+            Json(models::list_genai(&s, &app.served().cfg)).into_response()
+        }
+        Err(e) => genai_error(e.status, &e.message),
+    }
+}
+
+/// `POST /genai/v1beta/models/<model>:streamGenerateContent` and `:generateContent` (AP§7.1). Other methods under
+/// `/genai/v1beta/models/` return 404 in Gemini error form.
+async fn genai_model_post(State(app): State<Arc<App>>, rest: Result<Path<String>, PathRejection>, req: Request) -> Response {
+    let Ok(Path(rest)) = rest else {
+        return genai_error(StatusCode::NOT_FOUND, "no such route");
+    };
+    let (raw_model, stream) = if let Some(m) = rest.strip_suffix(":streamGenerateContent") {
+        (m, true)
+    } else if let Some(m) = rest.strip_suffix(":generateContent") {
+        (m, false)
+    } else {
+        return genai_error(StatusCode::NOT_FOUND, "no such route");
+    };
+    let model = raw_model.strip_prefix("models/").unwrap_or(raw_model);
+    if model.is_empty() || model.contains('/') {
+        return genai_error(StatusCode::NOT_FOUND, "no such route");
+    }
+    match model_identity(req.headers(), &app.sessions) {
+        Ok(s) => forward::handle_genai(app, s, model.to_owned(), stream, req).await,
+        Err(e) => genai_error(e.status, &e.message),
     }
 }

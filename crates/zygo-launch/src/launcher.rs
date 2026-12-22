@@ -419,6 +419,7 @@ impl Launcher {
                 }
             }
         }
+        let agy = adapter.agent() == crate::client::agy::ID.parse().expect("valid agy client id");
         let resume_store = zygo_core::resume_transport::ResumeTransportStore::at(&opts.paths);
         let generation = match resume_store.reserve_generation() {
             Ok(generation) => generation,
@@ -427,7 +428,7 @@ impl Launcher {
                 return 1;
             }
         };
-        if opts.member.is_none() && opts.transport_override.is_none() {
+        if !agy && opts.member.is_none() && opts.transport_override.is_none() {
             let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
             if resuming {
                 let store = native_store(adapter.agent(), &opts);
@@ -435,7 +436,9 @@ impl Launcher {
                     let client = adapter.agent().spec().id;
                     // A profile supplied by a server can select a different Claude account later.
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -474,7 +477,9 @@ impl Launcher {
                 let result = (|| -> std::io::Result<Option<String>> {
                     let client = adapter.agent().spec().id;
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -513,7 +518,9 @@ impl Launcher {
                 let result = (|| -> std::io::Result<Option<String>> {
                     let client = adapter.agent().spec().id;
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -552,7 +559,9 @@ impl Launcher {
                 let result = (|| -> std::io::Result<BTreeMap<String, zygo_core::RoleEffort>> {
                     let client = adapter.agent().spec().id;
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -586,12 +595,10 @@ impl Launcher {
             }
         }
         // Select from local layers before a server can supply its team configuration.
-        let profile_name = requested(&cfg, opts.profile.as_deref());
-        let agy = adapter.agent() == crate::client::agy::ID.parse().expect("valid agy client id");
-        let default_transport = if agy { zygo_core::Transport::LocalOnly } else { zygo_core::Transport::Proxy };
-        let (transport, warnings) = zygo_config::resolve_transport(
+        let profile_name = requested_profile(agy, &cfg, opts.profile.as_deref());
+        let (transport, warnings) = zygo_config::resolve_client_transport(
             &cfg,
-            default_transport,
+            adapter.agent().spec(),
             if opts.pool_member { None } else { profile_name.as_deref() },
             opts.pane_transport,
             opts.transport,
@@ -600,9 +607,27 @@ impl Launcher {
         for warning in warnings {
             out.line(&warning);
         }
-        if agy && (transport == zygo_core::Transport::Proxy || opts.server.is_some()) {
-            out.line("zygo: agy requires local-only transport and does not support --server");
-            return 2;
+        if agy && transport == zygo_core::Transport::Proxy {
+            if profile_name.is_none() {
+                out.line(crate::client::agy::PROXY_NEEDS_PROFILE);
+                return 2;
+            }
+            if opts.server.is_some() || cfg.config.server.url.is_some() {
+                out.line(crate::client::agy::SERVER_FLAG_REFUSED);
+                return 2;
+            }
+            if crate::client::agy::has_server_arg(&opts.args) {
+                out.line(crate::client::agy::AGY_SERVER_ARG_REFUSED);
+                return 2;
+            }
+        }
+        if agy {
+            let target = crate::client::agy::resume_target(&orig_args, opts.agent_session.as_ref());
+            let store = native_store(adapter.agent(), &opts);
+            if let Err(msg) = crate::client::agy::check_resume(transport, target.as_ref(), store.as_deref(), &resume_store) {
+                out.line(&msg);
+                return 2;
+            }
         }
         if transport == zygo_core::Transport::LocalOnly && opts.server.is_some() {
             out.line("zygo: --server conflicts with local-only transport");
@@ -674,7 +699,7 @@ impl Launcher {
         let mut cfg = cfg;
         let mut profile = None;
         let known = known_plugins(&selection(&cfg, None), &zygo_plugins::store::state(&opts.paths.plugin_store));
-        let name = requested(&cfg, opts.profile.as_deref());
+        let name = requested_profile(agy, &cfg, opts.profile.as_deref());
         // R§7.4 "The repository of a member launch" (FX-39 R1): the checkout of every definition step. A member reads at
         // its workspace's main worktree; a launch that is not a member at its current folder.
         let (def_top, def_cd) = match &opts.definition_root {
@@ -727,10 +752,15 @@ impl Launcher {
         // R§7.4 bullet 2: the pin of a default-branch read goes to the caller only when its profile is applied.
         let mut read_pin = None;
         let mut repo_def = RepoDefState::Unread;
+        let agy_proxy = agy && transport == zygo_core::Transport::Proxy;
         if let Some(n) = name {
             if !cfg.config.profile.contains_key(&n) {
                 // A name that no profile can have reads nothing.
                 let read = if !valid_name(&n) {
+                    if agy_proxy {
+                        out.line(&format!("zygo: profile {}: invalid profile name; agy was not started", zygo_core::esc(&n)));
+                        return 2;
+                    }
                     Err(format!("zygo: profile {} not found; launching without it", zygo_core::esc(&n)))
                 } else if let Some(pin) = &opts.definition {
                     let (pinned, state) = pinned_profile(&opts, &cfg, &n, pin, def_top.as_deref(), def_cd.as_deref());
@@ -754,14 +784,30 @@ impl Launcher {
                 };
                 match read {
                     Ok(m) => cfg = m,
-                    Err(line) => out.line(&line),
+                    Err(line) => {
+                        if agy_proxy {
+                            out.line(&agy_profile_error_line(&n, &line));
+                            return 2;
+                        }
+                        out.line(&line);
+                    }
                 }
             }
             if let Some(p) = select(&cfg, Some(&n)) {
                 let c = &cfg.config;
                 if let Some(dialect) = adapter.agent().spec().dialect {
                     match validate(&p, &c.role, &c.main_role, &c.catalog.view(), dialect, &known) {
-                        Err(v) => out.line(&format!("zygo: {v}; launching without the profile")),
+                        Err(v) => {
+                            if agy_proxy {
+                                out.line(&format!(
+                                    "zygo: profile {}: {}; agy was not started",
+                                    zygo_core::esc(&p.name),
+                                    zygo_core::esc(&profile_violation_reason(&p.name, &v))
+                                ));
+                                return 2;
+                            }
+                            out.line(&format!("zygo: {v}; launching without the profile"));
+                        }
                         Ok(()) => match cfg.apply_profile(&p.name) {
                             Ok(m) => {
                                 cfg = m;
@@ -770,12 +816,30 @@ impl Launcher {
                                     *o.lock().unwrap_or_else(|e| e.into_inner()) = Some(pin);
                                 }
                             }
-                            Err(e) => out.line(&format!("zygo: {e}; launching without the profile")),
+                            Err(e) => {
+                                if agy_proxy {
+                                    out.line(&format!(
+                                        "zygo: profile {}: {}; agy was not started",
+                                        zygo_core::esc(&p.name),
+                                        zygo_core::esc(&e.to_string())
+                                    ));
+                                    return 2;
+                                }
+                                out.line(&format!("zygo: {e}; launching without the profile"));
+                            }
                         },
                     }
                 } else {
-                    out.line("zygo: profile validation unavailable for this client; launching without the profile");
+                    out.line(&format!(
+                        "zygo: profile {}: client cannot validate profiles; {} was not started",
+                        zygo_core::esc(&p.name),
+                        adapter.agent().as_str()
+                    ));
+                    return 2;
                 }
+            } else if agy_proxy {
+                out.line(&format!("zygo: profile {}: not found; agy was not started", zygo_core::esc(&n)));
+                return 2;
             }
         }
         // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied (or a pool member's pins) and
@@ -792,6 +856,21 @@ impl Launcher {
                     return 2;
                 }
             };
+            if agy_proxy
+                && let Some(p) = profile.as_ref()
+                && !crate::client::agy::role_has_usable_provider(&cfg, Some(p), &cfg.config.main_role, adapter.agent(), &local)
+            {
+                out.line(&format!(
+                    "zygo: profile {} gives agy no usable provider for {}; agy was not started",
+                    zygo_core::esc(&p.name),
+                    zygo_core::esc(&cfg.config.main_role)
+                ));
+                return 2;
+            }
+            if agy_proxy && crate::client::agy::shared_server_running(&program, &probe_env, &opts.cwd, Duration::from_secs(5)) {
+                out.line(crate::client::agy::SHARED_SERVER_RUNNING);
+                return 2;
+            }
             if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
                 out.line(&line);
                 return 2;
@@ -842,6 +921,9 @@ impl Launcher {
                         return signals::or_stopped(1);
                     }
                 };
+                if agy_proxy && let Some(history_store) = native_store(adapter.agent(), &opts) {
+                    proxy.set_genai_admission(&grant.session, opts.paths.state_dir().join("resume-transport"), history_store);
+                }
                 let url = proxy.url();
                 let session = grant.session.clone();
                 (Some(grant), End::Local { proxy, session }, Some(url), store_err)
@@ -874,6 +956,13 @@ impl Launcher {
             End::Serve { .. } | End::Native => None,
         };
         if let Some(w) = grant.as_ref().and_then(|g| g.profile_warning.as_ref()) {
+            if agy_proxy {
+                out.line(&format!("zygo: {}; agy was not started", zygo_plugins::check::esc(w)));
+                if let End::Local { proxy, .. } = end {
+                    proxy.shutdown();
+                }
+                return signals::or_stopped(2);
+            }
             out.line(&format!("zygo: {}; launching without the profile", zygo_plugins::check::esc(w)));
             // R§7.4 bullet 2, R§12: the session refused the profile, so this start did not apply it; no pin goes to
             // the callback.
@@ -1110,7 +1199,28 @@ impl Launcher {
         let has_saved_overrides = saved_override.is_some() || saved_style.is_some() || saved_work_size.is_some() || !saved_role_effort.is_empty();
         let mut retain_restore = false;
         if marks.spawned.get() {
-            if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
+            if agy {
+                if has_saved_overrides {
+                    if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
+                        let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id).and_then(|key| {
+                            resume_store.save_choices_preserving_transport(
+                                &key,
+                                saved_style.clone(),
+                                saved_role_effort.clone(),
+                                saved_work_size.clone(),
+                                generation,
+                            )
+                        });
+                        if let Err(e) = result {
+                            out.line(&format!("zygo: cannot save session overrides: {e}"));
+                            retain_restore = true;
+                        }
+                    } else {
+                        out.line("zygo: cannot save session overrides: missing agent session or native store");
+                        retain_restore = true;
+                    }
+                }
+            } else if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
                 let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id).and_then(|key| {
                     resume_store.save_session_overrides(
                         &key,
@@ -1270,17 +1380,7 @@ fn native_store(agent: Agent, opts: &LaunchOpts) -> Option<String> {
         return None;
     };
     let path = if path.is_absolute() { path } else { opts.cwd.join(path) };
-    let mut normalized = PathBuf::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            _ => normalized.push(part.as_os_str()),
-        }
-    }
-    normalized.into_os_string().into_string().ok()
+    zygo_core::resume_transport::normalize_store_path(path)
 }
 
 impl Session<'_> {
@@ -1628,6 +1728,15 @@ impl Session<'_> {
             out.line(&format!("zygo: {}: sets {}; zygo cannot launch with it", p.file.display(), p.key));
             return signals::or_stopped(2);
         }
+        if self.transport == zygo_core::Transport::Proxy && adapter.agent().spec().id == crate::client::agy::ID {
+            if let Err(line) = crate::client::agy::prove_gateway(&ctx, Duration::from_secs(20)) {
+                out.line(&line);
+                return signals::or_stopped(1);
+            }
+            if let Some(p) = self.applied_profile() {
+                out.line(&format!("zygo: agy uses profile {} through the zygo proxy", zygo_core::esc(&p.name)));
+            }
+        }
         let after = adapter.after_preflight(&ctx);
         // The OpenCode store lock (`Delivered.lock`) is not held for the session.
         drop(ctx);
@@ -1866,6 +1975,34 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) -> Option<zygo_proxy::client
     };
     session_dir::remove_except_results(sd);
     status
+}
+
+/// `[user] default_profile` is not read for agy (AP§6.1); `--profile none` means no profile.
+fn requested_profile(agy: bool, cfg: &Merged, flag: Option<&str>) -> Option<String> {
+    if agy {
+        flag.filter(|n| *n != "none").map(str::to_string)
+    } else {
+        requested(cfg, flag)
+    }
+}
+
+fn profile_violation_reason(name: &str, v: &zygo_config::check::Violation) -> String {
+    let base = format!("profile.{}", zygo_core::esc(name));
+    match v.path.strip_prefix(&base).and_then(|rest| rest.strip_prefix('.')) {
+        Some(field) if !field.is_empty() => format!("{field}: {}", v.message),
+        _ => v.message.clone(),
+    }
+}
+
+fn agy_profile_error_line(name: &str, line: &str) -> String {
+    let n = zygo_core::esc(name);
+    let prefix = format!("zygo: profile {n}");
+    let body = line.strip_prefix(&prefix).unwrap_or(line).trim_start_matches([':', ' ']);
+    let reason = body
+        .replace("; launching without it; see zygo workspace approve", "")
+        .replace("; launching without it", "")
+        .replace("; launching without the profile", "");
+    format!("zygo: profile {n}: {}; agy was not started", reason.trim())
 }
 
 /// The compaction window of a launch, highest layer first: `--compact` (a loadout pane's value arrives as the flag),

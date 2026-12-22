@@ -152,6 +152,7 @@ See [docs/workspace-files.md](workspace-files.md) for repository-defined `.zygo/
 ### Launching Agents
 - `zygo claude [flags] [-- <claude-args>...]` — launch Claude Code through zygo (`--learn-capture <on|off>` overrides `learn.capture`).
 - `zygo opencode [flags] [-- <opencode-args>...]` — launch OpenCode through zygo (`--learn-capture <on|off>` overrides `learn.capture`).
+- `zygo agy [flags] [-- <agy-args>...]` — launch Antigravity. Default launch is native (no proxy, native Gemini models); `[user] default_profile` and `[user] transport = "proxy"` alone do not turn the proxy on. Only an explicit `--profile <name>` or a loadout pane `profile` turns on proxy mode (local proxy only; `--server`, `[server] url`, and pane `transport = "local-only"` with `profile` are refused).
 - `zygo serve [--listen <addr>] [--tls-cert <path> --tls-key <path>]` — run zygo proxy in team server mode.
 
 ### Workspaces, Mail & Recovery

@@ -42,6 +42,24 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - low: `list_prices` keeps a duplicate `OnceLock<Catalog>` using `catalog.get(id)` instead of reusing `zygo_config::builtin::catalog()` and `Catalog::route_prices`, causing duplicate allocation and no `upstream_model` lookup for team list prices [crates/zygo-proxy/src/forward.rs:225]
 - low: `preview_doctor_in_a_session_renders_the_segments_of_its_plugins` fails under an 80-column controlling `/dev/tty` when `target/plugins` is built because `status_width` prefers `tty_columns()` over `COLUMNS=400` [crates/zygo/tests/usage_doctor.rs:2281, crates/zygo-hooks/src/statusline/width.rs:34]
 
+### agy-proxy
+
+- `crates/zygo-config/src/check.rs:1069`: `p.profile.as_ref().is_some_and(|name| !cfg.profile.contains_key(name))` emits an `"unknown profile"` warning even when `profile = "none"`, though `"none"` means no profile (`crates/zygo-config/src/profile.rs:55`).
+- `crates/zygo-proxy/src/forward.rs:438`: `genai_client::request` runs once before candidate fallback using the first non-Claude candidate's `Target`, while `Encoder` uses the actually served candidate's `Target::of(c)`; on fallback, incoming `thoughtSignature` values bound to candidate 1 would be dropped.
+- `crates/zygo-core/src/client/antigravity.rs:16`: `refuse_below` is `None` while `min_version` is `"1.6.1"`; AP§8.4 notes that an agy version below the minimum stops a launch in proxy mode.
+- `crates/zygo-proxy/tests/genai_route.rs:367`: comment still says `agy` keeps `ClientSpec.dialect = None` until N6 (stale comment after N6).
+- `crates/zygo-launch/src/client/agy/mod.rs:608`: `picked_model` still returns `None`, so a CLI `--model <role>@<provider>` flag is not inspected by `launch_mode::decide`.
+- `crates/zygo-launch/src/launcher.rs:1035`: launch-time `bind_agy_identity` only inspects `--conversation` / `--conversation=`, not `-r` / `--resume` / `--resume=`.
+- `crates/zygo-launch/src/launcher.rs:1320`: `native_resume` for `agy` only inspects `--conversation` / `--conversation=` / `--continue` / `-c`, not `-r` / `--resume` / `--resume=`.
+- `crates/zygo/tests/transport_resume.rs`: `transport_next_start_override` does not clear `ZYGO_AGENT` when running `zygo transport` against a minimal session dir without `view.json`.
+- `crates/zygo/src/cmd/transport.rs:10`: `zygo transport` silently bypasses refusal when `view.json` is absent or unreadable instead of falling back to `ZYGO_AGENT`.
+- `crates/zygo-proxy/src/translate/genai_client.rs:342`: `attempt_body` skips `facts::apply` on `ModelRoute::Genai` for same-dialect `anthropic` upstreams, forwarding `temperature`/`top_p` even when `facts.sampling == false`.
+- `docs/conformance/agy.toml:359`: `A-14.1` reason says `"SessionText is Unavailable on agy"`, contradicting `antigravity::SPEC.session_text = SessionText::StartHook`.
+- `crates/zygo/src/cmd/hook.rs:430`: `record_agy_proxy_mode` does not resolve relative `HOME` against `cwd` when normalizing `Key.store`.
+- `crates/zygo-launch/src/launcher.rs:1030`: `bind_agy_identity` scans past `--`, does not skip value-taking flags, ignores `-r`/`--resume`, and binds earlier `--conversation` flags before the last one.
+- `crates/zygo-core/src/client/antigravity.rs:78`: `ARG_FLAGS` does not list `--hub-port`, `-i`, or `--prompt-interactive` from `fixtures/agy/help.txt`.
+- `crates/zygo-proxy/src/translate/genai_client.rs:116`: `convert_contents` checks unanswered `functionCall` parts on transition to a new `model` turn, not if `contents` ends on an unanswered `functionCall`.
+
 ### token-hygiene
 
 - low: append_private_file and read_jsonl_file omit O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC after lstat [crates/zygo-redact/src/learn.rs:330]
@@ -193,6 +211,11 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared. [plugin-host:106]
 - PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` says "the plugin zygo-work is not loaded"; there is no user-config fallback for this verb. [plugin-host:116]
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393. [plugin-host:127]
+- AP-P4 (deferred): capture a real `googleSearch` request from `agy` and verify a reply shape `agy` accepts (AP§14 P4). [docs/specs/2026-12-22-agy-proxy-design.md:413]
+- AP-P5 (observed): on `agy` 1.6.2, `--effort none`, `xhigh`, and `max` are rejected for gateway model `"lead"` (`exit 1`); only `low`, `medium`, and `high` emit `thinkingLevel`. [docs/premises.md:155]
+- AP-P6 (deferred): `agy` 1.6.2 sends distinct `labels.cascade_id != labels.root_cascade_id` for `invoke_subagent`, but the proxy does not yet emit per-subagent `usage.db` rows (AP§12, AP§14 P6). [docs/specs/2026-12-22-agy-proxy-design.md:415]
+- AP-P7 (observed): on `agy` 1.6.2, `inputTokenLimit: 10000, outputTokenLimit: 32000` fails `checkpoint config validation` (`MaxTokenLimit`) and `45000`/`4000` fails `maxMessageTokens must be positive, got 0`; `200000`/`32000` compacts automatically at `190000`. [docs/premises.md:155]
+- AP-P8 (unverified): no `:generateContent` call or separate title request was observed in `agy` 1.6.2 print mode (`gateway-title.json` also used `:streamGenerateContent?alt=sse`); non-print functions that use `:generateContent` and untested F15 model names remain unverified (AP§14 P8). [docs/specs/2026-12-22-agy-proxy-design.md:417]
 
 ## Closed in the consolidation
 

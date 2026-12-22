@@ -497,50 +497,50 @@ approved = "operator 2026-11-25, docs/specs/2026-11-25-client-model-design.md K-
 [[bar_exception]]
 client = "agy"
 criterion = "A-1.1"
-reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid relaying AGY model traffic through a zygo proxy."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "Default launch is native by operator decision (2026-12-22). With an explicit profile each model request goes to the proxy route /genai (AP§7)."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"
 criterion = "A-1.2"
-reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid third-party use of AGY OAuth tokens, so no key helper or session token exists."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "agy has no key helper. In proxy mode the session token is the gateway key in the environment of agy (AP§8.1)."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"
 criterion = "A-1.3"
-reason = "Local-only native client only; AGY keeps its native login and Google model host under terms 6(a)/6(b)."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "The default launch keeps the login and the model host of the client by operator decision. zygo reads no login store."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"
 criterion = "A-1.4"
-reason = "Local-only native client only; AGY has no key-helper command and retains its native authentication."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "agy has no key helper. In proxy mode the session token is the gateway key in the environment of agy (AP§8.1)."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"
 criterion = "A-2.1"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Session."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Session (AP§7.4)."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"
 criterion = "A-2.2"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Agent-Version."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Agent-Version (AP§7.4)."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"
 criterion = "A-2.3"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Repo."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Repo (AP§7.4)."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"
 criterion = "A-2.4"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot inject X-Zygo-Work."
-approved = "operator, 2026-12-21 (local-only AGY 1.3.1 remediation)"
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Work (AP§7.4)."
+approved = "operator 2026-12-22, docs/specs/2026-12-22-agy-proxy-design.md AP§13.3 (D4)"
 
 [[bar_exception]]
 client = "agy"

@@ -1,0 +1,32 @@
+{
+  "kind": "LOCAL",
+  "method": "GET",
+  "host": "127.0.0.1:8099",
+  "path": "/genai/v1beta/models?pageSize=1000",
+  "headers": [
+    [
+      "Host",
+      "127.0.0.1:8099"
+    ],
+    [
+      "User-Agent",
+      "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=amd64; auth_method=gateway)"
+    ],
+    [
+      "Authorization",
+      "Bearer [omitted]"
+    ],
+    [
+      "X-Zygo-Session",
+      "zygo-n10-session"
+    ]
+  ],
+  "body": {
+    "_raw": ""
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"models\": [{\"name\": \"models/lead\", \"displayName\": \"lead\", \"description\": \"mock lead role\", \"inputTokenLimit\": 200000, \"outputTokenLimit\": 32000, \"thinking\": true, \"supportedGenerationMethods\": [\"generateContent\"]}]}"
+  }
+}

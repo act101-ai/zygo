@@ -86,6 +86,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
         "DISABLE_LOGOUT_COMMAND",
     ],
     live_window: LiveWindow::Changes,
+    explicit_profile_proxy: false,
 };
 
 /// fixtures/claude-code/help.txt, and every other root option of Claude Code 2.1.331 that takes a value or must be removed (fixtures/claude-code/options-2.1.331.txt, FIX-31). The table is complete for 2.1.331; a flag that is not here is kept as typed and takes no value (unlisted_takes_value).

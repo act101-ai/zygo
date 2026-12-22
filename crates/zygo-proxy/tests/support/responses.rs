@@ -310,6 +310,10 @@ impl Harness {
         &self.session
     }
 
+    pub fn set_genai_admission(&self, resume_store_dir: PathBuf, history_store: String) {
+        self.h.set_genai_admission(&self.session, resume_store_dir, history_store);
+    }
+
     fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: Option<&Value>) -> (StatusCode, HeaderMap, Bytes) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {

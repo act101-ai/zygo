@@ -1,0 +1,203 @@
+{
+  "kind": "LOCAL",
+  "method": "POST",
+  "host": "127.0.0.1:8099",
+  "path": "/v1beta/models/lead:streamGenerateContent?alt=sse",
+  "headers": [
+    [
+      "Host",
+      "127.0.0.1:8099"
+    ],
+    [
+      "User-Agent",
+      "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=amd64; cl=1050352594; auth_method=gateway)"
+    ],
+    [
+      "Content-Length",
+      "3899"
+    ],
+    [
+      "Authorization",
+      "Bearer [omitted]"
+    ],
+    [
+      "Content-Type",
+      "application/json"
+    ],
+    [
+      "X-Goog-Ext-525006001-Bin",
+      "CiphbnRpZ3Jhdml0eS5jbGlfZ2F0ZXdheS5lbnZfcHJvZC50aWVyX3BhaWQ="
+    ],
+    [
+      "Accept-Encoding",
+      "gzip"
+    ]
+  ],
+  "body": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "<USER_REQUEST>\nsay hello interactive\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-22T18:02:01Z.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to lead. No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.\n</USER_SETTINGS_CHANGE>"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "MOCK-ANSWER hello from the local mock"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "<USER_REQUEST>\nsecond question\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-22T18:02:07Z.\n</ADDITIONAL_METADATA>"
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "text": "MOCK-ANSWER hello from the local mock"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "<USER_REQUEST>\n/compact\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-22T18:02:13Z.\n</ADDITIONAL_METADATA>"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Summarize the conversation so far so another session can continue."
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "role": "user",
+      "parts": [
+        {
+          "text": "You are a helpful coding assistant."
+        }
+      ]
+    },
+    "tools": [
+      {
+        "functionDeclarations": [
+          {
+            "name": "read_file",
+            "description": "Read the contents of a file.\n- Each read returns at most 800 lines or 46080 bytes.\n- Files larger than 100 MB cannot be read.\n- This tool supports text files.\n- See the options for each file type and their descriptions for their defaults, limits, and available parameters to more precisely control what is extracted from a file.",
+            "parameters": {
+              "type": "OBJECT",
+              "properties": {
+                "ByteOffset": {
+                  "type": "INTEGER",
+                  "description": "Byte offset into the line range. Use to continue reading when content is truncated by the byte limit. Only valid for text files; do not set for binary or media files."
+                },
+                "EndLine": {
+                  "type": "INTEGER",
+                  "description": "End line to read (inclusive). Omit to read until the end of the file, within the per-read limits. Only valid for text files; do not set for binary or media files."
+                },
+                "Path": {
+                  "type": "STRING",
+                  "description": "The absolute path of the file to read."
+                },
+                "StartLine": {
+                  "type": "INTEGER",
+                  "description": "Start line to read (inclusive). Omit to read from the beginning of the file. Only valid for text files; do not set for binary or media files."
+                }
+              },
+              "required": [
+                "Path"
+              ]
+            }
+          },
+          {
+            "name": "search_web",
+            "description": "Performs a web search for a given query. Returns a summary of relevant information along with URL citations.",
+            "parameters": {
+              "type": "OBJECT",
+              "properties": {
+                "domain": {
+                  "type": "STRING",
+                  "description": "Optional domain to recommend the search prioritize"
+                },
+                "query": {
+                  "type": "STRING"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          },
+          {
+            "name": "call_mcp_tool",
+            "description": "Call a lazy-loaded MCP tool. Read the tool's schema file to understand the tool's arguments and usage.",
+            "parameters": {
+              "type": "OBJECT",
+              "properties": {
+                "Arguments": {
+                  "type": "OBJECT",
+                  "description": "Arguments to pass to the tool."
+                },
+                "ServerName": {
+                  "type": "STRING",
+                  "description": "Name of the MCP server."
+                },
+                "ToolName": {
+                  "type": "STRING",
+                  "description": "Name of the tool to call."
+                }
+              },
+              "required": [
+                "ServerName",
+                "ToolName",
+                "Arguments"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "labels": {
+      "cascade_id": "conv-0001",
+      "client": "antigravity-cli",
+      "goog-originating-logical-product-id": "48c6cd67-05ce-4112-a170-ad8e0c7c136c",
+      "goog-originating-service-id": "a153-a454-6272",
+      "last_execution_id": "exec-0001",
+      "last_step_index": "4",
+      "model_enum": "MODEL_PLACEHOLDER_M345",
+      "request_id": "req-0001",
+      "root_cascade_id": "conv-0001",
+      "trajectory_id": "traj-0001",
+      "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+      "used_claude": "false",
+      "used_claude_conservative": "false",
+      "used_non_gemini_model": "true"
+    },
+    "generationConfig": {
+      "maxOutputTokens": 4096,
+      "thinkingConfig": {
+        "includeThoughts": false,
+        "thinkingBudget": 0
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "body": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"MOCK-ANSWER hello from the local mock\"}]}, \"finishReason\": \"STOP\", \"index\": 0}], \"usageMetadata\": {\"promptTokenCount\": 100, \"candidatesTokenCount\": 10, \"totalTokenCount\": 110}, \"modelVersion\": \"mock\", \"responseId\": \"mock-1\"}\r\n\r\n"
+  }
+}

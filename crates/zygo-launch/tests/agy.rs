@@ -353,7 +353,9 @@ fn agy_launch_recording_fresh_and_resume() {
 
 #[test]
 fn agy_launch_recording_refuses_proxy_and_server() {
-    for server in [false, true] {
+    for (server, expected) in
+        [(false, "zygo: agy uses the proxy only with a profile; add --profile <name>"), (true, "zygo: --server conflicts with local-only transport")]
+    {
         let rig = harness::rig();
         let run = recording_launch(&rig, |opts| {
             if server {
@@ -363,6 +365,7 @@ fn agy_launch_recording_refuses_proxy_and_server() {
             }
         });
         assert_eq!(run.code, 2, "{}", run.stderr);
+        assert!(run.stderr.contains(expected), "expected {expected:?} in {:?}", run.stderr);
         assert!(!run.outcome.spawned);
         assert!(run.cap.argv.is_empty());
     }
@@ -488,14 +491,30 @@ fn agy_launch_identity_concurrent_binding() {
 }
 
 #[test]
-fn agy_launch_rejects_proxy() {
+fn agy_launch_rejects_inconsistent_proxy_state_and_allows_proxy_with_connection() {
     let root = tempfile::tempdir().unwrap();
-    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::new());
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
     let mut ctx = context(root.path(), "a");
     ctx.transport = Transport::Proxy;
     assert!(adapter.refusal(&ctx).is_some());
     assert!(adapter.build(&ctx).is_err());
     assert!(!ctx.session_dir.settings_json().exists());
+
+    ctx.transport = Transport::LocalOnly;
+    ctx.proxy = Some(zygo_launch::adapter::ProxyConnection {
+        url: "http://127.0.0.1:4321/".parse().unwrap(),
+        token: "fake-token".into(),
+        mode: zygo_proxy::session::LaunchMode::Key,
+    });
+    assert!(adapter.refusal(&ctx).is_some());
+    assert!(adapter.build(&ctx).is_err());
+
+    ctx.transport = Transport::Proxy;
+    assert!(adapter.refusal(&ctx).is_none());
+    let child = adapter.build(&ctx).unwrap();
+    assert!(child.args.contains(&"--no-server".to_string()));
+    assert!(child.env.iter().any(|(k, v)| k == "AGY_LLM_GATEWAY_URL" && v == "http://127.0.0.1:4321/genai"));
+    assert!(child.env.iter().any(|(k, v)| k == "AGY_LLM_GATEWAY_API_KEY" && v == "fake-token"));
 }
 
 #[test]
@@ -538,8 +557,9 @@ fn agy_launch_resolves_transport_before_server_contact() {
 
     for (config, flag, pane, session, server, expected) in [
         ("", None, None, None, None, 13),
-        ("[user]\ntransport = 'proxy'\n", None, None, None, None, 2),
+        ("[user]\ntransport = 'proxy'\n", None, None, None, None, 13),
         ("[user]\ntransport = 'proxy'\n", Some(Transport::LocalOnly), None, None, None, 13),
+        ("", Some(Transport::Proxy), None, None, None, 2),
         ("", None, Some(Transport::Proxy), Some(Transport::LocalOnly), None, 13),
         ("", Some(Transport::LocalOnly), None, Some(Transport::Proxy), None, 2),
         ("", None, None, None, Some("http://127.0.0.1:1"), 2),
@@ -847,4 +867,736 @@ fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
     assert!(missing.navigation_plugin.is_none());
     assert_eq!(missing.lines.len(), 1);
     assert!(missing.lines[0].contains("not delivered"), "{:?}", missing.lines);
+}
+
+#[test]
+fn agy_launch_default_profile_starts_native_with_no_profile_line() {
+    for (config, flag) in [
+        ("[user]\ndefault_profile = \"work\"\n[profile.work]\nprompt = \"w\"\n", None),
+        ("[user]\ndefault_profile = \"work\"\n[profile.work]\ntransport = \"proxy\"\n", None),
+        ("[user]\ndefault_profile = \"work\"\n[profile.work]\ntransport = \"proxy\"\n", Some("none")),
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = flag.map(str::to_owned);
+        });
+        assert_eq!(run.code, 0, "config={config:?} flag={flag:?} stderr={}", run.stderr);
+        assert!(run.outcome.spawned, "config={config:?} flag={flag:?}");
+        assert!(!run.stderr.to_ascii_lowercase().contains("profile"), "unexpected profile line: {}", run.stderr);
+        assert!(!run.cap.env.contains_key("ZYGO_URL"));
+        assert!(!run.cap.env.contains_key("ANTHROPIC_BASE_URL"));
+        assert!(!run.cap.env.keys().any(|k| k.starts_with("AGY_LLM_GATEWAY_")));
+    }
+}
+
+#[test]
+fn agy_launch_removes_inherited_zygo_gateway_family_and_logs_names() {
+    for headers in [r#"{"X-Zygo-Session":"01OLD","X-Other":"v"}"#, "X-Other: v\nx-zygo-session: 01OLD"] {
+        let rig = harness::rig();
+        let run = recording_launch(&rig, |opts| {
+            opts.env.0.extend([
+                ("AGY_OTHER".into(), "keep".into()),
+                ("AGY_LLM_GATEWAY_URL".into(), "http://127.0.0.1:9999/genai".into()),
+                ("AGY_LLM_GATEWAY_API_KEY".into(), "old-token".into()),
+                ("AGY_LLM_GATEWAY_HEADERS".into(), headers.into()),
+                ("AGY_LLM_GATEWAY_MODELS".into(), "lead".into()),
+                ("AGY_LLM_GATEWAY_TIER_FLASH".into(), "code".into()),
+            ]);
+        });
+        assert_eq!(run.code, 0, "headers={headers:?} stderr={}", run.stderr);
+        assert!(run.outcome.spawned);
+        assert_eq!(run.cap.env.get("AGY_OTHER").map(String::as_str), Some("keep"));
+        assert!(
+            !run.cap.env.keys().any(|k| k.starts_with("AGY_LLM_GATEWAY_")),
+            "headers={headers:?} kept gateway vars: {:?}",
+            run.cap.env.keys().filter(|k| k.starts_with("AGY_LLM_GATEWAY_")).collect::<Vec<_>>()
+        );
+        let removed_line = run
+            .cap
+            .session
+            .get("session.log")
+            .and_then(|log| log.lines().find(|l| l.starts_with("env: removed ")))
+            .expect("session.log must record removed env names");
+        for name in
+            ["AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_HEADERS", "AGY_LLM_GATEWAY_MODELS", "AGY_LLM_GATEWAY_TIER_FLASH", "AGY_LLM_GATEWAY_URL"]
+        {
+            assert!(removed_line.contains(name), "missing {name} in {removed_line:?}");
+        }
+    }
+}
+
+#[test]
+fn agy_launch_keeps_inherited_foreign_gateway_family() {
+    let rig = harness::rig();
+    let run = recording_launch(&rig, |opts| {
+        opts.env.0.extend([
+            ("AGY_LLM_GATEWAY_URL".into(), "https://gateway.example.invalid".into()),
+            ("AGY_LLM_GATEWAY_API_KEY".into(), "user-key".into()),
+            ("AGY_LLM_GATEWAY_HEADERS".into(), r#"{"X-Corp-Tenant":"acme"}"#.into()),
+        ]);
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_URL").map(String::as_str), Some("https://gateway.example.invalid"));
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_API_KEY").map(String::as_str), Some("user-key"));
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_HEADERS").map(String::as_str), Some(r#"{"X-Corp-Tenant":"acme"}"#));
+    assert!(!run.cap.session.get("session.log").is_some_and(|log| log.contains("AGY_LLM_GATEWAY_")));
+}
+
+fn proxy_config(extra: &str) -> String {
+    format!(
+        r#"[provider.mock]
+kind = "api-key"
+base_url = "https://mock.invalid"
+dialects = ["anthropic"]
+key = "env:MOCK_TEST_KEY"
+
+[provider.missing-key]
+kind = "api-key"
+base_url = "https://mock.invalid"
+dialects = ["anthropic"]
+key = "env:MISSING_TEST_KEY"
+
+[provider.claude-sub]
+kind = "claude"
+base_url = "https://api.anthropic.com"
+dialects = ["anthropic"]
+
+[[model]]
+id = "mock-lead"
+[[model.route]]
+provider = "mock"
+upstream_model = "up-lead"
+
+[[model]]
+id = "mock-read"
+[[model.route]]
+provider = "mock"
+upstream_model = "up-read"
+
+[[model]]
+id = "mock-code"
+[[model.route]]
+provider = "mock"
+upstream_model = "up-code"
+
+[[model]]
+id = "mock-missing"
+[[model.route]]
+provider = "missing-key"
+upstream_model = "up-missing"
+
+[[model]]
+id = "claude-only"
+[[model.route]]
+provider = "claude-sub"
+upstream_model = "up-claude"
+
+{extra}
+"#
+    )
+}
+
+fn assert_no_deprecated_lines(stderr: &str) {
+    for old in ["profile validation unavailable", "requires local-only transport", "local-only transport only"] {
+        assert!(!stderr.contains(old), "found deprecated phrase {old:?} in {stderr:?}");
+    }
+}
+
+#[test]
+fn agy_proxy_mode_env_args_and_start_message() {
+    let config = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-missing" }"#,
+    );
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.env.0.extend([
+            ("MOCK_TEST_KEY".into(), "sk-made-up-test-key".into()),
+            ("AGY_LLM_GATEWAY_MODELS".into(), "gemini-2.5-pro".into()),
+            ("AGY_LLM_GATEWAY_WIRE_PROTOCOL".into(), "openai".into()),
+            ("AGY_LLM_GATEWAY_EXTRA_MODELS".into(), "extra".into()),
+            ("AGY_LLM_GATEWAY_CA_CERT".into(), "/tmp/ca.pem".into()),
+            ("AGY_LLM_GATEWAY_CLIENT_CERT".into(), "/tmp/c.pem".into()),
+            ("AGY_LLM_GATEWAY_CLIENT_KEY".into(), "/tmp/k.pem".into()),
+            ("AGY_LLM_GATEWAY_PROXY_URL".into(), "http://old.invalid".into()),
+            ("GEMINI_API_KEY".into(), "fake-gemini".into()),
+            ("GOOGLE_API_KEY".into(), "fake-google".into()),
+            ("GOOGLE_GEMINI_BASE_URL".into(), "http://gemini.invalid".into()),
+            ("AGY_ADC_AUTH".into(), "1".into()),
+            ("HTTPS_PROXY".into(), "http://user-proxy.invalid:3128".into()),
+            ("HTTP_PROXY".into(), "http://user-proxy.invalid:3128".into()),
+            ("ALL_PROXY".into(), "socks5://user-proxy.invalid:1080".into()),
+        ]);
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+    assert_no_deprecated_lines(&run.stderr);
+    assert!(run.stderr.contains("zygo: agy uses profile work through the zygo proxy"), "{}", run.stderr);
+    assert!(run.cap.argv.contains(&"--no-server".to_string()), "{:?}", run.cap.argv);
+    let model_pos = run.cap.argv.iter().position(|a| a == "--model").expect("missing --model");
+    assert_eq!(run.cap.argv.get(model_pos + 1).map(String::as_str), Some("lead"));
+
+    let url = run.cap.env.get("AGY_LLM_GATEWAY_URL").expect("AGY_LLM_GATEWAY_URL");
+    assert!(url.starts_with("http://127.0.0.1:") && url.ends_with("/genai"), "{url}");
+    let key = run.cap.env.get("AGY_LLM_GATEWAY_API_KEY").expect("AGY_LLM_GATEWAY_API_KEY");
+    assert!(!key.is_empty());
+    assert_eq!(run.cap.session.get("token").map(String::as_str), Some(key.as_str()));
+    let headers: serde_json::Value = serde_json::from_str(run.cap.env.get("AGY_LLM_GATEWAY_HEADERS").expect("HEADERS")).unwrap();
+    assert_eq!(headers["X-Zygo-Session"].as_str(), run.cap.env.get("ZYGO_SESSION").map(String::as_str));
+    assert_eq!(headers["X-Zygo-Agent-Version"], "1.6.1");
+
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_FLASH_LITE").map(String::as_str), Some("read"));
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_FLASH").map(String::as_str), Some("lead"), "unusable code tier falls back to main role");
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_PRO").map(String::as_str), Some("lead"));
+
+    for forbidden in [
+        "AGY_LLM_GATEWAY_MODELS",
+        "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
+        "AGY_LLM_GATEWAY_EXTRA_MODELS",
+        "AGY_LLM_GATEWAY_CA_CERT",
+        "AGY_LLM_GATEWAY_CLIENT_CERT",
+        "AGY_LLM_GATEWAY_CLIENT_KEY",
+        "AGY_LLM_GATEWAY_PROXY_URL",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL",
+        "AGY_ADC_AUTH",
+    ] {
+        assert!(!run.cap.env.contains_key(forbidden), "{forbidden} leaked into child env");
+    }
+    assert_eq!(run.cap.env.get("HTTPS_PROXY").map(String::as_str), Some("http://user-proxy.invalid:3128"));
+    assert_eq!(run.cap.env.get("HTTP_PROXY").map(String::as_str), Some("http://user-proxy.invalid:3128"));
+    assert_eq!(run.cap.env.get("ALL_PROXY").map(String::as_str), Some("socks5://user-proxy.invalid:1080"));
+
+    // Explicit --model is kept and not duplicated.
+    let rig2 = harness::rig();
+    std::fs::write(&rig2.paths.config_file, &config).unwrap();
+    let run2 = recording_launch(&rig2, |opts| {
+        opts.profile = Some("work".into());
+        opts.args = vec!["--model".into(), "read".into()];
+        opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up-test-key".into()));
+    });
+    assert_eq!(run2.code, 0, "{}", run2.stderr);
+    assert_eq!(run2.cap.argv.iter().filter(|a| a.as_str() == "--model").count(), 1, "{:?}", run2.cap.argv);
+    let pos2 = run2.cap.argv.iter().position(|a| a == "--model").unwrap();
+    assert_eq!(run2.cap.argv.get(pos2 + 1).map(String::as_str), Some("read"));
+}
+
+#[test]
+fn agy_proxy_mode_proof_passes_and_fails() {
+    let config = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }"#,
+    );
+    let proof_failed =
+        "zygo: agy did not use the zygo gateway; agy was not started. Look for a gateway in admin_settings.json and in ~/.gemini/config/config.json";
+
+    // Skip reading model list -> proof fails, exit 1, agy not started.
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.env.0.extend([("MOCK_TEST_KEY".into(), "sk-made-up".into()), ("ZYGO_STUB_SKIP_MODELS_READ".into(), "1".into())]);
+    });
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(!run.outcome.spawned);
+    assert!(run.cap.argv.is_empty());
+    assert!(run.stderr.contains(proof_failed), "{}", run.stderr);
+    assert!(!run.stderr.contains("through the zygo proxy"), "{}", run.stderr);
+
+    // Wrong User-Agent (no auth_method=gateway) -> proof fails.
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.env.0.extend([("MOCK_TEST_KEY".into(), "sk-made-up".into()), ("ZYGO_STUB_MODELS_USER_AGENT".into(), "curl/8.0".into())]);
+    });
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(!run.outcome.spawned);
+    assert!(run.stderr.contains(proof_failed), "{}", run.stderr);
+
+    // Non-zero exit code of `agy models` is ignored when gateway read succeeded.
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.env.0.extend([("MOCK_TEST_KEY".into(), "sk-made-up".into()), ("ZYGO_STUB_MODELS_EXIT".into(), "3".into())]);
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+}
+
+#[test]
+fn agy_proxy_mode_refuses_when_shared_server_running() {
+    let config = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }"#,
+    );
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.env.0.extend([("MOCK_TEST_KEY".into(), "sk-made-up".into()), ("ZYGO_STUB_SERVER_STATUS".into(), "Status: running\n".into())]);
+    });
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(!run.outcome.spawned);
+    assert!(run.cap.argv.is_empty());
+    assert!(run.stderr.contains("shared agy server is running"), "{}", run.stderr);
+
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.env.0.extend([("MOCK_TEST_KEY".into(), "sk-made-up".into()), ("ZYGO_STUB_SERVER_STATUS".into(), "Status: inactive\n".into())]);
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+}
+
+#[test]
+fn agy_proxy_mode_stop_lines_and_no_fallback() {
+    let base = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }
+[profile.bad]
+overrides = { nope = "mock-lead" }
+[profile.pinned]
+overrides = { lead = "claude-only@claude-sub" }
+[profile.unusable]
+overrides = { lead = "claude-only" }
+[profile.no-key]
+overrides = { lead = "mock-missing" }"#,
+    );
+    let with_server = format!("{base}\n[server]\nurl = \"https://team.example.invalid\"\n");
+    let cases: &[(&str, &str, Option<&str>, Option<Transport>, Option<&str>, Vec<&str>, &str)] = &[
+        (
+            &base,
+            "proxy flag without profile",
+            None,
+            Some(Transport::Proxy),
+            None,
+            vec![],
+            "zygo: agy uses the proxy only with a profile; add --profile <name>",
+        ),
+        (&base, "missing profile", Some("missing"), None, None, vec![], "zygo: profile missing: not found; agy was not started"),
+        (&base, "invalid profile", Some("bad"), None, None, vec![], "zygo: profile bad:"),
+        (&base, "pinned to claude provider", Some("pinned"), None, None, vec![], "lead is pinned to claude-sub, which needs Claude Code"),
+        (
+            &base,
+            "main role unpinned claude only",
+            Some("unusable"),
+            None,
+            None,
+            vec![],
+            "zygo: profile unusable gives agy no usable provider for lead; agy was not started",
+        ),
+        (
+            &base,
+            "main role missing key",
+            Some("no-key"),
+            None,
+            None,
+            vec![],
+            "zygo: profile no-key gives agy no usable provider for lead; agy was not started",
+        ),
+        (
+            &base,
+            "--server flag with profile",
+            Some("work"),
+            None,
+            Some("https://team.example.invalid"),
+            vec![],
+            "zygo: agy with a profile uses the local proxy only; remove --server",
+        ),
+        (
+            &with_server,
+            "[server] url with profile",
+            Some("work"),
+            None,
+            None,
+            vec![],
+            "zygo: agy with a profile uses the local proxy only; remove --server",
+        ),
+        (
+            &base,
+            "agy --server arg",
+            Some("work"),
+            None,
+            None,
+            vec!["--server", "http://127.0.0.1:9999"],
+            "zygo: agy --server is not available with a profile",
+        ),
+        (
+            &base,
+            "agy --server= arg",
+            Some("work"),
+            None,
+            None,
+            vec!["--server=http://127.0.0.1:9999"],
+            "zygo: agy --server is not available with a profile",
+        ),
+    ];
+    for (config, label, profile, flag, server, args, expected) in cases {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = profile.map(str::to_owned);
+            opts.transport = *flag;
+            opts.server = server.map(str::to_owned);
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "{label}: {}", run.stderr);
+        assert!(!run.outcome.spawned, "{label}");
+        assert!(run.cap.argv.is_empty(), "{label}");
+        assert!(run.stderr.contains(expected), "{label}: expected {expected:?} in {:?}", run.stderr);
+        assert_no_deprecated_lines(&run.stderr);
+        assert!(!run.stderr.contains("launching without"), "{label}: {}", run.stderr);
+    }
+
+    // Unrecorded resume arguments in proxy mode stop with exit 2 (AP§9.2).
+    for args in [
+        vec!["--conversation", "11111111-1111-4111-8111-111111111111"],
+        vec!["--conversation=11111111-1111-4111-8111-111111111111"],
+        vec!["-r", "11111111-1111-4111-8111-111111111111"],
+        vec!["--resume", "11111111-1111-4111-8111-111111111111"],
+        vec!["--continue"],
+        vec!["-c"],
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &base).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
+        assert!(!run.outcome.spawned, "args={args:?}");
+        assert!(run.cap.argv.is_empty(), "args={args:?}");
+    }
+}
+
+#[test]
+fn agy_resume_enforces_every_ap9_2_row_at_launch() {
+    use zygo_core::resume_transport::{normalize_store_path, Key, ResumeTransportStore};
+
+    let config = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }
+[profile.other]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }"#,
+    );
+    let proxy_id = "11111111-1111-4111-8111-111111111111";
+    let native_id = "22222222-2222-4222-8222-222222222222";
+    let style_id = "33333333-3333-4333-8333-333333333333";
+
+    let seed_proxy = |rig: &harness::Rig, id: &str, profile: Option<&str>| {
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.user.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, id).unwrap();
+        if let Some(p) = profile {
+            store.record_proxy_mode(&key, Some(p.into())).unwrap();
+        } else {
+            let legacy = serde_json::json!([{"key": {"client": "agy", "store": hist, "id": id}, "transport": "proxy", "generation": 1}]);
+            std::fs::create_dir_all(rig.paths.state_dir().join("resume-transport")).unwrap();
+            std::fs::write(rig.paths.state_dir().join("resume-transport/store.json"), serde_json::to_vec(&legacy).unwrap()).unwrap();
+        }
+    };
+
+    // Row 1: Proxy mode, --conversation/-r/--resume <id>, entry proxy -> starts (another profile permitted).
+    for (profile, args) in [
+        ("work", vec!["--conversation", proxy_id]),
+        ("other", vec!["--conversation", proxy_id]),
+        ("other", vec!["-r", proxy_id]),
+        ("other", vec!["--resume", proxy_id]),
+        ("other", vec!["--resume=11111111-1111-4111-8111-111111111111"]),
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some(profile.into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 0, "profile={profile} args={args:?}: {}", run.stderr);
+        assert!(run.outcome.spawned, "profile={profile} args={args:?}");
+        // Mode record must survive resuming without hooks running.
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.user.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, proxy_id).unwrap();
+        assert_eq!(store.get(&key).unwrap(), Some(Transport::Proxy));
+        assert_eq!(store.get_profile(&key).unwrap().as_deref(), Some("work"));
+    }
+
+    // Row 2: Proxy mode, --conversation/-r/--resume <id>, no entry -> exit 2 with exact AP§10 line.
+    let expected_native_in_proxy =
+        format!("zygo: conversation {native_id} was made without a profile; resume it without --profile, or start a new conversation");
+    for args in [
+        vec!["--conversation", native_id],
+        vec!["--conversation=22222222-2222-4222-8222-222222222222"],
+        vec!["-r", native_id],
+        vec!["--resume", native_id],
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains(&expected_native_in_proxy), "got: {}", run.stderr);
+    }
+
+    // Row 3: Native mode, --conversation/-r/--resume <id>, entry proxy -> exit 2 naming the profile.
+    let expected_proxy_in_native = format!("zygo: conversation {proxy_id} was made with profile work; add --profile work");
+    for args in [vec!["--conversation", proxy_id], vec!["-r", proxy_id], vec!["--resume", proxy_id]] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+        });
+        assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains(&expected_proxy_in_native), "got: {}", run.stderr);
+    }
+
+    // Row 3 (legacy entry without profile name): fails gracefully with exit 2.
+    {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, None);
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec!["--conversation".into(), proxy_id.into()];
+        });
+        assert_eq!(run.code, 2, "{}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains(&format!("zygo: conversation {proxy_id} was made with a profile; add --profile <name>")), "{}", run.stderr);
+    }
+
+    // Row 4: Native mode, --conversation <id>, no entry -> starts as today.
+    {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec!["--conversation".into(), native_id.into()];
+        });
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(run.outcome.spawned);
+    }
+
+    // Row 5: Proxy mode, --continue / -c -> exit 2 naming --conversation <id>.
+    for arg in ["--continue", "-c"] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = vec![arg.into()];
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "arg={arg}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains("zygo: name the conversation: --conversation <id>"), "{}", run.stderr);
+    }
+
+    // Row 6: Native mode, --continue / -c, folder has a proxy entry -> exit 2 naming --conversation <id>.
+    for arg in ["--continue", "-c"] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec![arg.into()];
+        });
+        assert_eq!(run.code, 2, "arg={arg}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains("zygo: name the conversation: --conversation <id>"), "{}", run.stderr);
+    }
+
+    // Row 7: Native mode, --continue / -c, folder has no proxy entry (even with style-only entry) -> starts.
+    for arg in ["--continue", "-c"] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.home.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, style_id).unwrap();
+        let g = store.reserve_generation().unwrap();
+        store.save_choices_preserving_transport(&key, Some("none".into()), Default::default(), None, g).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec![arg.into()];
+        });
+        assert_eq!(run.code, 0, "arg={arg}: {}", run.stderr);
+        assert!(run.outcome.spawned);
+    }
+}
+
+#[test]
+fn agy_launch_profile_local_only_and_precedence_layers() {
+    let config = proxy_config(
+        r#"[user]
+transport = "proxy"
+default_profile = "work"
+[server]
+url = "https://team.example.invalid"
+[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }
+[profile.native]
+transport = "local-only"
+prompt = "stay native""#,
+    );
+    // Plain launch: user.transport, user.default_profile, and [server] url do not affect native agy.
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |_| {});
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+    assert!(!run.cap.env.contains_key("AGY_LLM_GATEWAY_URL"));
+    assert!(!run.stderr.to_ascii_lowercase().contains("profile"), "{}", run.stderr);
+
+    // Explicit profile with transport = "local-only" stays native (no proxy, no gateway env).
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("native".into());
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+    assert!(!run.cap.env.contains_key("AGY_LLM_GATEWAY_URL"));
+    assert!(!run.cap.argv.contains(&"--no-server".to_string()));
+    assert!(!run.stderr.contains("through the zygo proxy"), "{}", run.stderr);
+
+    // Pane transport = "local-only" overrides explicit profile default proxy.
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.pane_transport = Some(Transport::LocalOnly);
+        opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+    assert!(!run.cap.env.contains_key("AGY_LLM_GATEWAY_URL"));
+
+    // Flag transport = "local-only" overrides pane proxy.
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.pane_transport = Some(Transport::Proxy);
+        opts.transport = Some(Transport::LocalOnly);
+        opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+    assert!(!run.cap.env.contains_key("AGY_LLM_GATEWAY_URL"));
+
+    // Pane transport = "proxy" without explicit profile stops exit 2.
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &config).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.pane_transport = Some(Transport::Proxy);
+    });
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(run.stderr.contains("zygo: agy uses the proxy only with a profile; add --profile <name>"), "{}", run.stderr);
+
+    // Tier flash falls back when disabled.
+    let disabled_cfg = proxy_config(
+        r#"[profile.work]
+disabled = ["code", "read"]
+overrides = { lead = "mock-lead" }"#,
+    );
+    let rig = harness::rig();
+    std::fs::write(&rig.paths.config_file, &disabled_cfg).unwrap();
+    let run = recording_launch(&rig, |opts| {
+        opts.profile = Some("work".into());
+        opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_FLASH_LITE").map(String::as_str), Some("lead"));
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_FLASH").map(String::as_str), Some("lead"));
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_PRO").map(String::as_str), Some("lead"));
+}
+
+#[test]
+fn agy_resume_last_wins_attached_short_and_value_flag_skipping() {
+    use zygo_core::resume_transport::{normalize_store_path, Key, ResumeTransportStore};
+
+    let config = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }"#,
+    );
+    let proxy_id = "11111111-1111-4111-8111-111111111111";
+    let native_id = "22222222-2222-4222-8222-222222222222";
+
+    let seed_proxy = |rig: &harness::Rig, id: &str| {
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.user.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, id).unwrap();
+        store.record_proxy_mode(&key, Some("work".into())).unwrap();
+    };
+
+    // Last resume flag wins: proxy_id followed by native_id is refused in proxy mode.
+    for args in [
+        vec!["--conversation", proxy_id, "--conversation", native_id],
+        vec!["--conversation", proxy_id, "-r22222222-2222-4222-8222-222222222222"],
+        vec!["--conversation", proxy_id, "-r=22222222-2222-4222-8222-222222222222"],
+        vec!["--conversation", proxy_id, "--continue"],
+        vec!["--conversation", proxy_id, "-c"],
+        vec!["--conversation", proxy_id, "-r="],
+        vec!["--conversation", proxy_id, "--conversation"],
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id);
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
+        assert!(!run.outcome.spawned, "args={args:?}");
+    }
+
+    // Last resume flag wins: native_id or --continue followed by attached -r<proxy_id> or -r=<proxy_id> succeeds in proxy mode.
+    for args in [
+        vec!["--conversation", native_id, "-r11111111-1111-4111-8111-111111111111"],
+        vec!["--continue", "-r=11111111-1111-4111-8111-111111111111"],
+        vec!["-c", "--conversation", proxy_id],
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id);
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 0, "args={args:?}: {}", run.stderr);
+        assert!(run.outcome.spawned, "args={args:?}");
+    }
+
+    // Values of value-taking flags must not be misread as --continue, -c, --server, or --model.
+    for args in [vec!["--prompt", "--continue"], vec!["--prompt", "-c"], vec!["--prompt", "--server"], vec!["--prompt", "--model"]] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 0, "args={args:?}: {}", run.stderr);
+        assert!(run.outcome.spawned, "args={args:?}");
+        // In particular, `--prompt --model` must still inject `--model <main_role>`.
+        if args == ["--prompt", "--model"] {
+            assert!(run.cap.argv.windows(2).any(|w| w == ["--model", "lead"]), "missing injected --model lead: {:?}", run.cap.argv);
+            assert!(run.cap.argv.windows(2).any(|w| w == ["--prompt", "--model"]), "{:?}", run.cap.argv);
+        }
+    }
 }

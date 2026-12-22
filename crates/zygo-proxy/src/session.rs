@@ -1,7 +1,7 @@
 //! Session state (§7.2): creation, token, liveness, overrides (§10.2.4, §17.1). No session expires by idle time:
 //! a session ends when its launcher deletes it or its proxy stops.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -281,6 +281,10 @@ struct Live {
     learn_capture_override: Option<bool>,
     /// Explicit active loop/guard episode marker for `content_redaction` events.
     active_episode: bool,
+    /// Authenticated `GET /genai/v1beta/models` requests whose `User-Agent` contained `auth_method=gateway` (AP§8.3 step 3).
+    genai_model_reads: u64,
+    /// Conversation IDs admitted on the genai routes for this session (AP§9.3).
+    admitted_conversations: HashSet<String>,
 }
 
 pub struct SessionState {
@@ -311,6 +315,8 @@ pub struct SessionState {
     clock: Arc<dyn Clock>,
     /// The last key store read of each `keychain:` reference, as text, for the status path.
     key_cache: Mutex<HashMap<String, (Instant, Option<Secret>)>>,
+    /// Local mode only: `(resume_transport_dir, native_history_store)` for genai admission checks (AP§9.3).
+    genai_admission: Mutex<Option<(PathBuf, String)>>,
 }
 
 /// The shortest time between two key store reads of one key reference on the status path (D10).
@@ -542,7 +548,44 @@ impl SessionState {
             main_provider_kind: None,
             quota_used_percent: l.codex_quota.map(|q| q.used_percent),
             quota_resets_at: l.codex_quota.and_then(|q| q.resets_at),
+            genai_model_reads: l.genai_model_reads,
         }
+    }
+
+    /// Records an authenticated `GET /genai/v1beta/models` request with `auth_method=gateway` in `User-Agent` (AP§8.3 step 3).
+    pub(crate) fn note_genai_model_read(&self) {
+        let mut l = lock(&self.live);
+        l.genai_model_reads = l.genai_model_reads.saturating_add(1);
+    }
+
+    /// Configures the `ResumeTransportStore` directory and native history store path checked for genai admission (AP§9.3).
+    pub(crate) fn set_genai_admission(&self, resume_store_dir: PathBuf, history_store: String) {
+        *lock(&self.genai_admission) = Some((resume_store_dir, history_store));
+    }
+
+    /// In-memory half of AP§9.3 genai conversation admission check (read-only; never admits).
+    /// Returns `Ok(true)` if admitted, `Ok(false)` if refused (no `root_cascade_id`), or `Err((dir, history_store, key_id))`
+    /// if the caller must check the persisted `ResumeTransportStore`.
+    pub(crate) fn check_genai_admission_memory(&self, root_id: Option<&str>, has_model_turn: bool) -> Result<bool, (PathBuf, String, String)> {
+        if !has_model_turn {
+            return Ok(true);
+        }
+        let Some(id) = root_id else {
+            return Ok(false);
+        };
+        let key_id = id.to_ascii_lowercase();
+        if lock(&self.live).admitted_conversations.contains(&key_id) {
+            return Ok(true);
+        }
+        match lock(&self.genai_admission).clone() {
+            Some((dir, history_store)) => Err((dir, history_store, key_id)),
+            None => Ok(false),
+        }
+    }
+
+    /// Caches a conversation ID verified from `ResumeTransportStore` as admitted in memory (AP§9.3).
+    pub(crate) fn admit_genai_conversation(&self, key_id: String) {
+        lock(&self.live).admitted_conversations.insert(key_id);
     }
 
     /// Replaces the stored Codex seven-day window (the proxy calls it for a served `codex` response that has one).
@@ -759,10 +802,13 @@ impl Sessions {
                 codex_quota: None,
                 learn_capture_override: None,
                 active_episode: false,
+                genai_model_reads: 0,
+                admitted_conversations: HashSet::new(),
             }),
             plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
             clock: self.clock.clone(),
             key_cache: Mutex::new(HashMap::new()),
+            genai_admission: Mutex::new(None),
         });
         {
             let mut map = lock(&self.map);

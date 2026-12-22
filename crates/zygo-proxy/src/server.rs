@@ -323,6 +323,14 @@ impl ProxyHandle {
         PluginAttach(Arc::downgrade(&self.app))
     }
 
+    /// Configures the `ResumeTransportStore` directory and native history store path checked for
+    /// genai conversation admission (AP§9.3).
+    pub fn set_genai_admission(&self, session: &str, resume_store_dir: PathBuf, history_store: String) {
+        if let Some(s) = self.app.sessions.get(session) {
+            s.set_genai_admission(resume_store_dir, history_store);
+        }
+    }
+
     /// Stops at once: open connections close, no drain. Joins the server thread, then writes the queued usage rows.
     pub fn shutdown(self) {
         let _ = self.stop.send(());

@@ -70,6 +70,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     // OpenCode 2 design V§6.1.4 (PV1 holds): zygo does not set OPENCODE_CONFIG_DIR, so the user's own value stays.
     env_set: &["OPENCODE_CONFIG_CONTENT"],
     live_window: LiveWindow::Refused("OpenCode reads its window at start; relaunch with zygo opencode --compact <n>"),
+    explicit_profile_proxy: false,
 };
 
 /// One row for each flag name of the pinned OpenCode 2 help (`fixtures/opencode/help/*.txt`; OpenCode 2 design

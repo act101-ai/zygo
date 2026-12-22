@@ -1,0 +1,7 @@
+001 OTHER-HOST CONNECT www.gstatic.com:443
+002 OTHER-HOST CONNECT www.gstatic.com:443
+003 LOCAL POST 127.0.0.1:8099 /v1beta/models/fast:streamGenerateContent?alt=sse
+004 LOCAL POST 127.0.0.1:8099 /v1beta/models/lead:streamGenerateContent?alt=sse
+005 LOCAL POST 127.0.0.1:8099 /v1beta/models/lead:streamGenerateContent?alt=sse
+006 LOCAL POST 127.0.0.1:8099 /v1beta/models/lead:streamGenerateContent?alt=sse
+007 LOCAL POST 127.0.0.1:8099 /v1beta/models/lead:streamGenerateContent?alt=sse

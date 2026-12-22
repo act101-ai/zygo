@@ -31,6 +31,8 @@ pub enum ModelRoute {
     CountTokens,
     /// `POST /openai/v1/responses` (K§6.4).
     Responses,
+    /// `POST /genai/v1beta/models/<role>:streamGenerateContent` (AP§7.1).
+    Genai,
 }
 
 impl ModelRoute {
@@ -38,7 +40,7 @@ impl ModelRoute {
     pub fn dialect(self) -> Dialect {
         match self {
             ModelRoute::Responses => Dialect::Openai,
-            ModelRoute::Messages | ModelRoute::CountTokens => Dialect::Anthropic,
+            ModelRoute::Messages | ModelRoute::CountTokens | ModelRoute::Genai => Dialect::Anthropic,
         }
     }
 }

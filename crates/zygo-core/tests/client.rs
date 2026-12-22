@@ -23,6 +23,8 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(a.refuse_below, None);
     assert!(a.supported);
     assert!(!a.status_line);
+    assert_eq!(a.dialect, Some(zygo_core::Dialect::Anthropic));
+    assert!(a.explicit_profile_proxy);
     let c = "claude-code".parse::<Agent>().unwrap().spec();
     assert_eq!(c.id, "claude-code");
     assert_eq!(c.name, "Claude Code");
@@ -35,6 +37,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(c.refuse_below, None);
     assert!(c.supported);
     assert!(c.status_line);
+    assert!(!c.explicit_profile_proxy);
     let o = "opencode".parse::<Agent>().unwrap().spec();
     assert_eq!(o.id, "opencode");
     assert_eq!(o.name, "OpenCode");
@@ -47,6 +50,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(o.refuse_below, Some("2.0.0"));
     assert!(o.supported);
     assert!(!o.status_line);
+    assert!(!o.explicit_profile_proxy);
 }
 
 /// OC-5, V§6.2.2, K§6.1.2: OpenCode has no status surface (the plugin registers no `title` hook and no status hook).

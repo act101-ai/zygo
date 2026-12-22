@@ -743,6 +743,7 @@ mod tests {
             main_provider_kind: None,
             quota_used_percent: None,
             quota_resets_at: None,
+            genai_model_reads: 0,
         }
     }
 
