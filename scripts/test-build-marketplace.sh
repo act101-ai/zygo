@@ -3,7 +3,7 @@
 #   1. The real build writes a tree that `zygo plugin check` accepts, with the manifest name `zygo`; the tree has no
 #      folder plugins/act-lite.
 #   2. The plugin folders of the tree are the manifest entries with a relative source and no other; the entries are in
-#      name order; act-lite (git-subdir) and structured-dialog (github) are external entries.
+#      name order; act-lite and act101-skills (git-subdir) and structured-dialog (github) are external entries.
 #   3. Each external entry has a description and no version, ref or sha; the pin file text has one block for each
 #      built plugin with code and none for act-lite.
 #   4. A tree with one broken manifest entry makes the build script fail and leaves no tree.
@@ -63,16 +63,17 @@ cmp -s "$T/folders" "$T/listed" && ok "plugin folders are the manifest entries w
 }
 names "$M" >"$T/order"
 LC_ALL=C sort "$T/order" | cmp -s - "$T/order" && ok "entries are in name order" || bad "entries are in name order"
-python3 -I - "$M" <<'PY' && ok "act-lite and structured-dialog are external entries" || bad "act-lite and structured-dialog are external entries"
+python3 -I - "$M" <<'PY' && ok "act-lite, act101-skills and structured-dialog are external entries" || bad "act-lite, act101-skills and structured-dialog are external entries"
 import json, sys
 es = {e["name"]: e for e in json.load(open(sys.argv[1]))["plugins"]}
 assert es["act-lite"]["source"] == {"source": "git-subdir", "url": "https://github.com/act101-ai/act-lite.git", "path": "plugin"}, es["act-lite"]
+assert es["act101-skills"]["source"] == {"source": "git-subdir", "url": "https://github.com/act101-ai/engineering-skills.git", "path": "plugin"}, es["act101-skills"]
 assert es["structured-dialog"]["source"] == {"source": "github", "repo": "act101-ai/structured-dialog"}, es["structured-dialog"]
 PY
 python3 -I - "$M" <<'PY' && ok "each external entry has a description and no version, ref or sha" || bad "each external entry has a description and no version, ref or sha"
 import json, sys
 ext = [e for e in json.load(open(sys.argv[1]))["plugins"] if isinstance(e["source"], dict)]
-assert {e["name"] for e in ext} == {"act-lite", "structured-dialog"}, ext
+assert {e["name"] for e in ext} == {"act-lite", "act101-skills", "structured-dialog"}, ext
 for e in ext:
     assert isinstance(e.get("description"), str) and e["description"].strip(), e
     for k in ("version", "ref", "sha"):

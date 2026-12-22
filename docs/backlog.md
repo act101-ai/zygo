@@ -18,6 +18,10 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - medium: remaining host child-process String::from_utf8_lossy call sites (repo_file.rs:242, check.rs:387, doctor.rs:188, identity.rs:266, repo_def/read.rs:202) are not yet migrated to decode_console_bytes [crates/zygo-config/src/repo_file.rs:242]
 - medium: plugins/zygo-workspace copy of zc::repo_def ignores .zygo/filters.toml in directory scanning and digest hashing (read.rs:288, digest.rs:10) [plugins/zygo-workspace/src/zc/repo_def/read.rs:288]
 
+### verification-gate
+
+- medium: CI does not run the two `#[ignore]` tests against the real ci-verify runtime (`mod real`), so a changed interface shows only as `unknown` results [crates/zygo/tests/verify_cmd.rs:805]
+
 ### operator-reports
 
 - medium: the HUD notice `plugins missing: zygo plugins sync` also shows when a synced default-set plugin is refused at load (for example `zygo-work` refused the right `work_units` by a binary built with no marketplace pin); sync does not fix that, and the notice names neither the plugin nor the reason [crates/zygo-hooks/src/statusline/plugins.rs:271]

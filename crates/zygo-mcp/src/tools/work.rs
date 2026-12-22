@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use serde_json::{json, Map, Value};
+use zygo_config::repo_def::SystemGit;
 use zygo_config::Level;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -12,6 +14,7 @@ use zygo_work::gate::git::{ProcessGit, VerdictGit};
 use zygo_work::guards;
 use zygo_work::hooks;
 use zygo_work::policy::Guard;
+use zygo_work::verification;
 
 use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
@@ -24,18 +27,27 @@ pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
         Some(pool) => super::plan::PluginTool::open_in_pool(pool, "work_begin"),
         None => super::plan::PluginTool::open(sd, &Paths::from_env(), "work_begin", Default::default()),
     };
-    let sd2 = sd.clone();
-    let verdict = WorkVerdict::new(
-        Paths::from_env().usage_db,
-        hooks::session_id(sd),
-        sd.clone(),
-        Box::new(move |root| dispositions_level(&Paths::from_env(), &sd2, root)),
-        Box::new(|root| Box::new(ProcessGit::new(root))),
-    );
+    let verdict = verdict_tool(Paths::from_env(), sd);
     let mut v: Vec<Box<dyn Tool>> = begin.map(|t| Box::new(t) as Box<dyn Tool>).into_iter().collect();
     v.push(Box::new(verdict));
     v
 }
+
+/// `work_verdict` of the session `sd` with its two guards.
+pub fn verdict_tool(paths: Paths, sd: &SessionDir) -> WorkVerdict {
+    let (p, s, p2, s2) = (paths.clone(), sd.clone(), paths.clone(), sd.clone());
+    WorkVerdict::new(
+        paths.usage_db,
+        hooks::session_id(sd),
+        sd.clone(),
+        Box::new(move |root| dispositions_level(&p, &s, root)),
+        Box::new(|root| Box::new(ProcessGit::new(root))),
+    )
+    .verification(Box::new(move |root, head| verification_gate(&p2, &s2, root, head)))
+}
+
+/// The repository root and the `head` of the keep -> the `verification` level and its problem (VG§8).
+pub type VerificationFn = dyn Fn(Option<&Path>, Option<&str>) -> (Level, Option<String>) + Send + Sync;
 
 /// The repository root (`None`: no root) -> the `dispositions` level of one keep and the config warning line, if any.
 pub type LevelFn = dyn Fn(Option<&Path>) -> (Level, Option<String>) + Send + Sync;
@@ -48,9 +60,32 @@ pub const ARGS_MAX: usize = 262_144;
 /// A config that does not load gives `enforce`: a gate does not open on an error (D§9.4). The second value is the
 /// warning line of a `team.toml` that was not used; the reply shows it.
 pub fn dispositions_level(paths: &Paths, sd: &SessionDir, root: Option<&Path>) -> (Level, Option<String>) {
+    guard_level(paths, sd, root, Guard::Dispositions)
+}
+
+fn guard_level(paths: &Paths, sd: &SessionDir, root: Option<&Path>, guard: Guard) -> (Level, Option<String>) {
     let (m, warning) = hooks::session_config(paths, Some(sd), root.map(Path::to_path_buf));
-    let level = m.map_or(Level::Enforce, |m| guards::policy(&m, sd, root.unwrap_or(&sd.root)).level(Guard::Dispositions));
+    let level = m.map_or(Level::Enforce, |m| guards::policy(&m, sd, root.unwrap_or(&sd.root)).level(guard));
     (level, warning)
+}
+
+/// VG§8: the `verification` level and the problem of a keep of `head` in the repository at `root`. The level is read as
+/// that of `dispositions`; at `monitor` nothing is checked. The config warning is that of `dispositions`.
+pub fn verification_gate(paths: &Paths, sd: &SessionDir, root: Option<&Path>, head: Option<&str>) -> (Level, Option<String>) {
+    let level = guard_level(paths, sd, root, Guard::Verification).0;
+    if level == Level::Monitor {
+        return (level, None);
+    }
+    // A session with no repository has no policy.
+    let Some(root) = root else { return (level, None) };
+    let problem = match zygo_work::repo::checkout(root, Instant::now() + zygo_work::repo::bound()) {
+        None => Some("cannot check: no git checkout".into()),
+        Some(co) => {
+            let ws_id = zygo_workspace::identity::workspace_id(&co.common_dir);
+            verification::keep_problem(sd, &paths.approvals_file, &ws_id, root, head, level == Level::Enforce, &SystemGit)
+        }
+    };
+    (level, problem)
 }
 
 const VERDICTS: [&str; 3] = ["keep", "discard", "rework"];
@@ -84,11 +119,17 @@ pub struct WorkVerdict {
     session_dir: SessionDir,
     level: Box<LevelFn>,
     git: Box<GitFn>,
+    verification: Option<Box<VerificationFn>>,
 }
 
 impl WorkVerdict {
     pub fn new(db: PathBuf, session: String, session_dir: SessionDir, level: Box<LevelFn>, git: Box<GitFn>) -> WorkVerdict {
-        WorkVerdict { db, session, session_dir, level, git }
+        WorkVerdict { db, session, session_dir, level, git, verification: None }
+    }
+    /// Adds the guard `verification`, which runs after `dispositions`.
+    pub fn verification(mut self, gate: Box<VerificationFn>) -> WorkVerdict {
+        self.verification = Some(gate);
+        self
     }
 }
 
@@ -243,25 +284,30 @@ impl Tool for WorkVerdict {
             Some(w) => format!("{text}\n{w}"),
             None => text,
         };
-        if level == Level::Monitor {
-            self.record(unit, round, verdict)?;
-            return Ok(Value::String(end(recorded)));
-        }
+        let head = keep.head.clone();
         let problems = match &root {
+            _ if level == Level::Monitor => Vec::new(),
             None => vec!["cannot check: no repository root".to_string()],
             Some(root) => {
                 let req = KeepRequest { unit: unit.to_string(), round, head: keep.head, base: keep.base, dispositions: keep.dispositions };
                 check_keep(&req, &mut *(self.git)(root))
             }
         };
-        if level == Level::Enforce && !problems.is_empty() {
-            return Err(ToolError::Failed(end(format!("zygo: keep refused: {}", format_problems(&problems)))));
+        // VG§8: after `dispositions`; both can report in one reply.
+        let (vlevel, problem) = self.verification.as_ref().map_or((Level::Monitor, None), |v| v(root.as_deref(), head.as_deref()));
+        let dispositions = (!problems.is_empty()).then(|| format_problems(&problems));
+        let line = |guard: &str, p: &Option<String>| p.as_ref().map(|p| format!("\nzygo: {guard}: {p}")).unwrap_or_default();
+        let refusing = [dispositions.clone().filter(|_| level == Level::Enforce), problem.clone().filter(|_| vlevel == Level::Enforce)];
+        let refusing: Vec<String> = refusing.into_iter().flatten().collect();
+        if !refusing.is_empty() {
+            // A guard at `notify` still tells its problem.
+            let dispositions = line("dispositions", &dispositions.filter(|_| level != Level::Enforce));
+            let verification = line("verification", &problem.filter(|_| vlevel != Level::Enforce));
+            let text = format!("zygo: keep refused: {}{dispositions}{verification}", refusing.join("; "));
+            return Err(ToolError::Failed(end(text)));
         }
         self.record(unit, round, verdict)?;
-        if problems.is_empty() {
-            return Ok(Value::String(end(recorded)));
-        }
-        Ok(Value::String(end(format!("{recorded}\nzygo: dispositions: {}", format_problems(&problems)))))
+        Ok(Value::String(end(format!("{recorded}{}{}", line("dispositions", &dispositions), line("verification", &problem)))))
     }
 }
 

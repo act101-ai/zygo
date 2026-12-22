@@ -5,7 +5,7 @@ usage — The session's savings
 compact <tokens|on|off> — Set the compaction window for the session
 results on|off|threshold <bytes> — Result trimming (now: on, threshold 16384)
 redaction [content on|off] — Shows both passes; switches the content pass; the secret pass is status only (now: secrets on, content on)
-guards [<guard> <level>] — Levels with their sources; sets one guard's level, never below its floor (now: claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce)
+guards [<guard> <level>] — Levels with their sources; sets one guard's level, never below its floor (now: claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce, verification notify)
 units on|off — Work units (now: on)
 work [<id>|clear] — Current work item
 plan [report <text>|clear] — The plan lines; report <text> stores the status sentence; clear removes it
@@ -17,7 +17,7 @@ statusline [line1|drop|icons|line2|color|program …] — Status line settings (
 learn [capture [on|off|reset]|clear] — Scan friction rules and switch live capture (now: capture off)
 down [--now] [--timeout <dur>] [--wait] [--all] [--] [<name>] — zygo down: stop the workspace of this folder or of <name>, in the foreground (detached from an agent or from a pane of that workspace). /zygo:down takes only --now and stops the workspace of this session, detached
 ls — One line per workspace with its state
-workspace [approve [--yes] [--digest <hex>]] — Status of this session's or this folder's workspace; approve: approve this repository's workspace files on this machine
+workspace [approve [--verification] [--yes] [--digest <hex>]] — Status of this session's or this folder's workspace; approve: approve this repository's workspace files and verification policy on this machine
 decision ls|show|deps|check … — Decision records; /zygo:decision replies with the shell command
 mail send|read|ls … — Unread mail of this workspace's members; /zygo:mail lists only
 work-size [<id>|none|--json] — Work-size definition for the next session start, or active session JSON

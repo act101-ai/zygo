@@ -63,6 +63,7 @@ fn guardtable_all_has_every_guard() {
             Guard::Claims => Guard::ALL[6],
             Guard::Repeat => Guard::ALL[7],
             Guard::Dispositions => Guard::ALL[8],
+            Guard::Verification => Guard::ALL[9],
         }
     }
     for g in Guard::ALL {
@@ -86,6 +87,7 @@ fn guardtable_rows_are_in_order_with_the_table() {
         ("claims", LevelRule::Policy, false),
         ("repeat", LevelRule::Fixed(Level::Monitor), false),
         ("dispositions", LevelRule::Policy, false),
+        ("verification", LevelRule::Policy, false),
     ];
     assert_eq!(got, want);
 }
@@ -100,6 +102,7 @@ fn guardtable_name_gives_the_names_of_today() {
         (Guard::Trailers, "trailers"),
         (Guard::Repeat, "repeat"),
         (Guard::Dispositions, "dispositions"),
+        (Guard::Verification, "verification"),
         (Guard::Redaction, "redaction"),
         (Guard::Attribution, "attribution"),
     ];
@@ -143,7 +146,7 @@ fn guardtable_level_gives_the_levels_of_today() {
     for (g, l) in want {
         assert_eq!(p.level(g), l, "default {g:?}");
     }
-    let all = ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions"]
+    let all = ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions", "verification"]
         .iter()
         .map(|k| format!("{k} = \"enforce\"\n"))
         .collect::<String>();

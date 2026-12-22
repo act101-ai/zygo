@@ -42,11 +42,14 @@ fn loaded() -> Merged {
     load(&ctx()).unwrap()
 }
 
-const IDS: [&str; 14] = [
+const IDS: [&str; 17] = [
     "claude-fable-5-2",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-opus-5",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6.1-terra",
@@ -91,7 +94,8 @@ fn every_row_has_source_and_date() {
         // PA3 were added from their model pages by AP-13. HB-8 checked the seven gpt-6 rows again for the long-prompt tier.
         let verified_on = match i {
             0..4 => "2026-11-21",
-            4..11 => "2026-12-06",
+            4..7 => "2026-12-21",
+            7..14 => "2026-12-06",
             _ => "2026-12-04",
         };
         assert_eq!(f.verified_on.as_deref(), Some(verified_on), "{}", row.id);
@@ -99,7 +103,7 @@ fn every_row_has_source_and_date() {
         // `openai`, then the `codex` login route. A login route has no price (A-D28).
         assert_eq!(row.provider.len(), 2, "{}", row.id);
         let c = &row.provider[1];
-        let (name, kind, base_url, dialect) = if i < 4 {
+        let (name, kind, base_url, dialect) = if i < 7 {
             ("claude", ProviderKind::Claude, "https://api.anthropic.com", Dialect::Anthropic)
         } else {
             ("codex", ProviderKind::Codex, "https://chatgpt.com/backend-api/codex", Dialect::Openai)
@@ -111,7 +115,7 @@ fn every_row_has_source_and_date() {
         let pr = p.price_usd_per_mtok.as_ref().unwrap();
         assert!(pr.input > 0.0 && pr.output > 0.0 && pr.cache_read > 0.0 && pr.cache_write > 0.0, "{}", row.id);
         assert_eq!(row.soft_context_window, None, "{}", row.id);
-        let (name, dialect) = if i < 4 { ("anthropic", Dialect::Anthropic) } else { ("openai", Dialect::Openai) };
+        let (name, dialect) = if i < 7 { ("anthropic", Dialect::Anthropic) } else { ("openai", Dialect::Openai) };
         assert_eq!(p.name, name, "{}", row.id);
         assert_eq!(p.dialects, vec![dialect], "{}", row.id);
     }
@@ -128,6 +132,9 @@ fn facts_match_vendor_docs() {
         ("claude-opus-5-5", Reasoning::Always, 1_000_000, 128_000, false, false),
         ("claude-sonnet-5-5", Reasoning::Always, 1_000_000, 128_000, false, false),
         ("claude-haiku-5-5", Reasoning::Switchable, 1_000_000, 128_000, false, true),
+        ("claude-opus-5-6", Reasoning::Always, 1_000_000, 128_000, false, false),
+        ("claude-sonnet-5-6", Reasoning::Always, 1_000_000, 128_000, false, false),
+        ("claude-opus-5", Reasoning::Switchable, 1_000_000, 128_000, false, true),
         ("gpt-6.2-astra", Reasoning::Always, 922_000, 128_000, false, false),
         ("gpt-6.2-sol", Reasoning::Always, 922_000, 128_000, false, false),
         ("gpt-6.1-terra", Reasoning::Switchable, 922_000, 128_000, false, false),

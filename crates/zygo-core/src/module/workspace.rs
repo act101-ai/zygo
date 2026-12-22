@@ -3,7 +3,7 @@
 //! gives them; the core keeps their declarations, because the launch writes the hook rows of the client by the hook's
 //! gate (a workspace member only) and the verb table keeps each verb's command line, help text and slash command. They
 //! have the toggle and the module gate of the former module: always on, the open gate. The doctor checks `tmux`,
-//! `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`, `loadouts` are declared here too: the
+//! `workspace-files`, `verification`, `mail-twin` and the config checks `limits-members`, `mail`, `loadouts` are declared here too: the
 //! core runs a plugin check at its place in `order::DOCTOR` and `order::CONFIG`. The check `mail` and the check
 //! `mail-twin` are of the mail store and the sync of a workspace, not of the toggle `mail` (FM-D16).
 
@@ -35,7 +35,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     verbs: &[verb("down"), verb("ls"), verb("workspace")],
     segments: &[],
     sentences: &[],
-    doctor_checks: &[check("tmux"), check("workspace-files"), check("mail-twin")],
+    doctor_checks: &[check("tmux"), check("workspace-files"), check("verification"), check("mail-twin")],
     config_checks: &[check("limits-members"), check("mail"), check("loadouts")],
     guards: &[],
     metrics: &[],

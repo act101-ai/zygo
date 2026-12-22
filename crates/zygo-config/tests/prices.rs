@@ -344,13 +344,35 @@ fn absent_optional_prices_are_not_written() {
 #[test]
 fn builtin_anthropic_rows_have_the_5_minute_rate() {
     // 1.25 x the input rate of each row (AU33), as listed on the row's source page.
-    for (id, rate) in [("claude-fable-5-2", 10.0), ("claude-opus-5-5", 5.0), ("claude-sonnet-5-5", 2.5), ("claude-haiku-5-5", 0.125)] {
+    for (id, rate) in [
+        ("claude-fable-5-2", 10.0),
+        ("claude-opus-5-5", 5.0),
+        ("claude-sonnet-5-5", 2.5),
+        ("claude-haiku-5-5", 0.125),
+        ("claude-opus-5-6", 5.0),
+        ("claude-sonnet-5-6", 2.5),
+        ("claude-opus-5", 6.25),
+    ] {
         let p = builtin_prices(id);
         assert_eq!(p.cache_write_5m, Some(rate), "{id}");
         assert_eq!(p.cache_write_5m, Some(p.input * 1.25), "{id}");
     }
     for id in GPT {
         assert_eq!(builtin_prices(id).cache_write_5m, None, "{id}");
+    }
+}
+
+/// `zygo usage` showed no cost for these models: each had requests on the `claude` login route and no catalog row.
+#[test]
+fn the_claude_login_route_of_each_newer_model_has_a_notional_price() {
+    let c = defaults().catalog;
+    for (id, want) in [
+        ("claude-opus-5-6", flat(4.0, 20.0, 0.2, 8.0)),
+        ("claude-sonnet-5-6", flat(2.0, 10.0, 0.1, 4.0)),
+        ("claude-opus-5", flat(5.0, 25.0, 0.5, 10.0)),
+    ] {
+        let p = c.notional_prices(id, "claude").unwrap_or_else(|| panic!("{id} has no price"));
+        assert_eq!((p.input, p.output, p.cache_read, p.cache_write), (want.input, want.output, want.cache_read, want.cache_write), "{id}");
     }
 }
 

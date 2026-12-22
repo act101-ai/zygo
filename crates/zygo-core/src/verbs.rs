@@ -88,8 +88,8 @@ static SPECS: [VerbSpec; 22] = [
     VerbSpec { name: "ls", args: "", summary: "One line per workspace with its state", scope: Scope::None, ..PLAIN },
     VerbSpec {
         name: "workspace",
-        args: "[approve [--yes] [--digest <hex>]]",
-        summary: "Status of this session's or this folder's workspace; approve: approve this repository's workspace files on this machine",
+        args: "[approve [--verification] [--yes] [--digest <hex>]]",
+        summary: "Status of this session's or this folder's workspace; approve: approve this repository's workspace files and verification policy on this machine",
         scope: Scope::None,
         shell_fallback: false,
         ..PLAIN

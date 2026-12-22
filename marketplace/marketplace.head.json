@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "zygo",
-  "description": "The zygo marketplace: the first-party zygo plugins, act-lite and structured-dialog.",
+  "description": "The zygo marketplace: the first-party zygo plugins, act-lite, act101-skills and structured-dialog.",
   "owner": {
     "name": "act101",
     "url": "https://github.com/act101-ai"
@@ -15,6 +15,15 @@
         "path": "plugin"
       },
       "description": "AST-aware code queries, code-health and dependency analysis for AI agents across 43 languages: skeletons, symbols, repository outlines, definitions, references and callers; structural patterns, hotspots and duplicated code; and file dependency graphs, cycles, coupling and impact, over MCP."
+    },
+    {
+      "name": "act101-skills",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/act101-ai/engineering-skills.git",
+        "path": "plugin"
+      },
+      "description": "Development workflow skills with no code-analysis server: design, plan, execute, review and deliver work, and define and run the verification of a repository. act-lite already holds these skills; use this plugin only without act-lite."
     },
     {
       "name": "structured-dialog",

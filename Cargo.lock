@@ -4349,7 +4349,7 @@ dependencies = [
 
 [[package]]
 name = "zygo"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4365,6 +4365,7 @@ dependencies = [
  "rusqlite",
  "rustls",
  "semver",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
@@ -4392,7 +4393,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-config"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4415,7 +4416,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-core"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -4432,7 +4433,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-hooks"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4457,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-launch"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -4489,7 +4490,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-mcp"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4511,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-plugin-host"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4535,7 +4536,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-plugins"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4558,7 +4559,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-proxy"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4594,7 +4595,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-redact"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -4614,7 +4615,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-results"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4634,7 +4635,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-scan"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "hex",
  "regex",
@@ -4646,7 +4647,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-test-edits"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "proc-macro2",
  "syn 3.0.10",
@@ -4655,7 +4656,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-usage"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -4667,7 +4668,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-work"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4693,7 +4694,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-workspace"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "fs4",

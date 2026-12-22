@@ -163,7 +163,7 @@ fn decl_order_guards_holds_each_declared_guard_once() {
         "order::GUARDS",
         Contribution::Guard,
         order::GUARDS,
-        &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions"],
+        &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions", "verification"],
     );
 }
 
@@ -186,6 +186,7 @@ fn decl_order_doctor_holds_each_declared_doctor_check_once() {
             "preview",
             "repo-policy",
             "workspace-files",
+            "verification",
             "mail-twin",
             "update",
         ],
@@ -245,7 +246,7 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
     // FM§6.10, FM§6.14: (name, owner, needs, also, capability). PH-24: the guards of the former module `work_units`
     // have `also: ["work_units"]`, the key of the module's toggle.
     let units: &[&str] = &["work_units"];
-    let table: [(&str, &str, &[Need], &[&str], &str); 9] = [
+    let table: [(&str, &str, &[Need], &[&str], &str); 10] = [
         ("redaction", "base", &[], &[], "A-19"),
         ("attribution", "base", &[], &[], "A-19"),
         ("scope", "work_units", &[], units, "A-19"),
@@ -255,6 +256,7 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
         ("claims", "work_units", &[], units, "A-19"),
         ("repeat", "work_units", &[], units, "A-19"),
         ("dispositions", "work_units", &[], units, "A-19"),
+        ("verification", "work_units", &[], units, "A-19"),
     ];
     assert_eq!(declared(Contribution::Guard).len(), table.len());
     for (name, id, needs, also, capability) in table {
@@ -270,12 +272,12 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
     for (kind, list) in [(Contribution::DoctorCheck, order::DOCTOR), (Contribution::ConfigCheck, order::CONFIG)] {
         for name in list {
             // FM§6.1: the doctor checks `icons`, `preview` and the config check `statusline` are of the module `statusline`;
-            // the doctor checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`,
+            // the doctor checks `tmux`, `workspace-files`, `verification`, `mail-twin` and the config checks `limits-members`, `mail`,
             // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); PH-23: the module `workspace` moved into the plugin
             // `zygo-workspace` (`PLUGIN_DECLS`): no module owns its checks, and `gate_of` gives `base`.
             let id = match (kind, *name) {
                 (Contribution::DoctorCheck, "icons" | "preview") | (Contribution::ConfigCheck, "statusline") => "statusline",
-                (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
+                (Contribution::DoctorCheck, "tmux" | "workspace-files" | "verification" | "mail-twin")
                 | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
                 _ => "base",
             };

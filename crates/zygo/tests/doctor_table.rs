@@ -165,7 +165,7 @@ fn doctortable_rows_match_the_declared_doctor_checks() {
     assert_eq!(table_faults(&WORDS, &planted, &rows()), ["doctor check planted: no row in the DOCTOR_CHECKS table"]);
 }
 
-#[test] // FM§6.9, D57 (c): `in_report` is true for each row but `workspace-files` and `mail-twin`
+#[test] // FM§6.9, D57 (c): `in_report` is true for each row but `workspace-files`, `verification` and `mail-twin`
 fn doctortable_in_report_is_each_row_but_workspace_files_and_mail_twin() {
     let names: Vec<&str> = DOCTOR_CHECKS.iter().filter(|c| c.in_report).map(|c| c.name).collect();
     assert_eq!(names, IN_REPORT);

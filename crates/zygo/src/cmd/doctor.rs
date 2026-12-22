@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
-use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
+use zygo_config::repo_def::{
+    policy_in_force, read_default_policy, repository_loadout, short, DefaultPolicy, GitRunner, InForce, SystemGit, Use, REPOSITORY_LOADOUT,
+};
 use zygo_config::style_name::StyleName;
 use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
@@ -21,15 +23,18 @@ use zygo_core::Agent;
 use zygo_core::ClientSpec;
 use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, RenderEnv};
 use zygo_hooks::statusline::{plugin_segments, preview, StatusPayload};
+use zygo_launch::client::delivered_runtime;
 use zygo_plugins::check::esc;
 use zygo_plugins::select::{selection, PluginId, Selection, StyleRequest, DEFAULT_STYLE_PLUGIN};
 use zygo_plugins::snapshot::{approval_of, missing_commands, Approval};
 use zygo_plugins::store::{state, ManifestState, StoreState};
 use zygo_plugins::style;
 use zygo_work::policy::Policy;
+use zygo_workspace::identity::workspace_id;
 use zygo_workspace::loadout::builtin_solo;
 use zygo_workspace::mux::{self, Multiplexer, MuxError, MIN_VERSION};
 use zygo_workspace::pool;
+use zygo_workspace::up::{find_checkout, GIT_BOUND};
 
 use super::status::repo_top;
 use super::verbs::VerbCtx;
@@ -255,6 +260,7 @@ pub const DOCTOR_CHECKS: &[DoctorCheck] = &[
     DoctorCheck { name: "preview", lines: preview, in_report: true },
     DoctorCheck { name: "repo-policy", lines: repo_policy, in_report: true },
     DoctorCheck { name: "workspace-files", lines: workspace_files, in_report: false },
+    DoctorCheck { name: "verification", lines: verification, in_report: false },
     DoctorCheck { name: "mail-twin", lines: mail_twin, in_report: false },
     DoctorCheck { name: "update", lines: update, in_report: false },
 ];
@@ -451,6 +457,58 @@ fn workspace_files(ctx: &DoctorCtx) -> Vec<String> {
     let Some(cwd) = &ctx.cwd else { return Vec::new() };
     let paths = ctx.env.paths;
     definition_lines(cwd, ctx.merged, &paths.approvals_file, &paths.workspace_cache_dir(), ctx.git)
+}
+
+/// VG§10.2: the [`verification_lines`] of the current folder; none with no current folder.
+fn verification(ctx: &DoctorCtx) -> Vec<String> {
+    let Some(cwd) = &ctx.cwd else { return Vec::new() };
+    let paths = ctx.env.paths;
+    let session = (ctx.env.env)("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(|v| SessionDir::new(v.into())).filter(|sd| sd.root.is_dir());
+    let path = ctx.env.search_path.as_deref();
+    verification_lines(cwd, &paths.approvals_file, &paths.workspace_cache_dir(), session.as_ref(), path, ctx.git)
+}
+
+/// VG§10.2: one line for the verification policy of the checkout of `cwd`, with the first state that applies; none
+/// with no policy and no approval. With a policy in force, a second line names a missing runtime (only in a session:
+/// outside one no plugin is loaded) or a missing Python, as `zygo verify` would. A folder with no checkout, or a failed lookup, gives none: the workspace-files line
+/// names a lookup error.
+pub fn verification_lines(
+    cwd: &Path,
+    approvals: &Path,
+    cache: &Path,
+    session: Option<&SessionDir>,
+    path: Option<&std::ffi::OsStr>,
+    git: &dyn GitRunner,
+) -> Vec<String> {
+    const RUN: &str = "run zygo workspace approve --verification";
+    let Ok((co, ..)) = find_checkout(cwd, GIT_BOUND, cache) else { return Vec::new() };
+    let default = read_default_policy(&co.top, git);
+    let mut fault = None;
+    let line = match policy_in_force(&co.top, &workspace_id(&co.common_dir), approvals, git) {
+        InForce::None => match default {
+            DefaultPolicy::Found { .. } | DefaultPolicy::Invalid { .. } => format!("policy not approved; {RUN}"),
+            DefaultPolicy::Absent { .. } | DefaultPolicy::Unread { .. } => return Vec::new(),
+        },
+        InForce::Unreadable { .. } => format!("the approved policy cannot be read; {RUN}"),
+        InForce::Approved(policy) => {
+            fault = if session.is_some_and(|sd| delivered_runtime(sd).is_none()) {
+                Some("no loaded plugin holds the ci-verify runtime")
+            } else if super::verify::find_python(&co.top, path).is_none() {
+                Some("Python 3.11 or later not found")
+            } else {
+                None
+            };
+            let approved = format!("approved ({})", short(&policy.digest));
+            match default {
+                DefaultPolicy::Found { policy: new, .. } if new.digest != policy.digest => format!("{approved}; a newer policy waits for approval"),
+                // A changed file that zygo cannot approve: the approval command gives the reason.
+                DefaultPolicy::Invalid { .. } => format!("{approved}; a newer policy waits for approval"),
+                DefaultPolicy::Absent { .. } => format!("{approved}, but it is no longer on the default branch"),
+                DefaultPolicy::Found { .. } | DefaultPolicy::Unread { .. } => approved,
+            }
+        }
+    };
+    std::iter::once(line).chain(fault.map(str::to_string)).map(|l| format!("verification: {l}")).collect()
 }
 
 /// The core lines of the place `mail-twin`, after the twin line of the plugin `zygo-workspace` (S§7.5; PH-23,

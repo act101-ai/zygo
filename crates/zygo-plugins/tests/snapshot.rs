@@ -54,8 +54,8 @@ fn embedded_has_one_command_per_verb() {
     assert!(mail.contains("send and read are MCP tools"), "{mail}");
     assert!(!file("commands/ls.md").contains("argument-hint"));
     let workspace = file("commands/workspace.md");
-    // WD-15 (R§7.1): `workspace` takes `approve [--yes] [--digest <hex>]`, so its command file carries the hint.
-    assert!(workspace.contains("argument-hint: \"[approve [--yes] [--digest <hex>]]\"\n"), "{workspace}");
+    // WD-15 (R§7.1): `workspace` takes `approve [--verification] [--yes] [--digest <hex>]`, so its command file carries the hint.
+    assert!(workspace.contains("argument-hint: \"[approve [--verification] [--yes] [--digest <hex>]]\"\n"), "{workspace}");
 }
 
 #[test]

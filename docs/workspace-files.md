@@ -10,7 +10,7 @@ zygo reads the files from git objects on the default branch only. The default br
 * An edit in the working tree, and a commit on another branch, have no effect.
 * `zygo doctor` shows the ref and the commit that it read: `workspace files: refs/remotes/origin/main 120e99a97b01 digest c63b23b7c352: approved`.
 
-zygo reads only `.zygo/workspace.toml` and the `.toml` files in `.zygo/profiles/`, and only these files are in the digest that you approve. Other entries of `.zygo/`, and files in `.zygo/profiles/` whose names do not end in `.toml`, are not read and need no approval; `zygo workspace approve` lists them on its `ignored:` line.
+zygo reads only `.zygo/workspace.toml` and the `.toml` files in `.zygo/profiles/`, and only these files are in the digest that you approve. `.zygo/filters.toml` is in this digest too. `.zygo/verification.toml` is not: it has its own approval (see [the verification policy](#zygoverificationtoml)). Other entries of `.zygo/`, and files in `.zygo/profiles/` whose names do not end in `.toml`, are not read and need no approval; `zygo workspace approve` lists them on its `ignored:` line.
 
 ## `.zygo/workspace.toml`
 
@@ -122,6 +122,44 @@ Find the entry by its `digest`: `zygo doctor` in the repository shows its first 
 2. Keep a copy: `cp ~/.local/share/zygo/approvals.toml ~/.local/share/zygo/approvals.toml.bak`.
 3. In a text editor, delete the three lines of that entry (`[[workspace]]`, its `id` line and its `digest` line) and nothing else.
 4. Run `zygo doctor` in the repository: the line ends `: not approved`. If anything else changed, restore the copy.
+
+## `.zygo/verification.toml`
+
+This file is the verification policy: it maps files to test commands. zygo reads it from the default branch, as it reads the other files. It must be a regular file of at most 64 KiB, valid TOML, with `schema = 1` in `[meta]`.
+
+```toml
+[meta]
+schema = 1
+adr = "docs/adr/0001-verification-topology.md"
+
+[[runners]]
+id = "rust"
+roots = ["crates"]
+full = ["cargo", "test", "--workspace"]
+```
+
+This is a part of a policy only. The runtime of the skill `ci-verify` owns the format and needs more tables. zygo checks only that the file is TOML and that `schema` is `1`.
+
+The policy has its own approval. A change to it does not change the digest of the workspace files.
+
+| Command | What it approves |
+|---|---|
+| `zygo workspace approve` | It asks for the workspace files, then for the policy. It asks only when an approval is due. |
+| `zygo workspace approve --verification` | The policy only. |
+| `zygo workspace approve --yes` | The workspace files only. It prints one line when a policy approval is due. |
+| `zygo workspace approve --verification --yes [--digest <hex>]` | The policy only, with no question. `--digest` is the policy digest. |
+
+The policy in force is the one that you approved last on this machine. A new policy on the default branch, a deleted policy or a moved `origin/HEAD` does not change it. To withdraw it, delete the `[[verification]]` entries of the repository from `approvals.toml`.
+
+With a policy in force, the command shows the changes that are known to make the gate weaker, the line difference and the whole new file. That list can be incomplete. Read the difference.
+
+`zygo doctor` prints one of these lines. It prints no line when the repository has no policy and no approval.
+
+* `verification: policy not approved; run zygo workspace approve --verification`
+* `verification: the approved policy cannot be read; run zygo workspace approve --verification`
+* `verification: approved (<digest>); a newer policy waits for approval`
+* `verification: approved (<digest>), but it is no longer on the default branch`
+* `verification: approved (<digest>)`
 
 ## How `zygo up` chooses the loadout
 
