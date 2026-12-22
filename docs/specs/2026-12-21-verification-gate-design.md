@@ -76,7 +76,7 @@ zygo reads `.zygo/verification.toml` from git objects on the default branch, wit
 
 - the policy is **not** part of the workspace digest. Thus a policy change does not cancel the approval of the workspace, and an invalid file of one kind does not stop the other;
 - the file must be a regular file of at most 64 KiB;
-- zygo checks two things only: the file is valid TOML, and `[meta] schema_version` is `1`. The runtime owns the rest of the format.
+- zygo checks two things only: the file is valid TOML, and `[meta] schema` is `1`. The runtime owns the rest of the format.
 
 `verification.toml` is no longer in the list of ignored entries.
 
@@ -125,11 +125,20 @@ With a policy in force, the verb shows the line difference between the old and t
 
 Above the difference it lists each change that is known to make the gate weaker:
 
-- a check that was removed, or that moved from `local` or `integration` to `async`;
-- a runner that was removed, or whose folders cover less;
-- a changed test command, with the old and the new command;
-- a removed entry of `[fallbacks]`;
-- a new entry of `short_circuit_verdicts`.
+- a runner that was removed, or whose `roots` cover less;
+- a changed `targeted` or `full` command of a runner, with the old and the new command;
+- a changed `count_format` of a runner, or a new or changed `nonempty_tests` (with these, a command that ran no test can count as a pass);
+- a removed or reduced entry of the `test_mapping` of a runner;
+- a changed `argv` of a target, or a removed target;
+- a check or a runner that the `checks` or `runners` of a tier no longer list;
+- a check that moved from `local` or `integration` to `async`;
+- a changed `execution`, `provider` or `kind` of a tier;
+- a changed `provider`, `downgrade` or `mode` of `[meta]`;
+- a changed value of `[fallbacks]`;
+- a new equivalence group, or more `targets` or `scope` in one;
+- a new entry of `short_circuit_verdicts`, at any place.
+
+A part with a shape that zygo does not understand is named as changed in a form that zygo cannot compare.
 
 The list ends with this line: `this list can be incomplete; read the difference`. zygo never says that a change is safe. When the old bytes cannot be read, the verb says so and shows the whole new file.
 
@@ -143,11 +152,11 @@ The list ends with this line: `this list can be incomplete; read the difference`
 
 1. Check the session. Outside a session: exit 2.
 2. Find the checkout and read the policy in force (VG§6.3). No policy and no approval: print `no verification policy`, exit 0, write no record. A policy that was never approved, or an unreadable one: exit 3 with the approval command.
-3. Read the commit and its tree. Take the lock of the tree (VG§7.4). Check that the working tree is clean, untracked files included. If not: exit 3, `commit your changes first`. Then read the default-branch commit, and whether the commit to test is that commit or an ancestor of it. If git cannot tell this: exit 3.
+3. Read the commit and its tree. Take the lock of the tree (VG§7.4). Check that the working tree is clean, untracked files included. If not: exit 3, `commit your changes first`. Then read the default-branch commit. The base of the run is the merge base of the default-branch commit and the commit to test, because the runtime needs an ancestor of the commit; with several merge bases, the first that git gives. No merge base, or a git failure: exit 3. In a shallow clone with no merge base, the line also says to run `git fetch --unshallow`. When the base is the commit to test, that commit is in the default branch.
 
    The clean check does not use the index of the user. zygo makes a temporary index with `git read-tree HEAD` and compares the working tree with it, with `core.fsmonitor`, `core.ignoreStat`, `core.untrackedCache` and `core.sparseCheckout` off. It does the same in each checked-out submodule. Thus an edit that `assume-unchanged`, `skip-worktree`, `core.ignoreStat` or an fsmonitor hook hides makes the tree dirty, and so does a file that a sparse checkout leaves out. zygo reads one entry of the output at most, and each git call has a time limit.
 4. Find the runtime in the plugins that zygo delivered to this session: the first plugin that holds `skills/ci-verify/scripts/verification.py`. Find `bin/act-lite-mcp` in the delivered act-lite plugin.
-5. Start the runtime with Python 3.11 or later and an argument list, with no shell. Give it the policy commit, the default-branch commit, the commit to test, the act-lite path (when there is one) and a folder for the logs.
+5. Start the runtime with Python 3.11 or later and an argument list, with no shell. Give it the policy commit, the base, the commit to test, `--approve-full` (VG§9), the act-lite path (when there is one) and a folder for the logs.
 6. Read the JSON result. Check that its policy digest and its tree are the values of steps 2 and 3.
 7. Read the commit, the tree and the state of the working tree again. A change during the run makes the result `unknown`. When the commit to test is in the default branch (step 3), no file is changed: only an answer with `selection` = `full` can be `passed`, and each other pass becomes `unknown`. A `passed` answer with a failed test is `unknown`.
 8. Put each log through the redaction of secrets, then in the result store of the session.
@@ -178,9 +187,9 @@ One file, `$ZYGO_SESSION_DIR/verify/<tree>.json`, mode 0600, written to a tempor
 | `result` | `passed`, `failed` or `unknown` |
 | `tree`, `commit` | the content and the commit that were tested |
 | `policy` | the policy digest |
-| `base` | the default-branch commit |
+| `base` | the merge base of the default-branch commit and `commit` |
 | `selection`, `reason` | `mapped` or `full`, and why |
-| `failed` | at most 50 names of failed tests |
+| `failed` | at most 50 IDs of runners whose tests failed |
 | `logs` | the IDs of the logs in the result store |
 | `started_at`, `ended_at` | Unix seconds; shown in local time |
 
@@ -252,9 +261,9 @@ The setting is `[guards] verification`. It uses the existing layers, the existin
 | A file that git ignores (`.gitignore`, `.git/info/exclude`, the global exclude file) changes the result of a test | **Not covered.** The clean check does not see it, and the tree does not name it. |
 | A clean filter or an attribute of the local git config hides an edit | **Not covered.** The clean check compares through the filters, as git does. |
 | A file is edited during the run and the edit is undone before the end | **Not covered.** zygo compares at the start and at the end only. |
-| The runtime or a test does not end | **Not covered.** zygo sets no time limit on the runtime; stop the run. |
+| The runtime or a test does not end | **Covered in part.** The runtime gives all runner commands of a run one limit of 300 seconds; at the limit the result is `unknown`. zygo itself sets no limit; stop the run. |
 
-Test commands of the policy run with the rights of the user, and they run code of the commit. This is the same as a test that the agent starts today. The approval listing shows each command before it can run.
+Test commands of the policy run with the rights of the user, and they run code of the commit. This is the same as a test that the agent starts today. The approval listing shows each command before it can run, the full commands too. Thus the approval of the policy is also the approval that the runtime asks for before a full run, and `zygo verify` gives it `--approve-full`.
 
 ## 10. Delivery and diagnostics
 
@@ -302,31 +311,31 @@ These are requests to the act-lite program, whose nodes "Load trusted topology a
 1. The option `--policy-ref <commit>`, separate from `--base-ref`. Reason: the policy in force can be older than the default branch (VG§6.3).
 2. The option `--act-lite <path>`. Reason: the command need not be on `PATH` (F8).
 3. The option `--log-dir <folder>`: one raw log for each runner.
-4. A JSON result with the policy digest, the tree, the result, the selection with its reason, and the failed tests.
+4. A JSON result with the policy digest, the tree, the result, the selection with its reason, and the IDs of the runners whose tests failed.
 5. A policy with no `gate_provider` is valid, and act-lite is its default. No field needs act101.
 6. The selection of VG§7.3.
 
 The interface that `zygo verify` uses (version 1). It is the form of items 1 to 4:
 
 ```text
-<python> <runtime> verify --repo <top> --policy-ref <commit> --base-ref <commit> --candidate <commit> --log-dir <folder> [--act-lite <path>]
+<python> <runtime> verify --repo <top> --policy-ref <commit> --base-ref <commit> --candidate <commit> --log-dir <folder> --approve-full [--act-lite <path>]
 ```
 
 stdout is one JSON object of at most 1 MiB, and nothing else:
 
 ```json
 {"schema":1,"policy_digest":"<64 hex>","tree":"<object id of the candidate tree>","result":"passed|failed|unknown",
- "selection":"mapped|full","reason":"<text>","failed":["<test name>"],"logs":[{"runner":"<id>","file":"<name in the log folder>"}]}
+ "selection":"mapped|full","reason":"<text>","failed":["<runner id>"],"logs":[{"runner":"<id>","file":"<name in the log folder>"}]}
 ```
 
 - Each field is required, also `runner` and `file` of each log. `policy_digest` is the SHA-256 of the policy at `--policy-ref`.
-- With no changed file (the candidate is the base or an ancestor of it), the runtime runs the full command of each runner and gives `selection` = `full`.
+- `--base-ref` is the merge base of the default-branch commit and the candidate. With no changed file (the base is the candidate), the runtime runs the full command of each runner and gives `selection` = `full`.
 - A `passed` result with a `failed` list that is not empty is `unknown`.
 - The exit code is 0 only with `passed`. A difference between the exit code and `result`, another digest, tree or `schema`, or a text that is not this object makes the result `unknown`.
 - A log is a regular file directly in the log folder, not a link, of at most 16 MiB. zygo stores at most 64 logs, redacted.
-- zygo keeps at most 1000 bytes of `reason`, 50 names of `failed` and 200 bytes of each name. It does not read stderr.
+- zygo keeps at most 1000 bytes of `reason`, 50 entries of `failed` (runner IDs) and 200 bytes of each. It does not read stderr.
 - zygo starts Python with `-I`, with the folder of the runtime first on the import path. No `PYTHON*` variable has an effect. The current folder is `<top>`, and it is not on the import path.
-- zygo sets no time limit. The runtime limits its own test runs.
+- zygo sets no time limit. The runtime limits its test runs: 300 seconds for all runner commands of one run.
 
 ### 12.2 Files
 
