@@ -26,7 +26,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| N1 | Prove with the real agy and a real Google login that gateway mode wins (5 🥟; a failure stops N6) | — | TODO | judgment | — |
+| N1 | Prove with the real agy and a real Google login that gateway mode wins (5 🥟; a failure stops N6) | — | IN-PROGRESS | judgment | wt .worktrees/agy-proxy/N1; attempts=0 |
 | N2 | A plain `zygo agy` is native, with no profile line and no leftover gateway (3 🥟) | — | TODO | implementation | — |
 | N3 | One function resolves the mode of an agy launch; the config check refuses bad panes (5 🥟) | — | TODO | implementation | — |
 | N4 | The proxy serves the role list with limits on the genai route (5 🥟) | — | TODO | implementation | — |
