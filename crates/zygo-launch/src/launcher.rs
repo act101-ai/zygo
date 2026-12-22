@@ -419,6 +419,7 @@ impl Launcher {
                 }
             }
         }
+        let agy = adapter.agent() == crate::client::agy::ID.parse().expect("valid agy client id");
         let resume_store = zygo_core::resume_transport::ResumeTransportStore::at(&opts.paths);
         let generation = match resume_store.reserve_generation() {
             Ok(generation) => generation,
@@ -435,7 +436,9 @@ impl Launcher {
                     let client = adapter.agent().spec().id;
                     // A profile supplied by a server can select a different Claude account later.
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -474,7 +477,9 @@ impl Launcher {
                 let result = (|| -> std::io::Result<Option<String>> {
                     let client = adapter.agent().spec().id;
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -513,7 +518,9 @@ impl Launcher {
                 let result = (|| -> std::io::Result<Option<String>> {
                     let client = adapter.agent().spec().id;
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -552,7 +559,9 @@ impl Launcher {
                 let result = (|| -> std::io::Result<BTreeMap<String, zygo_core::RoleEffort>> {
                     let client = adapter.agent().spec().id;
                     let account_can_change = !opts.pool_member
-                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                        && (requested_profile(agy, &cfg, opts.profile.as_deref()).is_some()
+                            || opts.server.is_some()
+                            || cfg.config.server.url.is_some());
                     if client == "claude-code"
                         && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
                         && account_can_change
@@ -586,8 +595,7 @@ impl Launcher {
             }
         }
         // Select from local layers before a server can supply its team configuration.
-        let profile_name = requested(&cfg, opts.profile.as_deref());
-        let agy = adapter.agent() == crate::client::agy::ID.parse().expect("valid agy client id");
+        let profile_name = requested_profile(agy, &cfg, opts.profile.as_deref());
         let default_transport = if agy { zygo_core::Transport::LocalOnly } else { zygo_core::Transport::Proxy };
         let (transport, warnings) = zygo_config::resolve_transport(
             &cfg,
@@ -602,6 +610,13 @@ impl Launcher {
         }
         if agy && (transport == zygo_core::Transport::Proxy || opts.server.is_some()) {
             out.line("zygo: agy requires local-only transport and does not support --server");
+            return 2;
+        }
+        if agy
+            && !opts.pool_member
+            && let Some(p) = &profile_name
+        {
+            out.line(&format!("zygo: profile {}: agy was not started", zygo_core::esc(p)));
             return 2;
         }
         if transport == zygo_core::Transport::LocalOnly && opts.server.is_some() {
@@ -674,7 +689,7 @@ impl Launcher {
         let mut cfg = cfg;
         let mut profile = None;
         let known = known_plugins(&selection(&cfg, None), &zygo_plugins::store::state(&opts.paths.plugin_store));
-        let name = requested(&cfg, opts.profile.as_deref());
+        let name = requested_profile(agy, &cfg, opts.profile.as_deref());
         // R§7.4 "The repository of a member launch" (FX-39 R1): the checkout of every definition step. A member reads at
         // its workspace's main worktree; a launch that is not a member at its current folder.
         let (def_top, def_cd) = match &opts.definition_root {
@@ -774,7 +789,12 @@ impl Launcher {
                         },
                     }
                 } else {
-                    out.line("zygo: profile validation unavailable for this client; launching without the profile");
+                    out.line(&format!(
+                        "zygo: profile {}: client cannot validate profiles; {} was not started",
+                        zygo_core::esc(&p.name),
+                        adapter.agent().as_str()
+                    ));
+                    return 2;
                 }
             }
         }
@@ -1866,6 +1886,15 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) -> Option<zygo_proxy::client
     };
     session_dir::remove_except_results(sd);
     status
+}
+
+/// `[user] default_profile` is not read for agy (AP§6.1); `--profile none` means no profile.
+fn requested_profile(agy: bool, cfg: &Merged, flag: Option<&str>) -> Option<String> {
+    if agy {
+        flag.filter(|n| *n != "none").map(str::to_string)
+    } else {
+        requested(cfg, flag)
+    }
 }
 
 /// The compaction window of a launch, highest layer first: `--compact` (a loadout pane's value arrives as the flag),

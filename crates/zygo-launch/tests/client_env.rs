@@ -8,7 +8,7 @@ use zygo_config::{load_with_builtin, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_core::{Agent, ClientSpec};
 use zygo_launch::client::adapter_for;
-use zygo_launch::env::{child_env, Env};
+use zygo_launch::env::{child_env, local_child_env, Env};
 
 /// The parent rows: each name that the base denylist removes by its exact name or a provider prefix, and five that it
 /// keeps.
@@ -132,4 +132,72 @@ fn client_specs_hold_the_concern_11_values() {
     assert_eq!(o.env_deny, creds);
     assert!(o.env_markers.is_empty());
     assert_eq!(o.env_set, ["OPENCODE_CONFIG_CONTENT"]); // OC-4, V§6.1.4
+}
+
+fn env_of(rows: &[(&str, &str)]) -> Env {
+    Env(rows.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect())
+}
+
+#[test]
+fn local_child_env_removes_zygo_gateway_family_json_headers() {
+    for headers in [r#"{"X-Zygo-Session":"01OLD","X-Zygo-Agent-Version":"1.6.2"}"#, r#"{"x-ZyGo-SeSsIoN": "01OLD"}"#] {
+        let parent = env_of(&[
+            ("PATH", "/usr/bin"),
+            ("AGY_OTHER", "keep"),
+            ("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:9999/genai"),
+            ("AGY_LLM_GATEWAY_API_KEY", "old-token"),
+            ("AGY_LLM_GATEWAY_HEADERS", headers),
+            ("AGY_LLM_GATEWAY_MODELS", "lead"),
+            ("AGY_LLM_GATEWAY_TIER_FLASH", "code"),
+        ]);
+        let (child, removed) = local_child_env(&parent, &[]);
+        assert_eq!(names(&child), ["AGY_OTHER", "PATH"], "{headers}");
+        assert_eq!(
+            removed,
+            ["AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_HEADERS", "AGY_LLM_GATEWAY_MODELS", "AGY_LLM_GATEWAY_TIER_FLASH", "AGY_LLM_GATEWAY_URL",],
+            "{headers}"
+        );
+    }
+}
+
+#[test]
+fn local_child_env_removes_zygo_gateway_family_header_lines() {
+    for headers in ["X-Zygo-Session: 01OLD", "X-Other: 1\r\nx-zygo-session: 01OLD\r\n", "X-Other: 1\nX-ZYGO-SESSION:01OLD"] {
+        let parent = env_of(&[
+            ("PATH", "/usr/bin"),
+            ("AGY_OTHER", "keep"),
+            ("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:9999/genai"),
+            ("AGY_LLM_GATEWAY_API_KEY", "old-token"),
+            ("AGY_LLM_GATEWAY_HEADERS", headers),
+        ]);
+        let (child, removed) = local_child_env(&parent, &[]);
+        assert_eq!(names(&child), ["AGY_OTHER", "PATH"], "{headers:?}");
+        assert_eq!(removed, ["AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_HEADERS", "AGY_LLM_GATEWAY_URL"], "{headers:?}");
+    }
+}
+
+#[test]
+fn local_child_env_keeps_gateway_family_without_zygo_session() {
+    for headers in [
+        None,
+        Some(""),
+        Some(r#"{"X-Corp-Tenant":"acme"}"#),
+        Some(r#"{"X-Other":"x-zygo-session"}"#),
+        Some("X-Corp-Tenant: acme\nX-Other: x-zygo-session"),
+    ] {
+        let mut rows =
+            vec![("PATH", "/usr/bin"), ("AGY_LLM_GATEWAY_URL", "https://gateway.example.invalid"), ("AGY_LLM_GATEWAY_API_KEY", "user-key")];
+        if let Some(h) = headers {
+            rows.push(("AGY_LLM_GATEWAY_HEADERS", h));
+        }
+        let parent = env_of(&rows);
+        let (child, removed) = local_child_env(&parent, &[]);
+        let mut expected = vec!["AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_URL", "PATH"];
+        if headers.is_some() {
+            expected.push("AGY_LLM_GATEWAY_HEADERS");
+            expected.sort();
+        }
+        assert_eq!(names(&child), expected, "{headers:?}");
+        assert!(removed.is_empty(), "{headers:?}: {removed:?}");
+    }
 }

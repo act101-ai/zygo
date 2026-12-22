@@ -1,0 +1,44 @@
+{
+  "agy_version": "1.6.2",
+  "P1": {
+    "result": "pass",
+    "login_scope": "temp_home_with_bus",
+    "exit_code": 0,
+    "timed_out": false,
+    "mock_output_seen": true,
+    "model_list_requests": 2,
+    "generate_requests": 1,
+    "all_auth_method_gateway": true,
+    "key_check": "equal",
+    "all_session_header_present": true,
+    "blocked_hosts": [],
+    "blocked_google_model_hosts": [],
+    "stderr_nonempty": false
+  },
+  "P2": {
+    "result": "fail",
+    "server_started": false,
+    "server_start_exit": 1,
+    "server_start_note": "shared CLI server requires online Google auth (loadCodeAssist) and rejects AGY_LLM_GATEWAY_URL",
+    "baseline_exit": 0,
+    "baseline_model_list_requests": 1,
+    "with_server_exit": 0,
+    "with_server_model_list_requests": 1,
+    "outputs_equal": true,
+    "baseline_lines": [
+      "lead\tlead"
+    ],
+    "with_server_lines": [
+      "lead\tlead"
+    ]
+  },
+  "P3": {
+    "result": "pass",
+    "exit_code": 3,
+    "timed_out": false,
+    "marker_seen": true,
+    "generate_requests": 1,
+    "stderr_line": "error: zygo-n1-gateway-error-marker",
+    "stdout_line": ""
+  }
+}
