@@ -123,13 +123,14 @@ The rules of R§7.1 stay: the verb refuses to run inside an agent session, the l
 
 With a policy in force, the verb shows the line difference between the old and the new policy, then the whole new file, then the path of the decision record that `[meta] adr` names.
 
-Above the difference it lists each change that is known to make the gate weaker:
+Above the difference it lists each change that is known to make the gate weaker, or that can make it weaker:
 
-- a runner that was removed, or whose `roots` cover less;
+- a new runner, with its commands;
+- a runner that was removed, or whose `roots` cover less or more;
 - a changed `targeted` or `full` command of a runner, with the old and the new command;
 - a changed `count_format` of a runner, or a new or changed `nonempty_tests` (with these, a command that ran no test can count as a pass);
-- a removed or reduced entry of the `test_mapping` of a runner;
-- a changed `argv` of a target, or a removed target;
+- a new, removed, reduced or widened entry of the `test_mapping` of a runner;
+- a changed `argv`, `configuration` or other field of a target, or a removed target;
 - a check or a runner that the `checks` or `runners` of a tier no longer list;
 - a check that moved from `local` or `integration` to `async`;
 - a changed `execution`, `provider` or `kind` of a tier;
@@ -137,6 +138,8 @@ Above the difference it lists each change that is known to make the gate weaker:
 - a changed value of `[fallbacks]`;
 - a new equivalence group, or more `targets` or `scope` in one;
 - a new entry of `short_circuit_verdicts`, at any place.
+
+An addition can remove tests. When no runner covers a changed file, the runtime runs the full command of each runner. When a changed file has no mapping, it runs the full command of the runner. A new runner, more `roots` or a new mapping can end these full runs. A new target is not in the list, because it only adds checks.
 
 A part with a shape that zygo does not understand is named as changed in a form that zygo cannot compare.
 
@@ -156,8 +159,10 @@ The list ends with this line: `this list can be incomplete; read the difference`
 
    The clean check does not use the index of the user. zygo makes a temporary index with `git read-tree HEAD` and compares the working tree with it, with `core.fsmonitor`, `core.ignoreStat`, `core.untrackedCache` and `core.sparseCheckout` off. It does the same in each checked-out submodule. Thus an edit that `assume-unchanged`, `skip-worktree`, `core.ignoreStat` or an fsmonitor hook hides makes the tree dirty, and so does a file that a sparse checkout leaves out. zygo reads one entry of the output at most, and each git call has a time limit.
 4. Find the runtime in the plugins that zygo delivered to this session: the first plugin that holds `skills/ci-verify/scripts/verification.py`. Find `bin/act-lite-mcp` in the delivered act-lite plugin. Give it its own data folder, `act-lite` in the cache folder of zygo (`CLAUDE_PLUGIN_DATA`): the launcher deletes other versions in its data folder, and the caller's value can name the folder of another plugin.
-5. Start the runtime with Python 3.11 or later and an argument list, with no shell. Give it the policy commit, the base, the commit to test, `--approve-full` (VG§9), the act-lite path (when there is one) and a folder for the logs.
-6. Read the JSON result. Check that its policy digest and its tree are the values of steps 2 and 3.
+5. Find the changed files two times, from the base to the commit to test. The first list comes from the `git diff` command of the runtime, in its folder and environment. The second list comes from `git diff-tree --ignore-submodules=none --no-renames`, which the git configuration cannot change. The git configuration can hide a path from the first list (for example `diff.ignoreSubmodules` or `submodule.<name>.ignore`), and then the runtime selects too few tests. If the first list misses a path, a `passed` answer becomes `unknown`. The reason says that the git configuration hides changed files.
+
+   Then start the runtime with Python 3.11 or later and an argument list, with no shell, and with `GIT_NO_REPLACE_OBJECTS=1`. Give it the policy commit, the base, the commit to test, `--approve-full` (VG§9), the act-lite path and a folder for the logs. With no delivered act-lite, the act-lite path names a file in the log folder that does not exist. Thus the runtime cannot start an `act-lite` from `PATH`, and it runs the full commands.
+6. Read the JSON result. Check that its policy digest and its tree are the values of steps 2 and 3. The runtime can stop early, before it reads the policy and the tree. It then gives `null` for the two values, the result `unknown` and an exit code that is not 0. zygo accepts this answer: the result stays `unknown`, and the reason of the runtime is kept.
 7. Read the commit, the tree and the state of the working tree again. A change during the run makes the result `unknown`. When the commit to test is in the default branch (step 3), no file is changed: only an answer with `selection` = `full` can be `passed`, and each other pass becomes `unknown`. A `passed` answer with a failed test is `unknown`.
 8. Put each log through the redaction of secrets, then in the result store of the session.
 9. Write the record, print the result, exit.
@@ -169,10 +174,13 @@ The runtime selects the tests. This table is the behavior that zygo depends on.
 | Situation | Tests |
 |---|---|
 | act-lite gives the affected files, and the policy maps them | The mapped tests. |
-| act-lite is absent, fails or gives an incomplete result | The full command of each runner whose folders hold a changed file. |
+| act-lite is absent, fails or gives an incomplete result, and `downgrade` is `degrade` | The full command of each runner whose folders hold a changed file. |
+| The same, and `downgrade` is `fail-closed` | No test. The result is `unknown`. |
 | A changed file has no mapping, but a runner covers it | The full command of that runner. |
-| No runner covers a changed file, or a fallback for full tests matches | The full command of each runner. |
+| No runner covers a changed file | The full command of each runner. |
 | No file is changed | The full command of each runner. |
+
+`[fallbacks]` holds links to headings of the decision record. It selects nothing.
 
 "Full" is thus the smallest declared scope that surely holds the change. It is the whole repository only in the last two rows.
 
@@ -306,19 +314,19 @@ To open this part again, these are necessary: records from real parallel work th
 
 ### 12.1 What the runtime must supply
 
-These are requests to the act-lite program, whose nodes "Load trusted topology and validate ADR" (N1) and "Run explicit local checks and inspect receipts" (N3) define the format. They are **not agreed yet**, and zygo work on `zygo verify` waits for them.
+These were requests to the act-lite program, whose nodes "Load trusted topology and validate ADR" (N1) and "Run explicit local checks and inspect receipts" (N3) define the format. They are **agreed**: `engineering-skills` v0.1.2 and act-lite v1.3.19 supply them.
 
 1. The option `--policy-ref <commit>`, separate from `--base-ref`. Reason: the policy in force can be older than the default branch (VG§6.3).
 2. The option `--act-lite <path>`. Reason: the command need not be on `PATH` (F8).
 3. The option `--log-dir <folder>`: one raw log for each runner.
 4. A JSON result with the policy digest, the tree, the result, the selection with its reason, and the IDs of the runners whose tests failed.
-5. A policy with no `gate_provider` is valid, and act-lite is its default. No field needs act101.
+5. `[meta] provider` is required. Its values are `act-lite`, `act101` and `none`. The runtime uses act-lite only for `act-lite`; with the other values it has no impact data (VG§7.3). No field needs act101.
 6. The selection of VG§7.3.
 
 The interface that `zygo verify` uses (version 1). It is the form of items 1 to 4:
 
 ```text
-<python> <runtime> verify --repo <top> --policy-ref <commit> --base-ref <commit> --candidate <commit> --log-dir <folder> --approve-full [--act-lite <path>]
+<python> <runtime> verify --repo <top> --policy-ref <commit> --base-ref <commit> --candidate <commit> --log-dir <folder> --approve-full --act-lite <path>
 ```
 
 stdout is one JSON object of at most 1 MiB, and nothing else:
@@ -329,12 +337,14 @@ stdout is one JSON object of at most 1 MiB, and nothing else:
 ```
 
 - Each field is required, also `runner` and `file` of each log. `policy_digest` is the SHA-256 of the policy at `--policy-ref`.
+- Early stop: when the runtime stops before it reads the policy and the tree, `policy_digest` and `tree` are `null`, `result` is `unknown` and the exit code is not 0. zygo keeps the result `unknown` and keeps the reason. A `null` value with another result makes the result `unknown` with the reason of zygo.
 - `--base-ref` is the merge base of the default-branch commit and the candidate. With no changed file (the base is the candidate), the runtime runs the full command of each runner and gives `selection` = `full`.
 - A `passed` result with a `failed` list that is not empty is `unknown`.
 - The exit code is 0 only with `passed`. A difference between the exit code and `result`, another digest, tree or `schema`, or a text that is not this object makes the result `unknown`.
 - A log is a regular file directly in the log folder, not a link, of at most 16 MiB. zygo stores at most 64 logs, redacted.
 - zygo keeps at most 1000 bytes of `reason`, 50 entries of `failed` (runner IDs) and 200 bytes of each. It does not read stderr.
 - zygo starts Python with `-I`, with the folder of the runtime first on the import path. No `PYTHON*` variable has an effect. The current folder is `<top>`, and it is not on the import path.
+- zygo starts the runtime with `GIT_NO_REPLACE_OBJECTS=1`.
 - zygo sets no time limit. The runtime limits its test runs: 300 seconds for all runner commands of one run.
 
 ### 12.2 Files

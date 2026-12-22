@@ -280,7 +280,9 @@ fn a_pass_is_recorded_and_printed() {
     assert!(argv["path"].as_array().unwrap().iter().all(|p| !Path::new(p.as_str().unwrap()).starts_with(&top)), "{argv}");
     let args: Vec<&str> = argv["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
     assert_eq!(args[..3], ["verify", "--repo", top.to_str().unwrap()]);
-    assert!(!args.contains(&"--act-lite"), "no act-lite server is delivered: {args:?}");
+    // No act-lite is delivered: a path where no file is, so the runtime starts no `act-lite` from `PATH`.
+    let server = args.iter().position(|a| *a == "--act-lite").map(|i| Path::new(args[i + 1])).expect("--act-lite");
+    assert!(server.starts_with(f.sd.root.canonicalize().unwrap().join("verify")) && !server.exists(), "{args:?}");
     // The approval of the policy is the approval of its full commands (VG§9).
     assert!(args.contains(&"--approve-full"), "{args:?}");
 }
@@ -297,6 +299,32 @@ fn the_delivered_act_lite_is_given() {
     // The launcher deletes other versions in its data folder: never in the folder that the caller's variable names.
     let argv: Value = serde_json::from_str(&argv).unwrap();
     assert_eq!(argv["data"], json!(common::home_paths(&f.home).cache_dir.join("act-lite")));
+}
+
+/// The git of the runtime obeys the config that hides a submodule; a pass with a hidden path is `unknown` (VG§7.2).
+#[test]
+fn a_changed_file_that_the_git_config_hides_gives_unknown() {
+    let by_config = |f: &Fx| {
+        git(&f.repo, &["config", "diff.ignoreSubmodules", "all"]);
+    };
+    let by_file = |f: &Fx| {
+        let modules = "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n";
+        std::fs::write(f.repo.join(".gitmodules"), modules).unwrap();
+        git(&f.repo, &["add", ".gitmodules"]);
+        git(&f.repo, &["commit", "-q", "-m", "modules"]);
+    };
+    for hide in [&by_config as &dyn Fn(&Fx), &by_file] {
+        let f = Fx::ready(json!({}));
+        // A submodule that is not checked out: an entry of the tree and an empty folder.
+        std::fs::create_dir(f.repo.join("sub")).unwrap();
+        git(&f.repo, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", f.head())]);
+        git(&f.repo, &["commit", "-q", "-m", "sub"]);
+        hide(&f);
+        let o = f.verify();
+        assert_eq!(o.status.code(), Some(3), "{}{}", text(&o.stdout), text(&o.stderr));
+        assert_eq!(reply(&o)["result"], "unknown");
+        assert_eq!(f.record().unwrap().reason, "the git configuration hides changed files");
+    }
 }
 
 /// The lookup covers the folders of the other clients (OpenCode, Antigravity).
@@ -879,8 +907,12 @@ configuration = "default"
 
     fn set_server(f: &Fx, run: &str) {
         std::fs::create_dir_all(server(f).parent().unwrap()).unwrap();
-        std::fs::write(server(f), format!("#!/bin/sh\n{run}\n")).unwrap();
-        std::fs::set_permissions(server(f), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        script(&server(f), run);
+    }
+
+    fn script(file: &Path, run: &str) {
+        std::fs::write(file, format!("#!/bin/sh\n{run}\n")).unwrap();
+        std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
 
     /// One run: the reply, after the record is compared with it. A runtime log that zygo did not store is noted in
@@ -891,13 +923,22 @@ configuration = "default"
         // Two versions of `calc.py` have one size, and a checkout can write them in one second: Python then takes the
         // cached bytecode of the other version.
         c.env("PYTHONDONTWRITEBYTECODE", "1");
-        // With no delivered server the runtime takes `act-lite` from `PATH`; this test has it from the launcher only.
+        // The delivered launcher may take `act-lite` from `PATH`; this test has it from the launcher only. With no
+        // delivered server an `act-lite` on `PATH` must not start: this one leaves a file.
+        let (bin, started) = (f.t.path().join("path-bin"), f.t.path().join("act-lite-started"));
         let path = std::env::var_os("PATH").unwrap_or_default();
-        c.env("PATH", std::env::join_paths(std::env::split_paths(&path).filter(|d| !d.join("act-lite").exists())).unwrap());
+        let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).filter(|d| !d.join("act-lite").exists()).collect();
+        if !server(f).exists() {
+            std::fs::create_dir_all(&bin).unwrap();
+            script(&bin.join("act-lite"), &format!("touch '{}'\nexit 1", started.display()));
+            dirs.insert(0, bin);
+        }
+        c.env("PATH", std::env::join_paths(dirs).unwrap());
         let start = Instant::now();
         let o = c.output().expect("run zygo");
         let out = reply(&o);
         eprintln!("{what}: exit {:?}, {:?}, {out}", o.status.code(), start.elapsed());
+        assert!(!started.exists(), "{what}: the act-lite of PATH started");
         let r = f.record().unwrap();
         assert_eq!(json!({"result": r.result, "selection": r.selection, "reason": r.reason, "failed": r.failed, "logs": r.logs}), out, "{what}");
         assert_eq!(r.commit, f.head(), "{what}");

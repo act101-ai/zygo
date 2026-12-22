@@ -1,6 +1,6 @@
 //! VG§6.5: what `zygo workspace approve` shows of a new verification policy against the policy in force: the known
-//! changes that make the gate weaker, from the parsed TOML, and the line difference. The policy format belongs to the
-//! runtime (VG§6.1), so a shape that is not understood is named, never skipped.
+//! changes that can make the gate weaker, from the parsed TOML, and the line difference. The policy format belongs to
+//! the runtime (VG§6.1), so a shape that is not understood is named, never skipped.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,8 +115,16 @@ fn roots(id: &str, old: Option<&Value>, new: Option<&Value>, out: &mut Vec<Strin
     }
     let change = format!("(roots {} -> {})", show(old), show(new));
     match (folders(old), folders(new)) {
-        (Some(x), Some(y)) if x.iter().all(|r| y.iter().any(|by| covered(r, by))) => {}
-        (Some(_), Some(_)) => out.push(format!("runner covers less: {} {change}", line(id))),
+        (Some(x), Some(y)) => {
+            let within = |a: &[&str], b: &[&str]| a.iter().all(|r| b.iter().any(|by| covered(r, by)));
+            if !within(&x, &y) {
+                out.push(format!("runner covers less: {} {change}", line(id)));
+            }
+            // A path with no runner gets the full commands of all runners, so more cover can remove tests.
+            if !within(&y, &x) {
+                out.push(format!("runner covers more: {} {change}", line(id)));
+            }
+        }
         _ => out.push(format!("the roots of runner {} changed {change}", line(id))),
     }
 }
@@ -135,11 +143,20 @@ fn test_mapping(id: &str, old: Option<&Value>, new: Option<&Value>, out: &mut Ve
         match now {
             None => out.push(format!("{what}: removed {source}")),
             Some(now) => {
-                for test in gone(&format!("{what}, {source},"), Some(tests), Some(now), out) {
+                let entry = format!("{what}, {source},");
+                for test in gone(&entry, Some(tests), Some(now), out) {
                     out.push(format!("{what}: {source} covers less: {} removed", show(Some(&test.into()))));
+                }
+                // A shape that is not understood is already named above.
+                for test in gone(&entry, Some(now), Some(tests), &mut Vec::new()) {
+                    out.push(format!("{what}: {source} covers more: {} added", show(Some(&test.into()))));
                 }
             }
         }
+    }
+    // A changed file with no entry gets the full command, so a new entry can remove tests.
+    for source in y.keys().filter(|s| !x.contains_key(s.as_str())) {
+        out.push(format!("{what}: new entry {}", line(source)));
     }
 }
 
@@ -161,6 +178,9 @@ fn runners(old: &Table, new: &Table, out: &mut Vec<String>) {
         }
         test_mapping(id, before.get("test_mapping"), after.get("test_mapping"), out);
     }
+    for (id, after) in y.iter().filter(|(id, _)| !x.contains_key(*id)) {
+        out.push(format!("new runner: {} (targeted {}, full {})", line(id), show(after.get("targeted")), show(after.get("full"))));
+    }
 }
 
 fn targets(old: &Table, new: &Table, out: &mut Vec<String>) {
@@ -168,7 +188,13 @@ fn targets(old: &Table, new: &Table, out: &mut Vec<String>) {
     for (id, before) in &x {
         match y.get(id) {
             None => out.push(format!("target removed: {}", line(id))),
-            Some(after) => differs(&format!("changed command of target {} (argv)", line(id)), before.get("argv"), after.get("argv"), out),
+            Some(after) => {
+                differs(&format!("changed command of target {} (argv)", line(id)), before.get("argv"), after.get("argv"), out);
+                let keys: BTreeSet<&String> = before.keys().chain(after.keys()).filter(|k| !matches!(k.as_str(), "id" | "argv")).collect();
+                for key in keys {
+                    differs(&format!("changed {} of target {}", line(key), line(id)), before.get(key), after.get(key), out);
+                }
+            }
         }
     }
 }
@@ -278,7 +304,7 @@ fn short_circuits(old: &Table, new: &Table, out: &mut Vec<String>) {
     }
 }
 
-/// The known changes from `old` to `new` that make the gate weaker.
+/// The known changes from `old` to `new` that can make the gate weaker.
 fn weaker(old: &Table, new: &Table) -> Vec<String> {
     let mut out = Vec::new();
     for part in [meta, tiers, runners, targets, equivalence_groups, fallbacks, short_circuits] {
@@ -405,8 +431,9 @@ scope = ["tests/a.rs"]
     #[test]
     fn no_line_for_the_same_or_a_stronger_policy() {
         assert_eq!(changes(OLD), Vec::<String>::new());
-        assert_eq!(edit(r#"roots = ["crates", "tools"]"#, r#"roots = ["."]"#), Vec::<String>::new());
-        assert_eq!(edit(r#""tests/b.rs"]"#, r#""tests/b.rs", "tests/c.rs"]"#), Vec::<String>::new());
+        assert_eq!(edit(r#"roots = ["crates", "tools"]"#, r#"roots = ["tools", "crates"]"#), Vec::<String>::new());
+        // A new target only adds checks.
+        assert_eq!(changes(&format!("{OLD}[[targets]]\nid = \"mac\"\nconfiguration = \"default\"\n")), Vec::<String>::new());
         assert_eq!(edit(r#"checks = ["seam"]"#, r#"checks = ["seam", "more"]"#), Vec::<String>::new());
         assert_eq!(edit(r#"scope = ["tests/a.rs"]"#, "scope = []"), Vec::<String>::new());
     }
@@ -444,6 +471,37 @@ scope = ["tests/a.rs"]
             edit(r#"roots = ["crates", "tools"]"#, r#"roots = ["crates/a", "tools"]"#),
             [r#"runner covers less: rust (roots ["crates", "tools"] -> ["crates/a", "tools"])"#]
         );
+    }
+
+    #[test]
+    fn a_new_runner() {
+        let new = format!("{OLD}[[runners]]\nid = \"go\"\nroots = [\"go\"]\nfull = [\"go\", \"test\"]\n");
+        assert_eq!(changes(&new), [r#"new runner: go (targeted none, full ["go", "test"])"#]);
+    }
+
+    #[test]
+    fn a_runner_that_covers_more() {
+        assert_eq!(edit(r#"roots = ["web"]"#, r#"roots = ["web", "docs"]"#), [r#"runner covers more: web (roots ["web"] -> ["web", "docs"])"#]);
+    }
+
+    #[test]
+    fn a_new_or_wider_test_mapping() {
+        assert_eq!(edit(r#"["tests/t.rs"] }"#, r#"["tests/t.rs"], "docs" = ["tests/d.rs"] }"#), ["test_mapping of runner rust: new entry docs"]);
+        assert_eq!(
+            edit(r#""tests/b.rs"]"#, r#""tests/b.rs", "tests/c.rs"]"#),
+            [r#"test_mapping of runner rust: crates covers more: "tests/c.rs" added"#]
+        );
+        let web = "full = [\"pnpm\", \"test\"]\n";
+        assert_eq!(edit(web, &format!("{web}test_mapping = {{ \"web\" = [\"a.js\"] }}\n")), ["test_mapping of runner web: new entry web"]);
+    }
+
+    #[test]
+    fn a_changed_field_of_a_target() {
+        assert_eq!(
+            edit("id = \"windows\"\nconfiguration = \"default\"", "id = \"windows\"\nconfiguration = \"msvc\""),
+            [r#"changed configuration of target windows: "default" -> "msvc""#]
+        );
+        assert_eq!(edit("id = \"windows\"\n", "id = \"windows\"\nos = \"nt\"\n"), [r#"changed os of target windows: none -> "nt""#]);
     }
 
     #[test]

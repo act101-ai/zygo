@@ -5,6 +5,7 @@
 //! SIGHUP stop. On Windows no signal is trapped: Ctrl+C reaches each program of the console. The raw logs of a run
 //! that was killed are removed by the next run (VG§7.4).
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read as _;
@@ -175,6 +176,27 @@ fn merge_base(top: &Path, default: &str, commit: &str) -> Result<String, Stop> {
         Some(1) => Err(stop(NO_BASE)),
         _ => Err(stop(NO_COMPARE)),
     }
+}
+
+/// Whether the list of changed files of the runtime misses one (VG§7.2), which narrows its test selection. The first
+/// command is the one of the runtime, in its folder and environment; the config of the user can hide a path from it,
+/// for example the change of a submodule. No config hides a path from the second.
+fn hides_changes(top: &Path, base: &str, commit: &str) -> Result<bool, Stop> {
+    let list = |c: Command| {
+        let mut paths = BTreeSet::new();
+        entries(c, "diff", &mut |p| {
+            paths.insert(p.to_vec());
+            Flow::Go
+        })?;
+        Ok::<_, Stop>(paths)
+    };
+    let mut runtime = Command::new("git");
+    runtime.arg("-C").arg(top).args(["diff", "--no-renames", "--name-only", "-z", base, commit, "--"]);
+    runtime.current_dir(top).env("GIT_NO_REPLACE_OBJECTS", "1");
+    let mut all = SystemGit::command();
+    all.arg("-C").arg(top).args(["diff-tree", "-r", "--no-renames", "--ignore-submodules=none", "--name-only", "-z"]);
+    all.args([base, commit, "--"]);
+    Ok(!list(all)?.is_subset(&list(runtime)?))
 }
 
 /// The signals that stop a run. They are only recorded; the run then stops the runtime and ends.
@@ -484,16 +506,22 @@ fn verify() -> Result<(i32, String), Stop> {
     // 5. The run.
     let (log_dir, out) = (run.dir.path().join("logs"), run.dir.path().join("answer.json"));
     std::fs::create_dir(&log_dir).map_err(io)?;
+    let hidden = hides_changes(&co.top, &base, &commit)?;
     let mut c = Command::new(python);
     c.args(["-I", "-B", "-c", BOOT]).arg(&runtime).arg("verify").arg("--repo").arg(&co.top);
     c.args(["--policy-ref", &in_force.commit, "--base-ref", &base, "--candidate", &commit, "--log-dir"]).arg(&log_dir);
     // The approval of the policy showed its full commands, so it is the approval that the runtime asks for (VG§9).
     c.arg("--approve-full");
-    if let Some(server) = &act_lite {
+    // With no delivered server, a path where no file is: else the runtime starts an `act-lite` from `PATH` (VG§7.2).
+    let absent = log_dir.join("act-lite-not-delivered");
+    c.arg("--act-lite").arg(act_lite.as_ref().unwrap_or(&absent));
+    if act_lite.is_some() {
         // The launcher keeps its binary in this folder and deletes the other versions there, so the caller's value,
         // which can name the data folder of another plugin, does not reach it.
-        c.arg("--act-lite").arg(server).env("CLAUDE_PLUGIN_DATA", paths.cache_dir.join("act-lite"));
+        c.env("CLAUDE_PLUGIN_DATA", paths.cache_dir.join("act-lite"));
     }
+    // The runtime reads the commits as they are, as zygo does.
+    c.env("GIT_NO_REPLACE_OBJECTS", "1");
     c.current_dir(&co.top).stdin(Stdio::null()).stderr(Stdio::null()).stdout(File::create(&out).map_err(io)?);
     if signals::seen() {
         return Err(stop(STOPPED));
@@ -511,6 +539,7 @@ fn verify() -> Result<(i32, String), Stop> {
             Some("the exit code of the runtime does not agree with its result")
         }
         Some(a) if a.result == Outcome::Passed && !a.failed.is_empty() => Some("the runtime result passed with failed tests"),
+        Some(a) if hidden && a.result == Outcome::Passed => Some("the git configuration hides changed files"),
         Some(a) if unchanged && a.result == Outcome::Passed && a.selection != Selection::Full => {
             Some("the commit is in the default branch, so no file is changed; only a full selection can pass")
         }
