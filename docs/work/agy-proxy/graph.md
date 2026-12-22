@@ -42,3 +42,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-22 | Graph created from docs/specs/2026-12-22-agy-proxy-design.md. |
+| 2026-12-22 | completion review: f5301b16c |
