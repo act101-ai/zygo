@@ -2,8 +2,9 @@
 
 use http::StatusCode;
 use serde_json::{json, Map, Value};
-use zygo_config::Facts;
+use zygo_config::{Facts, Reasoning};
 
+use super::reasoning::{decode_thinking, encode_thinking, MARK_MAX};
 use super::responses_client::is_format_or_separator;
 use super::{input_of, s, Target};
 use crate::errors::ZygoError;
@@ -13,23 +14,31 @@ use crate::tee::HOLD_MAX;
 /// The default `max_tokens` when neither the request nor model facts specify one (F11).
 const DEFAULT_MAX_TOKENS: u64 = 4096;
 
+/// Minimum `budget_tokens` accepted by the Anthropic Messages API when thinking is enabled.
+const MIN_THINKING_BUDGET: u64 = 1024;
+
+/// Default `budget_tokens` used when `thinkingBudget == -1`, capped to half of `max_tokens` (AP§7.1).
+const DEFAULT_THINKING_BUDGET: u64 = 8192;
+
 /// The longest upstream error message echoed in a Gemini SSE error chunk.
 const ECHO_MAX: usize = 512;
 
 /// A genai request body as a Messages request body for `model` (AP§7.1).
 ///
-/// `t` is accepted for thought-signature decoding in N7. `labels` are never copied onto the output.
+/// `t` binds `thoughtSignature` decoding to the target provider and upstream model.
+/// `labels` are never copied onto the output.
 pub fn request(req: &Value, model: &str, t: &Target, facts: Option<&Facts>) -> Result<(Value, Vec<Adjustment>), ZygoError> {
-    let _ = t;
     let obj = req.as_object().ok_or_else(|| bad("request body must be a JSON object"))?;
     if obj.get("cachedContent").is_some_and(|v| !v.is_null()) {
         return Err(bad("cachedContent: zygo keeps no state"));
     }
 
     let system = system_text(obj.get("systemInstruction"))?;
-    let messages = convert_contents(obj.get("contents"))?;
+    let messages = convert_contents(obj.get("contents"), t)?;
     let tools = convert_tools(obj.get("tools"))?;
-    let (max_tokens, temperature, top_p) = generation_config(obj.get("generationConfig"), facts)?;
+    let mut adj = Vec::new();
+    let missing_tool_thinking = last_model_tool_turn_lacks_thinking(&messages);
+    let cfg = generation_config(obj.get("generationConfig"), facts, !missing_tool_thinking, &mut adj)?;
 
     let mut out = Map::new();
     out.insert("model".into(), json!(model));
@@ -37,19 +46,22 @@ pub fn request(req: &Value, model: &str, t: &Target, facts: Option<&Facts>) -> R
         out.insert("system".into(), Value::String(sys));
     }
     out.insert("messages".into(), Value::Array(messages));
-    out.insert("max_tokens".into(), json!(max_tokens));
-    if let Some(temp) = temperature {
+    out.insert("max_tokens".into(), json!(cfg.max_tokens));
+    if let Some(temp) = cfg.temperature {
         out.insert("temperature".into(), temp);
     }
-    if let Some(tp) = top_p {
+    if let Some(tp) = cfg.top_p {
         out.insert("top_p".into(), tp);
+    }
+    if let Some(thinking) = cfg.thinking {
+        out.insert("thinking".into(), thinking);
     }
     if !tools.is_empty() {
         out.insert("tools".into(), Value::Array(tools));
     }
     out.insert("stream".into(), Value::Bool(true));
 
-    Ok((Value::Object(out), Vec::new()))
+    Ok((Value::Object(out), adj))
 }
 
 fn bad(message: impl Into<String>) -> ZygoError {
@@ -82,8 +94,9 @@ fn is_thought(part: &Value) -> bool {
     part.get("thought").and_then(Value::as_bool) == Some(true)
 }
 
-/// Converts `contents[]` to alternating Messages `messages[]`, assigning deterministic synthetic tool IDs `call_<n>`.
-fn convert_contents(v: Option<&Value>) -> Result<Vec<Value>, ZygoError> {
+/// Converts `contents[]` to alternating Messages `messages[]`, assigning deterministic synthetic tool IDs `call_<n>`
+/// and decoding `thoughtSignature` blocks bound to `t`.
+fn convert_contents(v: Option<&Value>, t: &Target) -> Result<Vec<Value>, ZygoError> {
     let arr = v.and_then(Value::as_array).ok_or_else(|| bad("contents must be an array"))?;
     let mut messages: Vec<(&'static str, Vec<Value>)> = Vec::new();
     let mut call_counter: usize = 0;
@@ -110,6 +123,13 @@ fn convert_contents(v: Option<&Value>) -> Result<Vec<Value>, ZygoError> {
         };
 
         for part in parts {
+            if role == "assistant"
+                && let Some(sig) = s(part, "thoughtSignature")
+                && let Some(block) = decode_thinking(sig, t)
+                && !assistant_has_block(&messages, &block)
+            {
+                push_block(&mut messages, "assistant", block);
+            }
             if is_thought(part) {
                 continue;
             }
@@ -155,6 +175,23 @@ fn convert_contents(v: Option<&Value>) -> Result<Vec<Value>, ZygoError> {
     }
 
     Ok(messages.into_iter().map(|(role, content)| json!({"role": role, "content": content})).collect())
+}
+
+fn assistant_has_block(messages: &[(&'static str, Vec<Value>)], block: &Value) -> bool {
+    matches!(messages.last(), Some(("assistant", content)) if content.iter().any(|b| b == block))
+}
+
+/// AP§7.1: true when the last assistant message contains a `tool_use` block and no valid thinking block.
+fn last_model_tool_turn_lacks_thinking(messages: &[Value]) -> bool {
+    let Some(last) = messages.iter().rev().find(|m| s(m, "role") == Some("assistant")) else {
+        return false;
+    };
+    let Some(content) = last.get("content").and_then(Value::as_array) else {
+        return false;
+    };
+    let has_call = content.iter().any(|b| s(b, "type") == Some("tool_use"));
+    let has_thinking = content.iter().any(|b| matches!(s(b, "type"), Some("thinking" | "redacted_thinking")));
+    has_call && !has_thinking
 }
 
 /// Appends `block` to the last message when it has the same role (merging consecutive turns), keeping `tool_result`
@@ -268,11 +305,18 @@ fn lowercase_schema_types(v: &mut Value) {
     }
 }
 
-/// Maps `generationConfig.maxOutputTokens`, `temperature`, `topP` within model facts.
-fn generation_config(v: Option<&Value>, facts: Option<&Facts>) -> Result<(u64, Option<Value>, Option<Value>), ZygoError> {
+struct GenConfig {
+    max_tokens: u64,
+    temperature: Option<Value>,
+    top_p: Option<Value>,
+    thinking: Option<Value>,
+}
+
+/// Maps `generationConfig.maxOutputTokens`, `temperature`, `topP`, and `thinkingConfig` within model facts.
+fn generation_config(v: Option<&Value>, facts: Option<&Facts>, allow_thinking: bool, adj: &mut Vec<Adjustment>) -> Result<GenConfig, ZygoError> {
     let fact_max = facts.map(|f| f.max_output_tokens).filter(|&n| n > 0);
     let Some(v) = v.filter(|v| !v.is_null()) else {
-        return Ok((fact_max.unwrap_or(DEFAULT_MAX_TOKENS), None, None));
+        return Ok(GenConfig { max_tokens: fact_max.unwrap_or(DEFAULT_MAX_TOKENS), temperature: None, top_p: None, thinking: None });
     };
     let obj = v.as_object().ok_or_else(|| bad("generationConfig must be an object"))?;
     let max_tokens = match obj.get("maxOutputTokens") {
@@ -295,7 +339,64 @@ fn generation_config(v: Option<&Value>, facts: Option<&Facts>) -> Result<(u64, O
         Some(n) if n.is_number() => Some(n.clone()),
         Some(_) => return Err(bad("generationConfig.topP must be a number")),
     };
-    Ok((max_tokens, temperature, top_p))
+    let thinking = thinking_config(obj.get("thinkingConfig"), max_tokens, facts, allow_thinking, adj)?;
+    Ok(GenConfig { max_tokens, temperature, top_p, thinking })
+}
+
+/// Maps `generationConfig.thinkingConfig` to Messages `thinking` within model facts and `max_tokens` (AP§7.1).
+fn thinking_config(
+    v: Option<&Value>,
+    max_tokens: u64,
+    facts: Option<&Facts>,
+    allow_thinking: bool,
+    adj: &mut Vec<Adjustment>,
+) -> Result<Option<Value>, ZygoError> {
+    let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(None) };
+    let tc = v.as_object().ok_or_else(|| bad("generationConfig.thinkingConfig must be an object"))?;
+    if let Some(inc) = tc.get("includeThoughts").filter(|v| !v.is_null())
+        && !inc.is_boolean()
+    {
+        return Err(bad("generationConfig.thinkingConfig.includeThoughts must be a boolean"));
+    }
+    let raw_budget = match tc.get("thinkingBudget") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(n) => n
+            .as_i64()
+            .filter(|&b| b >= -1)
+            .ok_or_else(|| bad("generationConfig.thinkingConfig.thinkingBudget must be -1 or a non-negative integer"))?,
+    };
+    if raw_budget == 0 {
+        return Ok(None);
+    }
+    if !allow_thinking {
+        adj.push(Adjustment("thinking_off_missing_block".into()));
+        return Ok(None);
+    }
+    if let Some(f) = facts {
+        if f.reasoning == Reasoning::None {
+            adj.push(Adjustment("thinking_dropped".into()));
+            return Ok(None);
+        }
+        if raw_budget == -1 && f.reasoning == Reasoning::Switchable && f.reasoning_default_on == Some(false) {
+            return Ok(None);
+        }
+    }
+    if max_tokens <= MIN_THINKING_BUDGET {
+        adj.push(Adjustment("thinking_dropped".into()));
+        return Ok(None);
+    }
+    let cap = max_tokens - 1;
+    let budget = if raw_budget == -1 {
+        (max_tokens / 2).min(DEFAULT_THINKING_BUDGET).clamp(MIN_THINKING_BUDGET, cap)
+    } else {
+        let requested = raw_budget as u64;
+        let clamped = requested.clamp(MIN_THINKING_BUDGET, cap);
+        if clamped != requested {
+            adj.push(Adjustment(format!("thinking_budget_clamped:{requested}>{clamped}")));
+        }
+        clamped
+    };
+    Ok(Some(json!({"type": "enabled", "budget_tokens": budget})))
 }
 
 // ---- Messages SSE → genai SSE (AP§7.1) ----
@@ -374,6 +475,12 @@ struct OpenCall {
     saw_delta: bool,
 }
 
+struct OpenThinking {
+    index: u64,
+    text: String,
+    sig: String,
+}
+
 /// Messages SSE → genai `data: {...}\n\n` chunks for one streaming response (AP§7.1).
 #[derive(Default)]
 pub struct Encoder {
@@ -381,6 +488,11 @@ pub struct Encoder {
     data: Option<Vec<u8>>,
     open_text_index: Option<u64>,
     open_call: Option<OpenCall>,
+    open_thinking: Option<OpenThinking>,
+    target: Option<Target>,
+    include_thoughts: bool,
+    pending_sig: Option<String>,
+    pending_text: Option<String>,
     usage: Usage,
     stop_reason: Option<String>,
     ended: bool,
@@ -391,13 +503,25 @@ impl Encoder {
         Encoder::default()
     }
 
+    /// Sets the target provider/model used to encode `thoughtSignature` values.
+    pub fn with_target(mut self, t: Target) -> Encoder {
+        self.target = Some(t);
+        self
+    }
+
+    /// Controls whether `thinking_delta` text is emitted as `{"text": ..., "thought": true}` parts.
+    pub fn with_include_thoughts(mut self, include: bool) -> Encoder {
+        self.include_thoughts = include;
+        self
+    }
+
     /// Feeds Messages SSE bytes and returns completed genai JSON chunks.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<Value> {
         let mut out = Vec::new();
         let mut rest = chunk;
         while !self.ended {
             let Some(i) = rest.iter().position(|&b| b == b'\n') else {
-                if !self.check_hold(rest.len(), 0, 0, &mut out) {
+                if !self.check_hold(rest.len(), 0, 0, 0, &mut out) {
                     break;
                 }
                 self.buf.extend_from_slice(rest);
@@ -407,7 +531,7 @@ impl Encoder {
             rest = &rest[i + 1..];
             if self.buf.is_empty() {
                 self.line(head, &mut out);
-            } else if self.check_hold(head.len(), 0, 0, &mut out) {
+            } else if self.check_hold(head.len(), 0, 0, 0, &mut out) {
                 self.buf.extend_from_slice(head);
                 let line = std::mem::take(&mut self.buf);
                 self.line(&line, &mut out);
@@ -456,17 +580,24 @@ impl Encoder {
         self.data = None;
         self.open_text_index = None;
         self.open_call = None;
+        self.open_thinking = None;
+        self.pending_sig = None;
+        self.pending_text = None;
     }
 
-    fn check_hold(&mut self, extra_line: usize, extra_data: usize, extra_args: usize, out: &mut Vec<Value>) -> bool {
+    fn check_hold(&mut self, extra_line: usize, extra_data: usize, extra_args: usize, extra_think: usize, out: &mut Vec<Value>) -> bool {
         let line = self.buf.len().saturating_add(extra_line);
         let data = self.data.as_ref().map_or(0, Vec::len).saturating_add(extra_data);
         let args = self.open_call.as_ref().map_or(0, |c| c.args.len()).saturating_add(extra_args);
-        if extra_args > 0 {
-            if args <= HOLD_MAX {
-                return true;
-            }
-        } else if line.saturating_add(data) <= HOLD_MAX {
+        let think = self.open_thinking.as_ref().map_or(0, |t| t.text.len().saturating_add(t.sig.len())).saturating_add(extra_think);
+        let ok = if extra_args > 0 {
+            args <= HOLD_MAX
+        } else if extra_think > 0 {
+            think <= HOLD_MAX
+        } else {
+            line.saturating_add(data) <= HOLD_MAX
+        };
+        if ok {
             return true;
         }
         self.free();
@@ -483,7 +614,7 @@ impl Encoder {
             }
         } else if let Some(d) = line.strip_prefix(b"data:") {
             let d = d.strip_prefix(b" ").unwrap_or(d);
-            if !self.check_hold(0, d.len() + usize::from(self.data.is_some()), 0, out) {
+            if !self.check_hold(0, d.len() + usize::from(self.data.is_some()), 0, 0, out) {
                 return;
             }
             match &mut self.data {
@@ -510,11 +641,35 @@ impl Encoder {
                 self.usage = usage_fields(v.get("message").and_then(|m| m.get("usage")));
             }
             "content_block_start" => {
+                self.close_thinking();
                 self.close_call(out);
                 self.open_text_index = None;
                 if let (Some(i), Some(cb)) = (index, v.get("content_block")) {
                     match s(cb, "type").unwrap_or("") {
                         "text" => self.open_text_index = Some(i),
+                        "thinking" => {
+                            self.flush_pending_text(out);
+                            let text = s(cb, "thinking").unwrap_or("").to_owned();
+                            let sig = s(cb, "signature").unwrap_or("").to_owned();
+                            if !self.check_hold(0, 0, 0, text.len().saturating_add(sig.len()), out) {
+                                return;
+                            }
+                            if self.include_thoughts && !text.is_empty() {
+                                out.push(json!({
+                                    "candidates": [{
+                                        "content": { "role": "model", "parts": [{ "text": text, "thought": true }] },
+                                        "index": 0
+                                    }]
+                                }));
+                            }
+                            self.open_thinking = Some(OpenThinking { index: i, text, sig });
+                        }
+                        "redacted_thinking" => {
+                            self.flush_pending_text(out);
+                            if let Some(data) = s(cb, "data") {
+                                self.store_thinking_block(&json!({"type": "redacted_thinking", "data": data}));
+                            }
+                        }
                         "tool_use" => {
                             let name = s(cb, "name").unwrap_or("").to_owned();
                             let args = cb.get("input").map_or_else(|| "{}".to_owned(), Value::to_string);
@@ -529,12 +684,47 @@ impl Encoder {
                 match s(delta, "type") {
                     Some("text_delta") if self.open_text_index == Some(i) => {
                         if let Some(text) = s(delta, "text").filter(|t| !t.is_empty()) {
-                            out.push(json!({
-                                "candidates": [{
-                                    "content": { "role": "model", "parts": [{ "text": text }] },
-                                    "index": 0
-                                }]
-                            }));
+                            if self.pending_sig.is_some() {
+                                if let Some(prev) = self.pending_text.replace(text.to_owned()) {
+                                    out.push(json!({
+                                        "candidates": [{
+                                            "content": { "role": "model", "parts": [{ "text": prev }] },
+                                            "index": 0
+                                        }]
+                                    }));
+                                }
+                            } else {
+                                out.push(json!({
+                                    "candidates": [{
+                                        "content": { "role": "model", "parts": [{ "text": text }] },
+                                        "index": 0
+                                    }]
+                                }));
+                            }
+                        }
+                    }
+                    Some("thinking_delta") if self.open_thinking.as_ref().is_some_and(|t| t.index == i) => {
+                        let Some(text) = s(delta, "thinking").filter(|t| !t.is_empty()) else { return };
+                        if self.check_hold(0, 0, 0, text.len(), out)
+                            && let Some(t) = &mut self.open_thinking
+                        {
+                            t.text.push_str(text);
+                            if self.include_thoughts {
+                                out.push(json!({
+                                    "candidates": [{
+                                        "content": { "role": "model", "parts": [{ "text": text, "thought": true }] },
+                                        "index": 0
+                                    }]
+                                }));
+                            }
+                        }
+                    }
+                    Some("signature_delta") if self.open_thinking.as_ref().is_some_and(|t| t.index == i) => {
+                        let Some(sig) = s(delta, "signature").filter(|p| !p.is_empty()) else { return };
+                        if self.check_hold(0, 0, 0, sig.len(), out)
+                            && let Some(t) = &mut self.open_thinking
+                        {
+                            t.sig.push_str(sig);
                         }
                     }
                     Some("input_json_delta") if self.open_call.as_ref().is_some_and(|c| c.index == i) => {
@@ -545,7 +735,7 @@ impl Encoder {
                             c.saw_delta = true;
                             c.args.clear();
                         }
-                        if self.check_hold(0, 0, part.len(), out)
+                        if self.check_hold(0, 0, part.len(), 0, out)
                             && let Some(c) = &mut self.open_call
                         {
                             c.args.push_str(part);
@@ -557,6 +747,9 @@ impl Encoder {
             "content_block_stop" => {
                 if self.open_text_index == index && index.is_some() {
                     self.open_text_index = None;
+                }
+                if self.open_thinking.as_ref().is_some_and(|t| Some(t.index) == index) {
+                    self.close_thinking();
                 }
                 if self.open_call.as_ref().is_some_and(|c| Some(c.index) == index) {
                     self.close_call(out);
@@ -571,15 +764,17 @@ impl Encoder {
                 }
             }
             "message_stop" => {
+                self.close_thinking();
                 if self.stop_reason.as_deref() == Some("refusal") {
                     self.open_call = None;
                 } else {
                     self.close_call(out);
                 }
                 self.open_text_index = None;
+                let final_parts = self.take_finish_parts();
                 out.push(json!({
                     "candidates": [{
-                        "content": { "role": "model", "parts": [] },
+                        "content": { "role": "model", "parts": final_parts },
                         "finishReason": finish_reason(self.stop_reason.as_deref()),
                         "index": 0
                     }],
@@ -599,12 +794,59 @@ impl Encoder {
         }
     }
 
+    fn store_thinking_block(&mut self, block: &Value) {
+        if self.pending_sig.is_some() {
+            return;
+        }
+        if let Some(target) = &self.target {
+            let mark = encode_thinking(target, block);
+            if mark.len() <= MARK_MAX {
+                self.pending_sig = Some(mark);
+            }
+        }
+    }
+
+    fn close_thinking(&mut self) {
+        let Some(t) = self.open_thinking.take() else { return };
+        if t.text.is_empty() && t.sig.is_empty() {
+            return;
+        }
+        let block = json!({"type": "thinking", "thinking": t.text, "signature": t.sig});
+        self.store_thinking_block(&block);
+    }
+
+    fn flush_pending_text(&mut self, out: &mut Vec<Value>) {
+        if let Some(text) = self.pending_text.take() {
+            out.push(json!({
+                "candidates": [{
+                    "content": { "role": "model", "parts": [{ "text": text }] },
+                    "index": 0
+                }]
+            }));
+        }
+    }
+
+    fn take_finish_parts(&mut self) -> Vec<Value> {
+        match (self.pending_text.take(), self.pending_sig.take()) {
+            (Some(text), Some(sig)) => vec![json!({ "text": text, "thoughtSignature": sig })],
+            (Some(text), None) => vec![json!({ "text": text })],
+            (None, Some(sig)) => vec![json!({ "text": "", "thoughtSignature": sig })],
+            (None, None) => Vec::new(),
+        }
+    }
+
     fn close_call(&mut self, out: &mut Vec<Value>) {
         let Some(c) = self.open_call.take() else { return };
+        self.flush_pending_text(out);
         let args = input_of(Some(&c.args));
+        let mut part = Map::new();
+        part.insert("functionCall".into(), json!({ "name": c.name, "args": args }));
+        if let Some(sig) = self.pending_sig.take() {
+            part.insert("thoughtSignature".into(), Value::String(sig));
+        }
         out.push(json!({
             "candidates": [{
-                "content": { "role": "model", "parts": [{ "functionCall": { "name": c.name, "args": args } }] },
+                "content": { "role": "model", "parts": [Value::Object(part)] },
                 "index": 0
             }]
         }));
