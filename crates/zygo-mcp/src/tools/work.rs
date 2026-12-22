@@ -76,12 +76,13 @@ pub fn verification_gate(paths: &Paths, sd: &SessionDir, root: Option<&Path>, he
     if level == Level::Monitor {
         return (level, None);
     }
-    let Some(root) = root else { return (level, Some("cannot check: no repository root".into())) };
+    // A session with no repository has no policy.
+    let Some(root) = root else { return (level, None) };
     let problem = match zygo_work::repo::checkout(root, Instant::now() + zygo_work::repo::bound()) {
         None => Some("cannot check: no git checkout".into()),
         Some(co) => {
             let ws_id = zygo_workspace::identity::workspace_id(&co.common_dir);
-            verification::keep_problem(sd, &paths.approvals_file, &ws_id, root, head, &SystemGit)
+            verification::keep_problem(sd, &paths.approvals_file, &ws_id, root, head, level == Level::Enforce, &SystemGit)
         }
     };
     (level, problem)

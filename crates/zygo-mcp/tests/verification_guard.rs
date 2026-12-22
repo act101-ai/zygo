@@ -132,6 +132,12 @@ impl Fx {
         write(&self.sd, &r).unwrap();
     }
 
+    /// Removes the object of the policy: the default branch cannot be read.
+    fn lose_the_policy_blob(&self) {
+        let oid = git(&self.repo, &["rev-parse", "HEAD:.zygo/verification.toml"]);
+        std::fs::remove_file(self.repo.join(".git/objects").join(&oid[..2]).join(&oid[2..])).unwrap();
+    }
+
     fn keep(&self, round: u32, head: Option<&str>) -> Result<String, String> {
         let mut args = json!({"unit": UNIT, "round": round, "verdict": "keep", "dispositions": []});
         if let Some(h) = head {
@@ -175,9 +181,35 @@ fn no_policy_no_text() {
     assert_eq!(f.keep_head(), Ok(RECORDED.into()));
     let f = Fx::new(&[], "[guards]\ndispositions = \"monitor\"\nverification = \"enforce\"\n");
     assert_eq!(f.keep(1, None), Ok(RECORDED.into()));
-    // An unreadable default-branch policy with no approval is no policy.
-    let f = Fx::new(&[(".zygo/verification.toml", "not toml [")], OFF);
+    // A default-branch policy that cannot be read is no text at `notify`: the repository may have none.
+    let f = Fx::new(&[(".zygo/verification.toml", POLICY)], OFF);
+    f.lose_the_policy_blob();
     assert_eq!(f.keep_head(), Ok(RECORDED.into()));
+}
+
+#[test]
+fn an_unread_policy_is_refused_at_enforce() {
+    let f = Fx::new(&[(".zygo/verification.toml", POLICY)], "[guards]\ndispositions = \"monitor\"\nverification = \"enforce\"\n");
+    f.lose_the_policy_blob();
+    assert_eq!(f.keep_head(), Err("zygo: keep refused: the verification policy cannot be read".into()));
+}
+
+/// An invalid default-branch policy is a policy that waits for approval.
+#[test]
+fn an_invalid_policy_is_not_approved() {
+    let f = Fx::new(&[(".zygo/verification.toml", "not toml [")], OFF);
+    assert_eq!(f.keep_head(), told("the verification policy is not approved"));
+    let f = Fx::new(&[(".zygo/verification.toml", "not toml [")], "[guards]\ndispositions = \"monitor\"\nverification = \"enforce\"\n");
+    assert_eq!(f.keep_head(), Err("zygo: keep refused: the verification policy is not approved".into()));
+}
+
+#[test]
+fn no_repository_root_is_no_problem() {
+    let f = Fx::new(&[], OFF);
+    assert_eq!(verification_gate(&f.paths, &f.sd, None, None).1, None);
+    // A root that is not a checkout stays a problem.
+    let problem = verification_gate(&f.paths, &f.sd, Some(f.t.path()), None).1;
+    assert_eq!(problem.as_deref(), Some("cannot check: no git checkout"));
 }
 
 /// Each row of VG§8.1, at the default level.

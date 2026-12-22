@@ -90,13 +90,26 @@ pub fn read(sd: &SessionDir, tree: &str) -> Result<Option<Record>, String> {
 }
 
 /// VG§8.1: why the keep of `head` is not covered by a verification; `None` when it is, and when the repository has no
-/// readable policy and no approval. It reads files and git objects; it starts no test.
-pub fn keep_problem(sd: &SessionDir, approvals: &Path, ws_id: &str, top: &Path, head: Option<&str>, git: &dyn GitRunner) -> Option<String> {
+/// policy and no approval. With no approval, a default branch that cannot be read is a problem only at `enforce`: the
+/// repository may have no policy. It reads files and git objects; it starts no test.
+pub fn keep_problem(
+    sd: &SessionDir,
+    approvals: &Path,
+    ws_id: &str,
+    top: &Path,
+    head: Option<&str>,
+    enforce: bool,
+    git: &dyn GitRunner,
+) -> Option<String> {
     let policy = match policy_in_force(top, ws_id, approvals, git) {
         InForce::Approved(p) => p,
         InForce::Unreadable { .. } => return Some("the approved verification policy cannot be read".into()),
         InForce::None => {
-            return matches!(read_default_policy(top, git), DefaultPolicy::Found { .. }).then(|| "the verification policy is not approved".into())
+            return match read_default_policy(top, git) {
+                DefaultPolicy::Found { .. } | DefaultPolicy::Invalid { .. } => Some("the verification policy is not approved".into()),
+                DefaultPolicy::Unread { .. } => enforce.then(|| "the verification policy cannot be read".into()),
+                DefaultPolicy::Absent { .. } => None,
+            }
         }
     };
     let rev = |rev: String| {
