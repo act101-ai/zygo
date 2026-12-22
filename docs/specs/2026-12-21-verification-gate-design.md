@@ -269,9 +269,9 @@ Test commands of the policy run with the rights of the user, and they run code o
 
 ### 10.1 Skills **(operator: act-lite D9; author: the default)**
 
-The skills repository `act101-ai/skills` is the one source. The act-lite plugin and the act101 plugin hold a copy of it. The marketplace also lists it as the external plugin `zygo:skills`, in `marketplace/marketplace.head.json`.
+The skills repository `act101-ai/engineering-skills` is the one source. The act-lite plugin and the act101 plugin hold a copy of it. The marketplace also lists it as the external plugin `zygo:act101-skills`, in `marketplace/marketplace.head.json`.
 
-`zygo:skills` is **off** by default, because act-lite already brings the skills. A session with both would show each skill twice. The plugin uses the normal approval of a plugin that is not on by default.
+`zygo:act101-skills` is **off** by default, because act-lite already brings the skills. A session with both would show each skill twice. The plugin uses the normal approval of a plugin that is not on by default.
 
 A new act-lite plugin version reaches a user with no zygo release (MK§6.2). Thus this design needs no other loader. `zygo verify` finds the runtime by its path in a plugin, not by a plugin name, so each of the three plugins can supply it.
 

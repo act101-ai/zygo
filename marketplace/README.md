@@ -14,6 +14,7 @@ independent marketplace-only tags use `marketplace-v<version>` so they never col
 | Plugin | What it is |
 | --- | --- |
 | `act-lite` | AST-aware code queries over MCP. An external entry of `act101-ai/act-lite`. |
+| `act101-skills` | The development workflow skills alone, off by default: `act-lite` already holds them. An external entry of `act101-ai/engineering-skills`. |
 | `structured-dialog` | The output style. An external entry of `act101-ai/structured-dialog`. |
 | `zygo-compact` | The MCP tool `compact`. |
 | `zygo-hud` | The status line segments of line 1. |
