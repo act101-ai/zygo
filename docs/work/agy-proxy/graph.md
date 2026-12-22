@@ -35,7 +35,7 @@
 | N7 | Thinking passes the genai route and returns through the thought signature (8 🥟) | N5 | DONE | judgment | 323c0cfcf; acceptance pass |
 | N8 | Titles and small requests are answered; web search is refused clearly (5 🥟) | N7 | DONE | implementation | 7ba46fb5c; acceptance pass |
 | N9 | A conversation continues only in the mode that made it (13 🥟) | N6, N8 | DONE | judgment | 21171b499; acceptance pass |
-| N10 | The live check with the real agy passes; the documents and grades are correct (8 🥟) | N9 | TODO | judgment | — |
+| N10 | The live check with the real agy passes; the documents and grades are correct (8 🥟) | N9 | IN-PROGRESS | judgment | wt .worktrees/agy-proxy/N10; attempts=0 |
 
 ## Log
 
