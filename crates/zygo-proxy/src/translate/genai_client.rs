@@ -2,7 +2,7 @@
 
 use http::StatusCode;
 use serde_json::{json, Map, Value};
-use zygo_config::{Facts, Reasoning};
+use zygo_config::{Effort, Facts, Reasoning};
 
 use super::reasoning::{decode_thinking, encode_thinking, MARK_MAX};
 use super::responses_client::is_format_or_separator;
@@ -19,6 +19,11 @@ const MIN_THINKING_BUDGET: u64 = 1024;
 
 /// Default `budget_tokens` used when `thinkingBudget == -1`, capped to half of `max_tokens` (AP§7.1).
 const DEFAULT_THINKING_BUDGET: u64 = 8192;
+
+/// Mapped `budget_tokens` values for `thinkingLevel` (`LOW` / `MEDIUM` / `HIGH`, D9).
+const LEVEL_LOW_BUDGET: u64 = 2048;
+const LEVEL_MEDIUM_BUDGET: u64 = 8192;
+const LEVEL_HIGH_BUDGET: u64 = 16384;
 
 /// The longest upstream error message echoed in a Gemini SSE error chunk.
 const ECHO_MAX: usize = 512;
@@ -50,14 +55,26 @@ pub fn request(req: &Value, model: &str, t: &Target, facts: Option<&Facts>) -> R
     }
     out.insert("messages".into(), Value::Array(messages));
     out.insert("max_tokens".into(), json!(cfg.max_tokens));
-    if let Some(temp) = cfg.temperature {
-        out.insert("temperature".into(), temp);
-    }
-    if let Some(tp) = cfg.top_p {
-        out.insert("top_p".into(), tp);
-    }
     if let Some(thinking) = cfg.thinking {
+        if cfg.temperature.is_some() {
+            adj.push(Adjustment("temperature_dropped_thinking".into()));
+        }
+        if cfg.top_p.is_some() {
+            adj.push(Adjustment("top_p_dropped_thinking".into()));
+        }
         out.insert("thinking".into(), thinking);
+        if let Some(eff) = cfg.effort
+            && let Some(chosen) = choose_effort(eff, facts)
+        {
+            out.insert("output_config".into(), json!({"effort": chosen}));
+        }
+    } else {
+        if let Some(temp) = cfg.temperature {
+            out.insert("temperature".into(), temp);
+        }
+        if let Some(tp) = cfg.top_p {
+            out.insert("top_p".into(), tp);
+        }
     }
     if !tools.is_empty() {
         out.insert("tools".into(), Value::Array(tools));
@@ -328,13 +345,14 @@ struct GenConfig {
     temperature: Option<Value>,
     top_p: Option<Value>,
     thinking: Option<Value>,
+    effort: Option<Effort>,
 }
 
 /// Maps `generationConfig.maxOutputTokens`, `temperature`, `topP`, and `thinkingConfig` within model facts.
 fn generation_config(v: Option<&Value>, facts: Option<&Facts>, allow_thinking: bool, adj: &mut Vec<Adjustment>) -> Result<GenConfig, ZygoError> {
     let fact_max = facts.map(|f| f.max_output_tokens).filter(|&n| n > 0);
     let Some(v) = v.filter(|v| !v.is_null()) else {
-        return Ok(GenConfig { max_tokens: fact_max.unwrap_or(DEFAULT_MAX_TOKENS), temperature: None, top_p: None, thinking: None });
+        return Ok(GenConfig { max_tokens: fact_max.unwrap_or(DEFAULT_MAX_TOKENS), temperature: None, top_p: None, thinking: None, effort: None });
     };
     let obj = v.as_object().ok_or_else(|| bad("generationConfig must be an object"))?;
     let max_tokens = match obj.get("maxOutputTokens") {
@@ -357,51 +375,85 @@ fn generation_config(v: Option<&Value>, facts: Option<&Facts>, allow_thinking: b
         Some(n) if n.is_number() => Some(n.clone()),
         Some(_) => return Err(bad("generationConfig.topP must be a number")),
     };
-    let thinking = thinking_config(obj.get("thinkingConfig"), max_tokens, facts, allow_thinking, adj)?;
-    Ok(GenConfig { max_tokens, temperature, top_p, thinking })
+    let (thinking, effort) = thinking_config(obj.get("thinkingConfig"), max_tokens, facts, allow_thinking, adj)?;
+    Ok(GenConfig { max_tokens, temperature, top_p, thinking, effort })
 }
 
-/// Maps `generationConfig.thinkingConfig` to Messages `thinking` within model facts and `max_tokens` (AP§7.1).
+/// Maps `effort` to the exact level in `facts.effort_levels` or the nearest level (lower on tie).
+fn choose_effort(requested: Effort, facts: Option<&Facts>) -> Option<&'static str> {
+    let levels = &facts?.effort_levels;
+    if levels.is_empty() {
+        return None;
+    }
+    let chosen =
+        if levels.contains(&requested) { requested } else { levels.iter().copied().min_by_key(|&l| ((l as i8 - requested as i8).abs(), l))? };
+    Some(match chosen {
+        Effort::None => "none",
+        Effort::Minimal => "minimal",
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+        Effort::Xhigh => "xhigh",
+        Effort::Max => "max",
+    })
+}
+
+/// Maps `generationConfig.thinkingConfig` to Messages `thinking` and optional `Effort` within model facts (AP§7.1, D9).
 fn thinking_config(
     v: Option<&Value>,
     max_tokens: u64,
     facts: Option<&Facts>,
     allow_thinking: bool,
     adj: &mut Vec<Adjustment>,
-) -> Result<Option<Value>, ZygoError> {
-    let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(None) };
+) -> Result<(Option<Value>, Option<Effort>), ZygoError> {
+    let Some(v) = v.filter(|v| !v.is_null()) else { return Ok((None, None)) };
     let tc = v.as_object().ok_or_else(|| bad("generationConfig.thinkingConfig must be an object"))?;
     if let Some(inc) = tc.get("includeThoughts").filter(|v| !v.is_null())
         && !inc.is_boolean()
     {
         return Err(bad("generationConfig.thinkingConfig.includeThoughts must be a boolean"));
     }
-    let raw_budget = match tc.get("thinkingBudget") {
-        None | Some(Value::Null) => return Ok(None),
-        Some(n) => n
-            .as_i64()
-            .filter(|&b| b >= -1)
-            .ok_or_else(|| bad("generationConfig.thinkingConfig.thinkingBudget must be -1 or a non-negative integer"))?,
+    let (raw_budget, effort) = match tc.get("thinkingBudget") {
+        None | Some(Value::Null) => match tc.get("thinkingLevel") {
+            None | Some(Value::Null) => return Ok((None, None)),
+            Some(lvl) => {
+                let s = lvl.as_str().ok_or_else(|| bad("generationConfig.thinkingConfig.thinkingLevel must be a string"))?;
+                match s.to_ascii_uppercase().as_str() {
+                    "NONE" => return Ok((None, None)),
+                    "LOW" => (LEVEL_LOW_BUDGET as i64, Some(Effort::Low)),
+                    "MEDIUM" => (LEVEL_MEDIUM_BUDGET as i64, Some(Effort::Medium)),
+                    "HIGH" => (LEVEL_HIGH_BUDGET as i64, Some(Effort::High)),
+                    _ => return Err(bad("generationConfig.thinkingConfig.thinkingLevel must be NONE, LOW, MEDIUM, or HIGH")),
+                }
+            }
+        },
+        Some(n) => {
+            let b = n
+                .as_i64()
+                .filter(|&b| b >= -1)
+                .ok_or_else(|| bad("generationConfig.thinkingConfig.thinkingBudget must be -1 or a non-negative integer"))?;
+            (b, None)
+        }
     };
     if raw_budget == 0 {
-        return Ok(None);
+        return Ok((None, None));
     }
     if !allow_thinking {
         adj.push(Adjustment("thinking_off_missing_block".into()));
-        return Ok(None);
+        return Ok((None, None));
     }
     if let Some(f) = facts {
         if f.reasoning == Reasoning::None {
             adj.push(Adjustment("thinking_dropped".into()));
-            return Ok(None);
+            return Ok((None, None));
         }
         if raw_budget == -1 && f.reasoning == Reasoning::Switchable && f.reasoning_default_on == Some(false) {
-            return Ok(None);
+            return Ok((None, None));
         }
     }
     if max_tokens <= MIN_THINKING_BUDGET {
         adj.push(Adjustment("thinking_dropped".into()));
-        return Ok(None);
+        return Ok((None, None));
     }
     let cap = max_tokens - 1;
     let budget = if raw_budget == -1 {
@@ -414,7 +466,7 @@ fn thinking_config(
         }
         clamped
     };
-    Ok(Some(json!({"type": "enabled", "budget_tokens": budget})))
+    Ok((Some(json!({"type": "enabled", "budget_tokens": budget})), effort))
 }
 
 // ---- Messages SSE → genai SSE (AP§7.1) ----

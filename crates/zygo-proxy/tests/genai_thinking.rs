@@ -588,3 +588,189 @@ fn unit_redacted_thinking_and_no_facts_and_mark_max() {
     let parts2 = all_parts(&chunks2);
     assert!(parts2.iter().all(|p| p.get("thoughtSignature").is_none()));
 }
+
+#[test]
+fn thinking_level_maps_budgets_effort_and_drops_sampling() {
+    use zygo_config::Effort;
+    let target = Target { provider: PROVIDER.into(), upstream_model: UPSTREAM_MODEL.into() };
+    let facts_with_effort = Facts {
+        reasoning: Reasoning::Switchable,
+        reasoning_default_on: Some(true),
+        effort_levels: vec![Effort::Low, Effort::Medium, Effort::High],
+        max_output_tokens: 32_000,
+        context_window: 128_000,
+        sampling: true,
+        vision: true,
+        structured_output: StructuredOutput::None,
+        forced_tool_choice: true,
+        verified_on: None,
+        source: None,
+    };
+
+    for (level, want_budget, want_effort) in [("LOW", 2048, "low"), ("medium", 8192, "medium"), ("HIGH", 16384, "high")] {
+        let req = json!({
+            "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+            "generationConfig": {
+                "temperature": 0.4,
+                "topP": 0.9,
+                "thinkingConfig": {"includeThoughts": true, "thinkingLevel": level}
+            }
+        });
+        let (msg, adj) = genai_client::request(&req, "lead", &target, Some(&facts_with_effort)).unwrap();
+        assert_eq!(msg["thinking"], json!({"type": "enabled", "budget_tokens": want_budget}), "{level}");
+        assert_eq!(msg["output_config"]["effort"], json!(want_effort), "{level}");
+        assert!(msg.get("temperature").is_none(), "{level}: temperature should be dropped");
+        assert!(msg.get("top_p").is_none(), "{level}: top_p should be dropped");
+        assert!(adj.iter().any(|a| a.0 == "temperature_dropped_thinking"), "{adj:?}");
+        assert!(adj.iter().any(|a| a.0 == "top_p_dropped_thinking"), "{adj:?}");
+    }
+
+    // Clamping when maxOutputTokens is smaller than mapped budget.
+    let req_clamped = json!({
+        "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+        "generationConfig": {
+            "maxOutputTokens": 4000,
+            "thinkingConfig": {"thinkingLevel": "HIGH"}
+        }
+    });
+    let (msg_clamped, adj_clamped) = genai_client::request(&req_clamped, "lead", &target, Some(&facts_with_effort)).unwrap();
+    assert_eq!(msg_clamped["thinking"], json!({"type": "enabled", "budget_tokens": 3999}));
+    assert!(adj_clamped.iter().any(|a| a.0 == "thinking_budget_clamped:16384>3999"), "{adj_clamped:?}");
+
+    // Nearest effort level clamp when facts only supports Low and High.
+    let facts_no_med = Facts { effort_levels: vec![Effort::Low, Effort::High], ..facts_with_effort.clone() };
+    let req_med = json!({
+        "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+        "generationConfig": {"thinkingConfig": {"thinkingLevel": "MEDIUM"}}
+    });
+    let (msg_med, _) = genai_client::request(&req_med, "lead", &target, Some(&facts_no_med)).unwrap();
+    assert_eq!(msg_med["output_config"]["effort"], json!("low"));
+
+    // Empty effort_levels -> no output_config emitted.
+    let facts_no_effort = Facts { effort_levels: vec![], ..facts_with_effort.clone() };
+    let (msg_no_eff, _) = genai_client::request(&req_med, "lead", &target, Some(&facts_no_effort)).unwrap();
+    assert!(msg_no_eff.get("output_config").is_none());
+    assert_eq!(msg_no_eff["thinking"], json!({"type": "enabled", "budget_tokens": 8192}));
+
+    // thinkingLevel: "NONE" -> thinking off, sampling preserved.
+    let req_none = json!({
+        "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+        "generationConfig": {
+            "temperature": 0.3,
+            "topP": 0.8,
+            "thinkingConfig": {"thinkingLevel": "NONE"}
+        }
+    });
+    let (msg_none, _) = genai_client::request(&req_none, "lead", &target, Some(&facts_with_effort)).unwrap();
+    assert!(msg_none.get("thinking").is_none());
+    assert!(msg_none.get("output_config").is_none());
+    assert_eq!(msg_none["temperature"], json!(0.3));
+    assert_eq!(msg_none["top_p"], json!(0.8));
+
+    // reasoning = None drops thinkingLevel and preserves sampling.
+    let facts_none = Facts { reasoning: Reasoning::None, effort_levels: vec![], ..facts_with_effort.clone() };
+    let req_high_sampling = json!({
+        "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+        "generationConfig": {
+            "temperature": 0.5,
+            "thinkingConfig": {"thinkingLevel": "HIGH"}
+        }
+    });
+    let (msg_rn, adj_rn) = genai_client::request(&req_high_sampling, "lead", &target, Some(&facts_none)).unwrap();
+    assert!(msg_rn.get("thinking").is_none());
+    assert_eq!(msg_rn["temperature"], json!(0.5));
+    assert!(adj_rn.iter().any(|a| a.0 == "thinking_dropped"), "{adj_rn:?}");
+
+    // Missing thinking block on last model tool turn still disables thinking with thinkingLevel: "HIGH".
+    let req_missing = json!({
+        "contents": [
+            {"role": "user", "parts": [{"text": "go"}]},
+            {"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {}}}]},
+            {"role": "user", "parts": [{"functionResponse": {"name": "read_file", "response": {"output": "r"}}}]}
+        ],
+        "generationConfig": {"thinkingConfig": {"thinkingLevel": "HIGH"}}
+    });
+    let (msg_missing, adj_missing) = genai_client::request(&req_missing, "lead", &target, Some(&facts_with_effort)).unwrap();
+    assert!(msg_missing.get("thinking").is_none());
+    assert!(msg_missing.get("output_config").is_none());
+    assert!(adj_missing.iter().any(|a| a.0 == "thinking_off_missing_block"), "{adj_missing:?}");
+
+    // thinkingBudget enabled also drops temperature and top_p.
+    let req_budget_sampling = json!({
+        "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "topP": 0.7,
+            "thinkingConfig": {"thinkingBudget": 2048}
+        }
+    });
+    let (msg_bs, _) = genai_client::request(&req_budget_sampling, "lead", &target, Some(&facts_with_effort)).unwrap();
+    assert_eq!(msg_bs["thinking"], json!({"type": "enabled", "budget_tokens": 2048}));
+    assert!(msg_bs.get("temperature").is_none());
+    assert!(msg_bs.get("top_p").is_none());
+
+    // Invalid / non-string thinkingLevel -> 400 error.
+    for bad_level in [json!("EXTREME"), json!(42), json!(true)] {
+        let req_bad = json!({
+            "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+            "generationConfig": {"thinkingConfig": {"thinkingLevel": bad_level}}
+        });
+        assert!(genai_client::request(&req_bad, "lead", &target, Some(&facts_with_effort)).is_err(), "{bad_level}");
+    }
+}
+
+#[test]
+fn thinking_level_reaches_responses_upstream_as_reasoning_effort() {
+    let extra = r#"
+[[model]]
+id = "effort-model"
+[model.facts]
+reasoning = "switchable"
+reasoning_default_on = true
+effort_levels = ["low", "medium", "high"]
+max_output_tokens = 32000
+context_window = 128000
+sampling = true
+vision = true
+structured_output = "none"
+forced_tool_choice = true
+[[model.route]]
+provider = "p-rs"
+upstream_model = "up-effort"
+
+[role.effort-test]
+model = "effort-model"
+description = "model with effort levels"
+"#;
+    let h = Harness::start(Dialect::Openai, agent_agy(), extra);
+    let sse = messages_sse(&[
+        ("response.created", json!({"type": "response.created", "response": {"id": "resp_1", "model": "up-effort"}})),
+        (
+            "response.output_item.added",
+            json!({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": "msg_1", "role": "assistant", "content": []}}),
+        ),
+        (
+            "response.content_part.added",
+            json!({"type": "response.content_part.added", "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": ""}}),
+        ),
+        ("response.output_text.delta", json!({"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "delta": "ok"})),
+        ("response.output_text.done", json!({"type": "response.output_text.done", "output_index": 0, "content_index": 0, "text": "ok"})),
+        (
+            "response.output_item.done",
+            json!({"type": "response.output_item.done", "output_index": 0, "item": {"type": "message", "id": "msg_1", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}}),
+        ),
+        (
+            "response.completed",
+            json!({"type": "response.completed", "response": {"id": "resp_1", "model": "up-effort", "status": "completed", "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}}}),
+        ),
+    ]);
+    h.reply_with(200, "text/event-stream", sse);
+    let body = json!({
+        "contents": [{"role": "user", "parts": [{"text": "go"}]}],
+        "generationConfig": {"thinkingConfig": {"includeThoughts": true, "thinkingLevel": "HIGH"}}
+    });
+    let (status, _, _) = h.post("genai/v1beta/models/effort-test:streamGenerateContent?alt=sse", &body);
+    assert_eq!(status, StatusCode::OK);
+    let sent = &h.upstream_bodies()[0];
+    assert_eq!(sent["reasoning"]["effort"], json!("high"), "upstream body: {sent}");
+}
