@@ -6,7 +6,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -40,6 +40,16 @@ for name, target in ctl.get("symlinks", {}).items():
     os.symlink(target, os.path.join(opts["--log-dir"], name))
 for name in ctl.get("logs", []):
     logs.append({"runner": "unit", "file": name})
+if ctl.get("child"):
+    child = subprocess.Popen(["sleep", "30"])
+    with open(os.path.join(here, "child"), "w") as f:
+        f.write(str(child.pid))
+if ctl.get("wait"):
+    open(os.path.join(here, "started"), "w").close()
+    for _ in range(400):
+        if os.path.exists(os.path.join(here, "go")):
+            break
+        time.sleep(0.02)
 if ctl.get("commit_during"):
     git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
         "commit", "-q", "--allow-empty", "-m", "during")
@@ -83,7 +93,8 @@ struct Fx {
 }
 
 impl Fx {
-    /// A repository on `main` with one commit; with `policy`, that commit holds the policy.
+    /// A repository with one commit on `main` and one more on the branch `work`, which is checked out; with `policy`,
+    /// the commit of `main` holds the policy.
     fn new(policy: bool) -> Fx {
         let t = tempfile::tempdir().unwrap();
         let (repo, home) = (t.path().join("repo"), t.path().join("home"));
@@ -101,6 +112,10 @@ impl Fx {
         }
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "c"]);
+        git(&repo, &["checkout", "-q", "-b", "work"]);
+        std::fs::write(repo.join("work.txt"), "work\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "w"]);
         Fx { t, repo, home, sd }
     }
 
@@ -138,6 +153,26 @@ impl Fx {
         git(&self.repo, &["rev-parse", "HEAD"])
     }
 
+    /// Starts a run and returns when its runtime has started and waits (`"wait": true`).
+    fn start(&self) -> Child {
+        let _ = std::fs::remove_file(self.scripts().join("started"));
+        let _ = std::fs::remove_file(self.scripts().join("go"));
+        let child = self.command().stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        until("the runtime did not start", || self.scripts().join("started").exists());
+        child
+    }
+
+    fn go(&self, child: Child) -> Output {
+        std::fs::write(self.scripts().join("go"), "").unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    /// The `run-*` folders of the session.
+    fn run_folders(&self) -> usize {
+        let dir = std::fs::read_dir(self.sd.root.join("verify")).into_iter().flatten().flatten();
+        dir.filter(|e| e.file_name().to_string_lossy().starts_with("run-")).count()
+    }
+
     fn tree(&self) -> String {
         git(&self.repo, &["rev-parse", "HEAD^{tree}"])
     }
@@ -154,6 +189,16 @@ impl Fx {
             .env("PYTHONPATH", &self.repo)
             .env_remove("ZYGO_SESSION")
             .stdin(Stdio::null());
+        // A test runner in the background ignores SIGINT, and an ignored signal stays ignored.
+        // SAFETY: `signal` is async-signal-safe, and it takes plain integers.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut c, || {
+                for sig in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+                    libc::signal(sig, libc::SIG_DFL);
+                }
+                Ok(())
+            });
+        }
         c
     }
 
@@ -188,6 +233,15 @@ impl Fx {
     }
 }
 
+#[track_caller]
+fn until(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(8);
+    while !done() {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
@@ -215,7 +269,7 @@ fn a_pass_is_recorded_and_printed() {
     assert!(!text(&o.stdout).contains("all good"), "no raw log");
     let r = f.record().unwrap();
     assert_eq!((r.result, r.selection), (Outcome::Passed, Some(Selection::Mapped)));
-    assert_eq!((r.commit.as_str(), r.base.as_str()), (f.head().as_str(), f.head().as_str()));
+    assert_eq!((r.commit.as_str(), r.base.as_str()), (f.head().as_str(), git(&f.repo, &["rev-parse", "main"]).as_str()));
     assert_eq!(out["logs"], json!(r.logs));
     assert_eq!(r.logs.len(), 1);
     assert!(f.result_texts().contains("all good"));
@@ -323,6 +377,8 @@ fn a_mismatch_is_unknown() {
         json!({"raw": "{}"}),
         json!({"raw": big}),
         json!({"out": {"selection": "some"}}),
+        json!({"out": {"failed": ["t::a"]}}),
+        json!({"files": {"unit.log": "x"}, "out": {"logs": [{"file": "unit.log"}]}}),
     ] {
         let f = Fx::ready(control.clone());
         let o = f.verify();
@@ -337,16 +393,194 @@ fn a_mismatch_is_unknown() {
 fn a_killed_run_leaves_no_pass() {
     let f = Fx::ready(json!({}));
     assert_eq!(f.verify().status.code(), Some(0));
-    f.control(json!({"sleep": 3}));
-    let mut child = f.command().stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    let end = Instant::now() + Duration::from_secs(8);
-    while !f.scripts().join("started").exists() {
-        assert!(Instant::now() < end, "the runtime did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    f.control(json!({"wait": true}));
+    let mut child = f.start();
     child.kill().unwrap();
     child.wait().unwrap();
     assert_eq!(f.record().unwrap().result, Outcome::Unknown);
+    // SIGKILL leaves the run folder; the next run removes it.
+    assert_eq!(f.run_folders(), 1);
+    std::fs::write(f.scripts().join("go"), "").unwrap();
+    f.control(json!({}));
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_eq!(f.run_folders(), 0);
+}
+
+#[test]
+fn a_signal_stops_the_runtime_group_and_removes_the_logs() {
+    for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        let f = Fx::ready(json!({"child": true, "wait": true, "files": {"unit.log": "raw"}}));
+        let child = f.start();
+        let grandchild: i32 = std::fs::read_to_string(f.scripts().join("child")).unwrap().parse().unwrap();
+        // SAFETY: `kill` takes plain integers; the child is not reaped yet.
+        assert_eq!(unsafe { libc::kill(child.id() as i32, sig) }, 0);
+        let o = child.wait_with_output().unwrap();
+        not_verified(&o, "stopped by a signal");
+        assert_eq!(f.run_folders(), 0, "{sig}");
+        // SAFETY: signal 0 only asks whether the process exists.
+        until("the process that the runtime started still runs", || unsafe { libc::kill(grandchild, 0) } != 0);
+        assert_eq!(f.record().unwrap().result, Outcome::Unknown);
+    }
+}
+
+#[test]
+fn a_second_run_for_the_same_tree_is_refused() {
+    let f = Fx::ready(json!({"wait": true}));
+    let first = f.start();
+    let o = f.verify();
+    not_verified(&o, "another zygo verify runs for this commit");
+    assert_eq!(f.record().unwrap().result, Outcome::Unknown);
+    assert_eq!(f.run_folders(), 1, "the folder of the run that lives is kept");
+    let o = f.go(first);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_eq!(f.record().unwrap().result, Outcome::Passed);
+}
+
+#[test]
+fn a_file_edited_during_the_run_gives_unknown() {
+    let f = Fx::ready(json!({"wait": true}));
+    let child = f.start();
+    std::fs::write(f.repo.join("README"), "edited\n").unwrap();
+    let o = f.go(child);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o.stderr));
+    assert_eq!(reply(&o)["result"], "unknown");
+    assert_eq!(f.record().unwrap().reason, "the checkout changed during the run");
+}
+
+#[test]
+fn a_policy_approved_during_the_run_gives_unknown() {
+    let f = Fx::ready(json!({"wait": true}));
+    let child = f.start();
+    let new = format!("{POLICY}# new\n");
+    git(&f.repo, &["checkout", "-q", "-b", "other", "main"]);
+    std::fs::write(f.repo.join(".zygo/verification.toml"), &new).unwrap();
+    git(&f.repo, &["commit", "-q", "-am", "p"]);
+    let commit = f.head();
+    git(&f.repo, &["checkout", "-q", "work"]);
+    let ws = zygo_workspace::identity::workspace_id(&f.repo.join(".git").canonicalize().unwrap());
+    let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(new.as_bytes()));
+    approve_policy_in(&common::home_paths(&f.home).approvals_file, &ws, &digest, &commit).unwrap();
+    let o = f.go(child);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o.stderr));
+    assert_eq!(f.record().unwrap().reason, "the policy in force changed during the run");
+}
+
+/// With the commit in the default branch no file is changed, so only a full selection can pass.
+#[test]
+fn a_commit_of_the_default_branch_passes_with_a_full_selection_only() {
+    let f = Fx::ready(json!({}));
+    let work = f.head();
+    // The default branch at the commit, then one commit ahead of it.
+    for ahead in [false, true] {
+        git(&f.repo, &["branch", "-f", "main", &work]);
+        if ahead {
+            git(&f.repo, &["checkout", "-q", "main"]);
+            git(&f.repo, &["commit", "-q", "--allow-empty", "-m", "ahead"]);
+            git(&f.repo, &["checkout", "-q", "work"]);
+        }
+        f.control(json!({}));
+        let o = f.verify();
+        assert_eq!(o.status.code(), Some(3), "{ahead}: {}", text(&o.stderr));
+        assert_eq!(reply(&o)["result"], "unknown");
+        assert!(reply(&o)["reason"].as_str().unwrap().contains("no file is changed"), "{}", text(&o.stdout));
+        f.control(json!({"out": {"selection": "full"}}));
+        let o = f.verify();
+        assert_eq!(o.status.code(), Some(0), "{ahead}: {}", text(&o.stderr));
+        f.control(json!({"exit": 1, "out": {"result": "failed"}}));
+        assert_eq!(f.verify().status.code(), Some(1), "a failure stays a failure");
+    }
+}
+
+#[test]
+fn an_ancestry_that_cannot_be_computed_is_not_verified() {
+    let f = Fx::ready(json!({}));
+    let bin = f.t.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|d| d.join("git")).find(|p| p.is_file()).unwrap();
+    let shim = format!("#!/bin/sh\ncase \"$*\" in *merge-base*) exit 128;; esac\nexec '{}' \"$@\"\n", real.display());
+    std::fs::write(bin.join("git"), shim).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+    let o = f.command().env("PATH", path).output().unwrap();
+    not_verified(&o, "cannot compare the commit with the default branch");
+    assert_eq!(f.record(), None);
+}
+
+/// An edit that git is told not to see is still a dirty working tree.
+#[test]
+fn a_hidden_edit_is_a_dirty_tree() {
+    let edit = |f: &Fx| std::fs::write(f.repo.join("README"), "hidden\n").unwrap();
+    let cases: [(&str, &dyn Fn(&Fx)); 6] = [
+        ("assume-unchanged", &|f| {
+            git(&f.repo, &["update-index", "--assume-unchanged", "README"]);
+            edit(f);
+        }),
+        ("skip-worktree", &|f| {
+            git(&f.repo, &["update-index", "--skip-worktree", "README"]);
+            edit(f);
+        }),
+        ("core.ignoreStat", &|f| {
+            git(&f.repo, &["config", "core.ignoreStat", "true"]);
+            // The checkout of a file sets its assume-unchanged bit.
+            std::fs::remove_file(f.repo.join("README")).unwrap();
+            git(&f.repo, &["checkout", "-q", "--", "README"]);
+            edit(f);
+        }),
+        ("fsmonitor", &|f| {
+            let hook = f.t.path().join("fsmonitor.sh");
+            std::fs::write(&hook, "#!/bin/sh\nprintf 'token\\0'\n").unwrap();
+            std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            git(&f.repo, &["config", "core.fsmonitor", hook.to_str().unwrap()]);
+            git(&f.repo, &["update-index", "--fsmonitor"]);
+            git(&f.repo, &["status"]);
+            git(&f.repo, &["status"]);
+            edit(f);
+        }),
+        ("sparse checkout", &|f| {
+            git(&f.repo, &["sparse-checkout", "set", "--no-cone", "/*", "!/work.txt"]);
+            assert!(!f.repo.join("work.txt").exists());
+        }),
+        ("a hidden removal", &|f| {
+            git(&f.repo, &["update-index", "--skip-worktree", "README"]);
+            std::fs::remove_file(f.repo.join("README")).unwrap();
+        }),
+    ];
+    for (what, hide) in cases {
+        let f = Fx::ready(json!({}));
+        hide(&f);
+        let index = std::fs::read(f.repo.join(".git/index")).unwrap();
+        let o = f.verify();
+        assert_eq!(o.status.code(), Some(3), "{what}: {}{}", text(&o.stdout), text(&o.stderr));
+        assert!(text(&o.stderr).contains("commit your changes first"), "{what}: {}", text(&o.stderr));
+        assert_eq!(std::fs::read(f.repo.join(".git/index")).unwrap(), index, "{what}: the index of the user is not written");
+        assert_eq!(f.record(), None, "{what}");
+    }
+}
+
+#[test]
+fn a_clean_tree_with_filters_and_a_submodule_is_clean() {
+    let f = Fx::ready(json!({}));
+    let lib = f.t.path().join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    git(&lib, &["init", "-q", "-b", "main"]);
+    std::fs::write(lib.join("a"), "a\n").unwrap();
+    git(&lib, &["add", "-A"]);
+    git(&lib, &["commit", "-q", "-m", "a"]);
+    git(&f.repo, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib.to_str().unwrap(), "sub"]);
+    git(&f.repo, &["config", "filter.up.clean", "tr a-z A-Z"]);
+    git(&f.repo, &["config", "filter.up.smudge", "tr A-Z a-z"]);
+    std::fs::write(f.repo.join(".gitattributes"), "*.up filter=up\n*.crlf text eol=crlf\n").unwrap();
+    std::fs::write(f.repo.join("x.up"), "lower\n").unwrap();
+    std::fs::write(f.repo.join("x.crlf"), "one\r\ntwo\r\n").unwrap();
+    git(&f.repo, &["add", "-A"]);
+    git(&f.repo, &["commit", "-q", "-m", "filters"]);
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(0), "{}{}", text(&o.stdout), text(&o.stderr));
+    // A hidden edit in the submodule.
+    git(&f.repo.join("sub"), &["update-index", "--assume-unchanged", "a"]);
+    std::fs::write(f.repo.join("sub/a"), "hidden\n").unwrap();
+    not_verified(&f.verify(), "commit your changes first");
 }
 
 #[test]

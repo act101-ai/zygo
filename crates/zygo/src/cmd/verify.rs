@@ -1,10 +1,15 @@
 //! `zygo verify` (verification gate design VG§7): runs the runtime of the skill `ci-verify` on the commit of this
 //! checkout with the policy in force, stores its logs and writes the record itself. The runtime interface is VG§12.1.
+//!
+//! One run holds a lock for its tree. The runtime runs in its own process group on unix, which SIGINT, SIGTERM and
+//! SIGHUP stop. On Windows no signal is trapped: Ctrl+C reaches each program of the console. The raw logs of a run
+//! that was killed are removed by the next run (VG§7.4).
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -13,15 +18,29 @@ use zygo_config::repo_def::{
     approved_policy_in, default_branch_commit, policy_in_force, read_default_policy, DefaultPolicy, GitRunner, InForce, Policy, SystemGit,
 };
 use zygo_core::esc;
+use zygo_core::file_lock::{FileLock, Mode, TryLockError};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_launch::client::{delivered_act_lite, delivered_runtime};
 use zygo_redact::{CachePool, Compiled, DeadlinePolicy, SessionCache};
+use zygo_work::repo::{run_stream, Flow, Streamed};
 use zygo_work::verification::{self, Outcome, Record, Selection};
 use zygo_workspace::identity::workspace_id;
 use zygo_workspace::up::{find_checkout, GIT_BOUND, NOT_A_REPO};
 
+const STOPPED: &str = "stopped by a signal";
+/// The most repositories (the checkout and its submodules) that the clean check reads.
+const REPOS_MAX: usize = 1000;
+/// The git settings under which an index or the config can hide a change of the working tree.
+const CLEAN_CONFIG: [&str; 6] = [
+    "core.fsmonitor=false",
+    "core.ignoreStat=false",
+    "core.untrackedCache=false",
+    "core.sparseCheckout=false",
+    "core.splitIndex=false",
+    "index.sparse=false",
+];
 const APPROVE: &str = "run zygo workspace approve --verification";
 /// The deadline of one git call.
 const GIT: Duration = Duration::from_secs(30);
@@ -76,16 +95,187 @@ fn git(top: &Path, args: &[&str]) -> Result<String, Stop> {
     }
 }
 
-/// The commit of the checkout and its tree; refused when the working tree is not clean (untracked files included,
-/// ignored files excluded).
-fn clean_head(top: &Path) -> Result<(String, String), Stop> {
-    let status = git(top, &["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"])?;
-    if !status.is_empty() {
-        return Err(stop("commit your changes first"));
-    }
+/// The commit of the checkout and its tree.
+fn head(top: &Path) -> Result<(String, String), Stop> {
     let commit = git(top, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     let tree = git(top, &["rev-parse", "--verify", &format!("{commit}^{{tree}}")])?;
     Ok((commit, tree))
+}
+
+/// `git` in `repo` on the index `index`, never that of the user, under [`CLEAN_CONFIG`].
+fn on_index(repo: &Path, index: &Path, args: &[&str]) -> Command {
+    let mut c = SystemGit::command();
+    c.arg("-C").arg(repo);
+    for kv in CLEAN_CONFIG {
+        c.args(["-c", kv]);
+    }
+    c.args(args).env("GIT_INDEX_FILE", index);
+    c
+}
+
+/// Gives each NUL-ended entry of `c` to `each`, one at a time, within [`GIT`].
+fn entries(c: Command, what: &str, each: &mut dyn FnMut(&[u8]) -> Flow) -> Result<Streamed, Stop> {
+    match run_stream(c, Instant::now() + GIT, each) {
+        Ok(Streamed::Done { ok: false, .. }) | Err(_) => Err(stop(format!("git {what} failed"))),
+        Ok(end) => Ok(end),
+    }
+}
+
+/// The folder of the gitlink entry `e` of `ls-files --stage`, `None` for each other entry.
+fn gitlink(e: &[u8]) -> Option<PathBuf> {
+    let tab = e.iter().position(|b| *b == b'\t')?;
+    let path = e.starts_with(b"160000 ").then(|| &e[tab + 1..])?;
+    #[cfg(unix)]
+    let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
+    #[cfg(not(unix))]
+    let path = std::str::from_utf8(path).ok()?;
+    Some(PathBuf::from(path))
+}
+
+/// Refused when the working tree of `top` or of a checked-out submodule is not clean (untracked files included, ignored
+/// files excluded). The comparison is with a fresh index of `HEAD` in `scratch`, so no bit of the index of the user and
+/// no config hides a change.
+fn clean(top: &Path, scratch: &Path) -> Result<(), Stop> {
+    let index = scratch.join("index");
+    let mut repos = vec![top.to_path_buf()];
+    let mut read = 0;
+    while let Some(repo) = repos.pop() {
+        read += 1;
+        if read > REPOS_MAX {
+            return Err(stop("too many submodules to check"));
+        }
+        let _ = std::fs::remove_file(&index);
+        entries(on_index(&repo, &index, &["read-tree", "HEAD"]), "read-tree", &mut |_| Flow::Go)?;
+        let status = on_index(&repo, &index, &["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"]);
+        // One entry is enough: the run stops there.
+        if entries(status, "status", &mut |_| Flow::Stop)? == Streamed::Stopped {
+            return Err(stop("commit your changes first"));
+        }
+        entries(on_index(&repo, &index, &["ls-files", "--stage", "-z"]), "ls-files", &mut |e| {
+            // A submodule that is not checked out has no `.git`.
+            repos.extend(gitlink(e).map(|p| repo.join(p)).filter(|p| p.join(".git").exists()));
+            Flow::Go
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether `commit` is `base` or an ancestor of it.
+fn contained(top: &Path, commit: &str, base: &str) -> Result<bool, Stop> {
+    let out = SystemGit.git(top, &["merge-base", "--is-ancestor", commit, base], Instant::now() + GIT);
+    match out.ok().and_then(|o| o.status.code()) {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(stop("cannot compare the commit with the default branch")),
+    }
+}
+
+/// The signals that stop a run. They are only recorded; the run then stops the runtime and ends.
+#[cfg(unix)]
+mod signals {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static SEEN: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn record(_: libc::c_int) {
+        SEEN.store(true, Ordering::SeqCst);
+    }
+
+    /// Records SIGINT, SIGHUP and SIGTERM. A signal that the caller ignores (`nohup`) stays ignored.
+    pub(super) fn trap() {
+        for sig in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+            // SAFETY: `record` only stores into an atomic, which is async-signal-safe; the structs are zeroed and set.
+            unsafe {
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, std::ptr::null(), &mut old) != 0 || old.sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                let mut act: libc::sigaction = std::mem::zeroed();
+                act.sa_sigaction = record as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                act.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&mut act.sa_mask);
+                libc::sigaction(sig, &act, std::ptr::null_mut());
+            }
+        }
+    }
+
+    pub(super) fn seen() -> bool {
+        SEEN.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(not(unix))]
+mod signals {
+    pub(super) fn trap() {}
+
+    pub(super) fn seen() -> bool {
+        false
+    }
+}
+
+/// Runs `c` to its end; on unix in its own process group, which a recorded signal stops, as does the end of its leader.
+#[cfg(unix)]
+fn run_runtime(mut c: Command) -> Result<ExitStatus, Stop> {
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    let mut child = c.spawn().map_err(|e| stop(format!("cannot start the runtime: {e}")))?;
+    // A `waitid` error means that the kernel reaped the child.
+    while !zygo_config::repo_file::exited_unreaped(&child).unwrap_or(true) {
+        if signals::seen() {
+            zygo_config::repo_file::kill_tree(&mut child);
+            return Err(stop(STOPPED));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    zygo_config::repo_file::kill_group(&child);
+    child.wait().map_err(|e| stop(format!("cannot wait for the runtime: {e}")))
+}
+
+#[cfg(not(unix))]
+fn run_runtime(mut c: Command) -> Result<ExitStatus, Stop> {
+    c.status().map_err(|e| stop(format!("cannot start the runtime: {e}")))
+}
+
+fn lock_file(path: &Path) -> std::io::Result<File> {
+    std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path)
+}
+
+/// The lock of `tree` for the whole run.
+fn lock_tree(verify: &Path, tree: &str) -> Result<FileLock, Stop> {
+    let io = |e: std::io::Error| stop(format!("cannot prepare the run: {e}"));
+    let file = lock_file(&verify.join(format!("{tree}.lock"))).map_err(io)?;
+    FileLock::try_lock(file, Mode::Exclusive).map_err(|e| match e.error {
+        TryLockError::WouldBlock => stop("another zygo verify runs for this commit"),
+        TryLockError::Error(e) => io(e),
+    })
+}
+
+/// The private folder of one run, removed at its drop. The lock in it says that the run lives.
+struct RunDir {
+    // Dropped first: Windows does not remove an open file.
+    _lock: FileLock,
+    dir: tempfile::TempDir,
+}
+
+/// A new [`RunDir`] in `verify`, after the folders that no live run holds are removed (a killed run leaves its raw
+/// logs).
+fn run_dir(verify: &Path) -> std::io::Result<RunDir> {
+    // One run at a time makes or removes folders, so a folder is not removed before its lock is taken.
+    let _all = FileLock::lock(lock_file(&verify.join("runs.lock"))?, Mode::Exclusive)?;
+    for e in std::fs::read_dir(verify)?.flatten() {
+        if !e.file_name().to_string_lossy().starts_with("run-") || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Ok(file) = lock_file(&e.path().join("lock")) else { continue };
+        if let Ok(free) = FileLock::try_lock(file, Mode::Exclusive) {
+            drop(free);
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let dir = tempfile::Builder::new().prefix("run-").tempdir_in(verify)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(dir.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let lock = FileLock::lock(lock_file(&dir.path().join("lock"))?, Mode::Exclusive)?;
+    Ok(RunDir { _lock: lock, dir })
 }
 
 /// The policy in force (VG§6.3); `Ok(None)` when the repository has no policy and no approval.
@@ -103,10 +293,10 @@ fn policy(top: &Path, ws_id: &str, approvals: &Path) -> Result<Option<Policy>, S
     }
 }
 
-/// Python 3.11 or later: `python3`, then `python`, from the absolute `PATH` entries outside the checkout.
-fn find_python(top: &Path) -> Option<PathBuf> {
+/// Python 3.11 or later: `python3`, then `python`, from the absolute entries of `path` outside the checkout.
+pub(super) fn find_python(top: &Path, path: Option<&OsStr>) -> Option<PathBuf> {
     let outside = |d: &PathBuf| d.is_absolute() && !d.canonicalize().unwrap_or_else(|_| d.clone()).starts_with(top);
-    let dirs = std::env::join_paths(std::env::split_paths(&std::env::var_os("PATH")?).filter(outside)).ok()?;
+    let dirs = std::env::join_paths(std::env::split_paths(path?).filter(outside)).ok()?;
     ["python3", "python"].into_iter().filter_map(|n| which::which_in(n, Some(&dirs), top).ok()).find(|p| {
         let mut c = Command::new(p);
         c.args(["-I", "-c", "import sys;sys.exit(0 if sys.version_info>=(3,11) else 1)"]);
@@ -128,6 +318,8 @@ struct Answer {
 
 #[derive(Deserialize)]
 struct AnswerLog {
+    #[serde(rename = "runner")]
+    _runner: String,
     file: String,
 }
 
@@ -247,13 +439,23 @@ fn verify() -> Result<(i32, String), Stop> {
     let Some(in_force) = policy(&co.top, &ws_id, &paths.approvals_file)? else {
         return Ok((0, "no verification policy".into()));
     };
-    // 3. The commit and its tree.
-    let (commit, tree) = clean_head(&co.top)?;
+    // 3. The commit and its tree, the lock of the tree, and a clean working tree.
+    let (commit, tree) = head(&co.top)?;
+    let io = |e: std::io::Error| stop(format!("cannot prepare the run: {e}"));
+    let verify_dir = sd.root.join("verify");
+    std::fs::create_dir_all(&verify_dir).map_err(io)?;
+    let _lock = lock_tree(&verify_dir, &tree)?;
+    signals::trap();
+    // The logs are raw, so the folder is private and is removed with `run`.
+    let run = run_dir(&verify_dir).map_err(io)?;
+    clean(&co.top, run.dir.path())?;
     let base = default_branch_commit(&co.top, &SystemGit).map_err(|why| stop(format!("cannot read the default branch: {}", esc(&why))))?;
+    // With the commit in the default branch no file is changed.
+    let unchanged = contained(&co.top, &commit, &base)?;
     // 4. The runtime, and Python for it.
     let runtime = delivered_runtime(&sd).ok_or_else(|| stop("no loaded plugin holds the ci-verify runtime"))?;
     let act_lite = delivered_act_lite(&sd);
-    let python = find_python(&co.top).ok_or_else(|| stop("Python 3.11 or later not found"))?;
+    let python = find_python(&co.top, std::env::var_os("PATH").as_deref()).ok_or_else(|| stop("Python 3.11 or later not found"))?;
     // A run that is killed must not leave an older pass of this tree.
     let mut record = Record {
         result: Outcome::Unknown,
@@ -270,12 +472,8 @@ fn verify() -> Result<(i32, String), Stop> {
     };
     let write = |r: &Record| verification::write(&sd, r).map_err(|e| stop(format!("cannot write the record: {}", esc(&e.to_string()))));
     write(&record)?;
-    // 5. The run. The logs are raw, so their folder is private and is removed with `run`.
-    let io = |e: std::io::Error| stop(format!("cannot prepare the run: {e}"));
-    let run = tempfile::Builder::new().prefix("run-").tempdir_in(sd.root.join("verify")).map_err(io)?;
-    #[cfg(unix)]
-    std::fs::set_permissions(run.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(io)?;
-    let (log_dir, out) = (run.path().join("logs"), run.path().join("answer.json"));
+    // 5. The run.
+    let (log_dir, out) = (run.dir.path().join("logs"), run.dir.path().join("answer.json"));
     std::fs::create_dir(&log_dir).map_err(io)?;
     let mut c = Command::new(python);
     c.args(["-I", "-B", "-c", BOOT]).arg(&runtime).arg("verify").arg("--repo").arg(&co.top);
@@ -284,7 +482,10 @@ fn verify() -> Result<(i32, String), Stop> {
         c.arg("--act-lite").arg(server);
     }
     c.current_dir(&co.top).stdin(Stdio::null()).stderr(Stdio::null()).stdout(File::create(&out).map_err(io)?);
-    let status = c.status().map_err(|e| stop(format!("cannot start the runtime: {e}")))?;
+    if signals::seen() {
+        return Err(stop(STOPPED));
+    }
+    let status = run_runtime(c)?;
     // 6. The answer. A mismatch makes the result unknown.
     let parsed = answer(&out);
     let mut wrong = match &parsed {
@@ -295,10 +496,14 @@ fn verify() -> Result<(i32, String), Stop> {
         Some(a) if status.code().is_none() || (status.code() == Some(0)) != (a.result == Outcome::Passed) => {
             Some("the exit code of the runtime does not agree with its result")
         }
+        Some(a) if a.result == Outcome::Passed && !a.failed.is_empty() => Some("the runtime result passed with failed tests"),
+        Some(a) if unchanged && a.result == Outcome::Passed && a.selection != Selection::Full => {
+            Some("the commit is in the default branch, so no file is changed; only a full selection can pass")
+        }
         Some(_) => None,
     };
     // 7. Nothing changed during the run.
-    if clean_head(&co.top).ok() != Some((commit, tree)) {
+    if clean(&co.top, run.dir.path()).is_err() || head(&co.top).ok() != Some((commit, tree)) {
         wrong = Some("the checkout changed during the run");
     } else if policy(&co.top, &ws_id, &paths.approvals_file).ok().flatten().is_none_or(|p| p.digest != in_force.digest) {
         wrong = Some("the policy in force changed during the run");
@@ -317,6 +522,9 @@ fn verify() -> Result<(i32, String), Stop> {
         record.failed = Vec::new();
     }
     record.ended_at = now();
+    if signals::seen() {
+        return Err(stop(STOPPED));
+    }
     write(&record)?;
     let reply = json!({"result": record.result, "selection": record.selection, "reason": record.reason,
         "failed": record.failed, "logs": record.logs});
