@@ -379,7 +379,7 @@ roots = ["crates", "tools"]
 targeted = ["cargo", "test", "{target}"]
 full = ["cargo", "test"]
 count_format = "rust"
-test_mapping = { "crates" = ["tests/a.rs", "tests/b.rs"], "tools" = ["tests/t.rs"] }
+test_mapping = { "crates" = ["checks/a.rs", "checks/b.rs"], "tools" = ["checks/t.rs"] }
 [[runners]]
 id = "web"
 roots = ["web"]
@@ -416,7 +416,7 @@ configuration = "default"
 id = "portable"
 targets = ["linux", "windows"]
 configuration = "default"
-scope = ["tests/a.rs"]
+scope = ["checks/a.rs"]
 "##;
 
     fn changes(new: &str) -> Vec<String> {
@@ -435,7 +435,7 @@ scope = ["tests/a.rs"]
         // A new target only adds checks.
         assert_eq!(changes(&format!("{OLD}[[targets]]\nid = \"mac\"\nconfiguration = \"default\"\n")), Vec::<String>::new());
         assert_eq!(edit(r#"checks = ["seam"]"#, r#"checks = ["seam", "more"]"#), Vec::<String>::new());
-        assert_eq!(edit(r#"scope = ["tests/a.rs"]"#, "scope = []"), Vec::<String>::new());
+        assert_eq!(edit(r#"scope = ["checks/a.rs"]"#, "scope = []"), Vec::<String>::new());
     }
 
     #[test]
@@ -486,10 +486,10 @@ scope = ["tests/a.rs"]
 
     #[test]
     fn a_new_or_wider_test_mapping() {
-        assert_eq!(edit(r#"["tests/t.rs"] }"#, r#"["tests/t.rs"], "docs" = ["tests/d.rs"] }"#), ["test_mapping of runner rust: new entry docs"]);
+        assert_eq!(edit(r#"["checks/t.rs"] }"#, r#"["checks/t.rs"], "docs" = ["checks/d.rs"] }"#), ["test_mapping of runner rust: new entry docs"]);
         assert_eq!(
-            edit(r#""tests/b.rs"]"#, r#""tests/b.rs", "tests/c.rs"]"#),
-            [r#"test_mapping of runner rust: crates covers more: "tests/c.rs" added"#]
+            edit(r#""checks/b.rs"]"#, r#""checks/b.rs", "checks/c.rs"]"#),
+            [r#"test_mapping of runner rust: crates covers more: "checks/c.rs" added"#]
         );
         let web = "full = [\"pnpm\", \"test\"]\n";
         assert_eq!(edit(web, &format!("{web}test_mapping = {{ \"web\" = [\"a.js\"] }}\n")), ["test_mapping of runner web: new entry web"]);
@@ -533,8 +533,8 @@ scope = ["tests/a.rs"]
 
     #[test]
     fn a_removed_or_reduced_test_mapping() {
-        assert_eq!(edit(r#", "tools" = ["tests/t.rs"]"#, ""), ["test_mapping of runner rust: removed tools"]);
-        assert_eq!(edit(r#", "tests/b.rs"]"#, "]"), [r#"test_mapping of runner rust: crates covers less: "tests/b.rs" removed"#]);
+        assert_eq!(edit(r#", "tools" = ["checks/t.rs"]"#, ""), ["test_mapping of runner rust: removed tools"]);
+        assert_eq!(edit(r#", "checks/b.rs"]"#, "]"), [r#"test_mapping of runner rust: crates covers less: "checks/b.rs" removed"#]);
     }
 
     #[test]
@@ -552,8 +552,8 @@ scope = ["tests/a.rs"]
             [r#"equivalence group portable has more targets: "mac""#]
         );
         assert_eq!(
-            edit(r#"scope = ["tests/a.rs"]"#, r#"scope = ["tests/a.rs", "tests/b.rs"]"#),
-            [r#"equivalence group portable has more scope: "tests/b.rs""#]
+            edit(r#"scope = ["checks/a.rs"]"#, r#"scope = ["checks/a.rs", "checks/b.rs"]"#),
+            [r#"equivalence group portable has more scope: "checks/b.rs""#]
         );
     }
 
@@ -589,7 +589,7 @@ scope = ["tests/a.rs"]
             assert!(changes(new).iter().any(|c| c == line), "{new}: {:?}", changes(new));
         }
         assert_eq!(
-            edit(r#"test_mapping = { "crates" = ["tests/a.rs", "tests/b.rs"], "tools" = ["tests/t.rs"] }"#, "test_mapping = 1"),
+            edit(r#"test_mapping = { "crates" = ["checks/a.rs", "checks/b.rs"], "tools" = ["checks/t.rs"] }"#, "test_mapping = 1"),
             ["test_mapping of runner rust changed in a form that zygo cannot compare"]
         );
         // The same unknown shape on both sides is no change.
