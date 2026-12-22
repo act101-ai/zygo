@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use zygo::cmd::doctor::verification_lines;
 use zygo_config::repo_def::{approve_policy_in, approved_policy_in, check_default, read_default_policy, DefaultPolicy, SystemGit, Use};
+use zygo_core::session_dir::SessionDir;
 use zygo_work::repo::checkout;
 use zygo_workspace::identity::workspace_id;
 
@@ -154,7 +155,11 @@ impl Fx {
     }
 
     fn doctor(&self) -> Vec<String> {
-        verification_lines(&self.c, &self.approvals(), &self.t.path().join("cache/workspaces"), &SystemGit)
+        self.doctor_in(None, std::env::var_os("PATH").as_deref())
+    }
+
+    fn doctor_in(&self, session: Option<&SessionDir>, path: Option<&std::ffi::OsStr>) -> Vec<String> {
+        verification_lines(&self.c, &self.approvals(), &self.t.path().join("cache/workspaces"), session, path, &SystemGit)
     }
 }
 
@@ -388,6 +393,28 @@ fn doctor_states_of_a_policy_that_is_not_readable_or_gone() {
     f.push(&[]);
     assert_eq!(f.doctor(), [format!("verification: approved ({}), but it is no longer on the default branch", short(&d))]);
     assert!(f.doctor().iter().all(|l| !l.contains("act101")));
+}
+
+#[test] // VG§10.2: the second line, for a real fault of a policy in force
+fn doctor_names_a_missing_runtime_or_python() {
+    let _g = serial();
+    let f = only_policy();
+    let session = SessionDir::new(f.t.path().join("session"));
+    std::fs::create_dir_all(&session.root).unwrap();
+    let none = std::ffi::OsStr::new("");
+    // No policy in force: no second line.
+    assert_eq!(f.doctor_in(Some(&session), Some(none)).len(), 1);
+    f.ok(&["--verification"], "y\n");
+    let approved = format!("verification: approved ({})", short(&f.policy()));
+    const RUNTIME: &str = "verification: no loaded plugin holds the ci-verify runtime";
+    const PYTHON: &str = "verification: Python 3.11 or later not found";
+    assert_eq!(f.doctor_in(None, Some(none)), [approved.as_str(), PYTHON]);
+    assert_eq!(f.doctor_in(Some(&session), None), [approved.as_str(), RUNTIME]);
+    let scripts = session.root.join("plugins/act-lite/skills/ci-verify/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("verification.py"), "").unwrap();
+    assert_eq!(f.doctor_in(Some(&session), Some(none)), [approved.as_str(), PYTHON]);
+    assert_eq!(f.doctor_in(Some(&session), std::env::var_os("PATH").as_deref()), [approved.as_str()]);
 }
 
 #[test] // VG§6.4: each line from the file goes through the character rule of the listing
