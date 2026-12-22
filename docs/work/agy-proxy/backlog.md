@@ -4,3 +4,6 @@
 - `crates/zygo-core/src/client/antigravity.rs:16`: `refuse_below` is `None` while `min_version` is `"1.6.1"`; AP§8.4 notes that an agy version below the minimum stops a launch in proxy mode.
 - `crates/zygo-proxy/tests/genai_route.rs:367`: comment still says `agy` keeps `ClientSpec.dialect = None` until N6 (stale comment after N6).
 - `crates/zygo-launch/src/client/agy/mod.rs:608`: `picked_model` still returns `None`, so a CLI `--model <role>@<provider>` flag is not inspected by `launch_mode::decide`.
+- `crates/zygo-launch/src/launcher.rs:1035`: launch-time `bind_agy_identity` only inspects `--conversation` / `--conversation=`, not `-r` / `--resume` / `--resume=`.
+- `crates/zygo-launch/src/launcher.rs:1320`: `native_resume` for `agy` only inspects `--conversation` / `--conversation=` / `--continue` / `-c`, not `-r` / `--resume` / `--resume=`.
+- `crates/zygo/tests/transport_resume.rs`: `transport_next_start_override` does not clear `ZYGO_AGENT` when running `zygo transport` against a minimal session dir without `view.json`.
