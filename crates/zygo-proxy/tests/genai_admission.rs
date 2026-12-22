@@ -181,3 +181,53 @@ fn prerecorded_proxy_entry_admits_history_on_first_turn_and_ignores_style_only_e
 
     assert_eq!(h.upstream_paths().len(), 2);
 }
+
+#[test]
+fn invalid_new_conversation_requests_do_not_admit_root_cascade_id() {
+    let h = Harness::start(Dialect::Anthropic, agent_agy(), "");
+    let store_dir = tempfile::tempdir().unwrap();
+    h.set_genai_admission(store_dir.path().to_path_buf(), HISTORY_STORE.into());
+
+    // Missing contents -> 400, and ID is NOT admitted.
+    let missing_contents = json!({
+        "labels": {"root_cascade_id": "native-bad"}
+    });
+    let (s, _, b) = h.post(STREAM_PATH, &missing_contents);
+    assert_eq!(s, StatusCode::BAD_REQUEST, "body: {}", String::from_utf8_lossy(&b));
+    let (s, _, b) = h.post(STREAM_PATH, &history_request(Some("native-bad")));
+    assert_forbidden_403(s, &b);
+
+    // Non-array contents -> 400, and ID is NOT admitted.
+    let bad_contents = json!({
+        "contents": "not-an-array",
+        "labels": {"root_cascade_id": "native-bad-nonarray"}
+    });
+    let (s, _, b) = h.post(STREAM_PATH, &bad_contents);
+    assert_eq!(s, StatusCode::BAD_REQUEST, "body: {}", String::from_utf8_lossy(&b));
+    let (s, _, b) = h.post(STREAM_PATH, &history_request(Some("native-bad-nonarray")));
+    assert_forbidden_403(s, &b);
+
+    // Valid user-only contents + cachedContent -> 400, and ID is NOT admitted.
+    let cached = json!({
+        "cachedContent": "cachedContents/abc",
+        "contents": [{"role": "user", "parts": [{"text": "hi"}]}],
+        "labels": {"root_cascade_id": "native-bad-2"}
+    });
+    let (s, _, b) = h.post(STREAM_PATH, &cached);
+    assert_eq!(s, StatusCode::BAD_REQUEST, "body: {}", String::from_utf8_lossy(&b));
+    let (s, _, b) = h.post(STREAM_PATH, &history_request(Some("native-bad-2")));
+    assert_forbidden_403(s, &b);
+
+    // Valid user-only contents + googleSearch -> 501, and ID is NOT admitted.
+    let search = json!({
+        "contents": [{"role": "user", "parts": [{"text": "search"}]}],
+        "tools": [{"googleSearch": {}}],
+        "labels": {"root_cascade_id": "native-bad-3"}
+    });
+    let (s, _, b) = h.post(STREAM_PATH, &search);
+    assert_eq!(s, StatusCode::NOT_IMPLEMENTED, "body: {}", String::from_utf8_lossy(&b));
+    let (s, _, b) = h.post(STREAM_PATH, &history_request(Some("native-bad-3")));
+    assert_forbidden_403(s, &b);
+
+    assert!(h.upstream_paths().is_empty(), "provider must not be reached on invalid or refused requests");
+}

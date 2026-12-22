@@ -157,7 +157,8 @@ impl ResumeTransportStore {
     }
 
     /// Record that `key` belongs to proxy mode with optional `profile` (AP§9.1), preserving existing style, work size,
-    /// and role effort choices. Returns `true` if the store changed; repeats with the same transport and profile are no-ops.
+    /// and role effort choices without advancing `generation` past a launching session's reserved generation. Returns
+    /// `true` if the store changed; repeats with the same transport and profile are no-ops.
     pub fn record_proxy_mode(&self, key: &Key, profile: Option<String>) -> io::Result<bool> {
         self.locked(|entries| {
             if let Some(entry) = entries.iter().find(|e| &e.key == key)
@@ -166,13 +167,11 @@ impl ResumeTransportStore {
             {
                 return Ok((false, false));
             }
-            let generation = next_generation(&self.dir, entries)?;
             if let Some(entry) = entries.iter_mut().find(|e| &e.key == key) {
                 entry.transport = Some(Transport::Proxy);
                 if profile.is_some() {
                     entry.profile = profile;
                 }
-                entry.generation = generation;
             } else {
                 entries.push(Entry {
                     key: key.clone(),
@@ -181,7 +180,9 @@ impl ResumeTransportStore {
                     style: None,
                     work_size: None,
                     role_effort: BTreeMap::new(),
-                    generation,
+                    // 0 is strictly less than every generation returned by `reserve_generation()` (>= 1),
+                    // so the launching session's exit-time `save_choices_preserving_transport` still applies.
+                    generation: 0,
                 });
             }
             Ok((true, true))
@@ -450,7 +451,7 @@ mod tests {
         assert!(store.has_transport("agy", "/home/u/.gemini/antigravity-cli", Transport::Proxy).unwrap());
         assert!(!store.has_transport("agy", "/home/u/.gemini/antigravity-cli", Transport::LocalOnly).unwrap());
 
-        // Recording proxy mode with profile writes transport + profile and bumps generation.
+        // Recording proxy mode with profile writes transport + profile without bumping generation.
         assert!(store.record_proxy_mode(&key, Some("work".into())).unwrap());
         assert_eq!(store.get(&key).unwrap(), Some(Transport::Proxy));
         assert_eq!(store.get_profile(&key).unwrap().as_deref(), Some("work"));
@@ -499,5 +500,34 @@ mod tests {
         assert_eq!(store.get(&style_only_key).unwrap(), Some(Transport::Proxy));
         assert_eq!(store.get_profile(&style_only_key).unwrap().as_deref(), Some("work"));
         assert_eq!(store.get_style(&style_only_key).unwrap().as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn record_proxy_mode_does_not_drop_exit_time_session_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ResumeTransportStore::new(dir.path().to_path_buf());
+        let key = Key::new("agy", "/home/u/.gemini/antigravity-cli", "44444444-4444-4444-8444-444444444444").unwrap();
+        let effort = BTreeMap::from([("code".into(), RoleEffort::High)]);
+
+        // Fresh conversation: launcher reserves generation G, hook records proxy mode mid-session, launcher exits with G.
+        let g = store.reserve_generation().unwrap();
+        assert!(store.record_proxy_mode(&key, Some("work".into())).unwrap());
+        store.save_choices_preserving_transport(&key, Some("concise".into()), effort.clone(), Some("small".into()), g).unwrap();
+        assert_eq!(store.get(&key).unwrap(), Some(Transport::Proxy));
+        assert_eq!(store.get_profile(&key).unwrap().as_deref(), Some("work"));
+        assert_eq!(store.get_style(&key).unwrap().as_deref(), Some("concise"));
+        assert_eq!(store.get_work_size(&key).unwrap().as_deref(), Some("small"));
+        assert_eq!(store.get_role_effort(&key).unwrap(), effort);
+
+        // Resumed conversation with another profile: launcher reserves G2 > G, hook switches profile, launcher exits with G2.
+        let g2 = store.reserve_generation().unwrap();
+        let effort2 = BTreeMap::from([("lead".into(), RoleEffort::Low)]);
+        assert!(store.record_proxy_mode(&key, Some("other".into())).unwrap());
+        store.save_choices_preserving_transport(&key, Some("brief".into()), effort2.clone(), Some("large".into()), g2).unwrap();
+        assert_eq!(store.get(&key).unwrap(), Some(Transport::Proxy));
+        assert_eq!(store.get_profile(&key).unwrap().as_deref(), Some("other"));
+        assert_eq!(store.get_style(&key).unwrap().as_deref(), Some("brief"));
+        assert_eq!(store.get_work_size(&key).unwrap().as_deref(), Some("large"));
+        assert_eq!(store.get_role_effort(&key).unwrap(), effort2);
     }
 }

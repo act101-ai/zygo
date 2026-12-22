@@ -427,6 +427,30 @@ fn bad_function_response_and_cached_content_return_gemini_400() {
     let (s, _, b) = h.post("genai/v1beta/models/lead:streamGenerateContent?alt=sse", &cached);
     assert_gemini_error(s, &b, 400, "INVALID_ARGUMENT");
 
+    let unanswered = json!({
+        "labels": {"root_cascade_id": "conv-bad"},
+        "contents": [
+            {"role": "user", "parts": [{"text": "check two files"}]},
+            {
+                "role": "model",
+                "parts": [
+                    {"functionCall": {"name": "read_file", "args": {"Path": "/a"}}},
+                    {"functionCall": {"name": "read_file", "args": {"Path": "/b"}}}
+                ]
+            },
+            {
+                "role": "user",
+                "parts": [
+                    {"functionResponse": {"name": "read_file", "response": {"output": "A"}}}
+                ]
+            },
+            {"role": "model", "parts": [{"text": "skipping second result"}]},
+            {"role": "user", "parts": [{"text": "continue"}]}
+        ]
+    });
+    let (s, _, b) = h.post("genai/v1beta/models/lead:streamGenerateContent?alt=sse", &unanswered);
+    assert_gemini_error(s, &b, 400, "INVALID_ARGUMENT");
+
     assert!(h.upstream_paths().is_empty());
 }
 

@@ -1523,3 +1523,80 @@ overrides = { lead = "mock-lead" }"#,
     assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_FLASH").map(String::as_str), Some("lead"));
     assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_TIER_PRO").map(String::as_str), Some("lead"));
 }
+
+#[test]
+fn agy_resume_last_wins_attached_short_and_value_flag_skipping() {
+    use zygo_core::resume_transport::{normalize_store_path, Key, ResumeTransportStore};
+
+    let config = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }"#,
+    );
+    let proxy_id = "11111111-1111-4111-8111-111111111111";
+    let native_id = "22222222-2222-4222-8222-222222222222";
+
+    let seed_proxy = |rig: &harness::Rig, id: &str| {
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.user.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, id).unwrap();
+        store.record_proxy_mode(&key, Some("work".into())).unwrap();
+    };
+
+    // Last resume flag wins: proxy_id followed by native_id is refused in proxy mode.
+    for args in [
+        vec!["--conversation", proxy_id, "--conversation", native_id],
+        vec!["--conversation", proxy_id, "-r22222222-2222-4222-8222-222222222222"],
+        vec!["--conversation", proxy_id, "-r=22222222-2222-4222-8222-222222222222"],
+        vec!["--conversation", proxy_id, "--continue"],
+        vec!["--conversation", proxy_id, "-c"],
+        vec!["--conversation", proxy_id, "-r="],
+        vec!["--conversation", proxy_id, "--conversation"],
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id);
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
+        assert!(!run.outcome.spawned, "args={args:?}");
+    }
+
+    // Last resume flag wins: native_id or --continue followed by attached -r<proxy_id> or -r=<proxy_id> succeeds in proxy mode.
+    for args in [
+        vec!["--conversation", native_id, "-r11111111-1111-4111-8111-111111111111"],
+        vec!["--continue", "-r=11111111-1111-4111-8111-111111111111"],
+        vec!["-c", "--conversation", proxy_id],
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id);
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 0, "args={args:?}: {}", run.stderr);
+        assert!(run.outcome.spawned, "args={args:?}");
+    }
+
+    // Values of value-taking flags must not be misread as --continue, -c, --server, or --model.
+    for args in [vec!["--prompt", "--continue"], vec!["--prompt", "-c"], vec!["--prompt", "--server"], vec!["--prompt", "--model"]] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 0, "args={args:?}: {}", run.stderr);
+        assert!(run.outcome.spawned, "args={args:?}");
+        // In particular, `--prompt --model` must still inject `--model <main_role>`.
+        if args == ["--prompt", "--model"] {
+            assert!(run.cap.argv.windows(2).any(|w| w == ["--model", "lead"]), "missing injected --model lead: {:?}", run.cap.argv);
+            assert!(run.cap.argv.windows(2).any(|w| w == ["--prompt", "--model"]), "{:?}", run.cap.argv);
+        }
+    }
+}

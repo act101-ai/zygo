@@ -490,6 +490,11 @@ async fn run(
             .map(|p| Target { provider: p.name.clone(), upstream_model: p.upstream_model.clone() })
             .unwrap_or_else(|| Target { provider: String::new(), upstream_model: pre.model.clone() });
         let (mut msg_body, adj) = genai_client::request(&body, &model_name, &target, model_facts)?;
+        if !genai_has_model_turn(&body)
+            && let Some(root_id) = genai_root_cascade_id(&body)
+        {
+            s.admit_genai_conversation(root_id.to_ascii_lowercase());
+        }
         if !stream {
             msg_body["stream"] = Value::Bool(false);
         }

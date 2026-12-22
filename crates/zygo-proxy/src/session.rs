@@ -563,14 +563,11 @@ impl SessionState {
         *lock(&self.genai_admission) = Some((resume_store_dir, history_store));
     }
 
-    /// In-memory half of AP§9.3 genai conversation admission check.
-    /// Returns `Some(true)` if admitted, `Some(false)` if refused (no `root_cascade_id`), or `None` if the caller
-    /// must check the persisted `ResumeTransportStore` (returned as `Err((dir, history_store, key_id))`).
+    /// In-memory half of AP§9.3 genai conversation admission check (read-only; never admits).
+    /// Returns `Ok(true)` if admitted, `Ok(false)` if refused (no `root_cascade_id`), or `Err((dir, history_store, key_id))`
+    /// if the caller must check the persisted `ResumeTransportStore`.
     pub(crate) fn check_genai_admission_memory(&self, root_id: Option<&str>, has_model_turn: bool) -> Result<bool, (PathBuf, String, String)> {
         if !has_model_turn {
-            if let Some(id) = root_id {
-                lock(&self.live).admitted_conversations.insert(id.to_ascii_lowercase());
-            }
             return Ok(true);
         }
         let Some(id) = root_id else {

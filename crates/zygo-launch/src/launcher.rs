@@ -958,6 +958,9 @@ impl Launcher {
         if let Some(w) = grant.as_ref().and_then(|g| g.profile_warning.as_ref()) {
             if agy_proxy {
                 out.line(&format!("zygo: {}; agy was not started", zygo_plugins::check::esc(w)));
+                if let End::Local { proxy, .. } = end {
+                    proxy.shutdown();
+                }
                 return signals::or_stopped(2);
             }
             out.line(&format!("zygo: {}; launching without the profile", zygo_plugins::check::esc(w)));

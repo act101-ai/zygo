@@ -115,6 +115,9 @@ fn convert_contents(v: Option<&Value>, t: &Target) -> Result<Vec<Value>, ZygoErr
             None => return Err(bad("contents: missing role")),
         };
         if role == "assistant" {
+            if response_cursor < last_model_calls.len() {
+                return Err(bad("functionCall missing matching functionResponse"));
+            }
             last_model_calls.clear();
             response_cursor = 0;
         }
