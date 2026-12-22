@@ -115,8 +115,8 @@ fn read_policy(top: &Path, git: &dyn GitRunner, commit: &str, d: Instant) -> Res
     let Ok(text) = std::str::from_utf8(&bytes) else { return Err(invalid(" is not UTF-8")) };
     // R-C7: the message and the position only, never the source line.
     let table = text.parse::<Table>().map_err(|e| invalid(&format!(": {}", crate::repo_file::syntax_error(text, e.message(), e.span()))))?;
-    if table.get("meta").and_then(|m| m.get("schema_version")).and_then(Value::as_integer) != Some(1) {
-        return Err(invalid(": [meta] schema_version must be the integer 1"));
+    if table.get("meta").and_then(|m| m.get("schema")).and_then(Value::as_integer) != Some(1) {
+        return Err(invalid(": [meta] schema must be the integer 1"));
     }
     let digest = hex::encode(Sha256::digest(&bytes));
     Ok(Some(Policy { bytes, digest, commit: commit.to_string() }))

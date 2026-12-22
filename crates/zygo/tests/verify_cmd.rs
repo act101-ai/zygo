@@ -65,7 +65,7 @@ sys.stdout.write(ctl["raw"] if "raw" in ctl else json.dumps(out))
 sys.exit(ctl.get("exit", 0))
 "#;
 
-const POLICY: &str = "[meta]\nschema_version = 1\n";
+const POLICY: &str = "[meta]\nschema = 1\n";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")

@@ -16,7 +16,7 @@ use zygo_usage::{Filter, Store, WorkUnitRow};
 use zygo_work::verification::{write, Outcome, Record};
 
 const UNIT: &str = "beads:bd-1";
-const POLICY: &str = "[meta]\nschema_version = 1\n";
+const POLICY: &str = "[meta]\nschema = 1\n";
 /// `dispositions` is off, so only the guard under test reports.
 const OFF: &str = "[guards]\ndispositions = \"monitor\"\n";
 

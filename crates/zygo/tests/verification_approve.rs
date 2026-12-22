@@ -15,9 +15,8 @@ use zygo_workspace::identity::workspace_id;
 const WS: &str = ".zygo/workspace.toml";
 const POLICY: &str = ".zygo/verification.toml";
 const MIN: &str = "version = 1\n";
-const A: &str =
-    "[meta]\nschema_version = 1\nadr = \"docs/adr/0001.md\"\n[[runners]]\nid = \"rust\"\nroots = [\"crates\"]\nfull_cmd = \"cargo test\"\n";
-const B: &str = "[meta]\nschema_version = 1\nadr = \"docs/adr/0001.md\"\n[[runners]]\nid = \"rust\"\nroots = [\"crates\"]\nfull_cmd = \"true\"\n";
+const A: &str = "[meta]\nschema = 1\nadr = \"docs/adr/0001.md\"\n[[runners]]\nid = \"rust\"\nroots = [\"crates\"]\nfull = [\"cargo\", \"test\"]\n";
+const B: &str = "[meta]\nschema = 1\nadr = \"docs/adr/0001.md\"\n[[runners]]\nid = \"rust\"\nroots = [\"crates\"]\nfull = [\"true\"]\n";
 const LAST: &str = "this list can be incomplete; read the difference";
 const Q_WS: &str = "approve these workspace files? [y/N] ";
 const Q_POLICY: &str = "approve this verification policy? [y/N] ";
@@ -220,7 +219,7 @@ fn listing_of_the_first_approval_and_no_question_when_approved() {
     let head =
         format!("ref: refs/remotes/origin/main\ncommit: {}\ndigest: {d}\n.zygo/verification.toml ({} bytes):\n    [meta]\n", f.head(), A.len());
     assert!(err.starts_with("folder: ") && err.contains(&head), "{err}");
-    assert!(err.ends_with(&format!("    full_cmd = \"cargo test\"\ndecision record: docs/adr/0001.md\n{Q_POLICY}")), "{err}");
+    assert!(err.ends_with(&format!("    full = [\"cargo\", \"test\"]\ndecision record: docs/adr/0001.md\n{Q_POLICY}")), "{err}");
     assert!(!err.contains(LAST), "no policy in force, no list: {err}");
     assert_eq!(out, format!("approved verification policy {d}\n"));
     for args in [&[][..], &["--verification"], &["--yes"], &["--verification", "--yes"]] {
@@ -308,9 +307,9 @@ fn neither_kind_and_no_policy() {
 #[test] // an invalid file of one kind does not stop the approval of the other kind, and it is shown
 fn an_invalid_kind_is_shown_and_the_other_is_approved() {
     let _g = serial();
-    let f = fx(&[(WS, MIN.as_bytes()), (POLICY, b"[meta]\nschema_version = 2\n")]);
+    let f = fx(&[(WS, MIN.as_bytes()), (POLICY, b"[meta]\nschema = 2\n")]);
     let (out, err) = f.ok(&["--yes"], "");
-    let line = "zygo: this repository's verification policy (refs/remotes/origin/main) is invalid (.zygo/verification.toml: [meta] schema_version must be the integer 1); nothing approved from it\n";
+    let line = "zygo: this repository's verification policy (refs/remotes/origin/main) is invalid (.zygo/verification.toml: [meta] schema must be the integer 1); nothing approved from it\n";
     assert!(err == line && out.contains("approved "), "{out}{err}");
     assert!(f.workspace_stored());
 
@@ -348,9 +347,9 @@ fn a_new_policy_waits_and_a_true_command_is_listed() {
     // Item 5.
     let (_, err) = f.ok(&["--verification"], "n\n");
     let list =
-        format!("changes that make the gate weaker:\n  changed test command of runner rust (full_cmd): \"cargo test\" -> \"true\"\n  {LAST}\n");
+        format!("changes that make the gate weaker:\n  changed test command of runner rust (full): [\"cargo\", \"test\"] -> [\"true\"]\n  {LAST}\n");
     let diff = format!(
-        "difference from the approved policy ({}):\n    - full_cmd = \"cargo test\"\n    + full_cmd = \"true\"\n.zygo/verification.toml (",
+        "difference from the approved policy ({}):\n    - full = [\"cargo\", \"test\"]\n    + full = [\"true\"]\n.zygo/verification.toml (",
         short(&a)
     );
     assert!(err.contains(&format!("{list}{diff}")), "{err}");
@@ -420,7 +419,7 @@ fn doctor_names_a_missing_runtime_or_python() {
 #[test] // VG§6.4: each line from the file goes through the character rule of the listing
 fn special_characters_of_the_policy_are_escaped() {
     let _g = serial();
-    let evil = "[meta]\nschema_version = 1\nadr = \"a\\u001b[2J\"\n[[runners]]\nid = \"r\\u202e\"\nfull_cmd = \"x\\ny\" # \t\u{202e}\u{e9}\n";
+    let evil = "[meta]\nschema = 1\nadr = \"a\\u001b[2J\"\n[[runners]]\nid = \"r\\u202e\"\nfull_cmd = \"x\\ny\" # \t\u{202e}\u{e9}\n";
     let f = only_policy();
     f.ok(&["--verification", "--yes"], "");
     f.push(&[(POLICY, evil.as_bytes())]);

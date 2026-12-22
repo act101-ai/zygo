@@ -125,18 +125,20 @@ Find the entry by its `digest`: `zygo doctor` in the repository shows its first 
 
 ## `.zygo/verification.toml`
 
-This file is the verification policy: it maps files to test commands. zygo reads it from the default branch, as it reads the other files. It must be a regular file of at most 64 KiB, valid TOML, with `schema_version = 1` in `[meta]`.
+This file is the verification policy: it maps files to test commands. zygo reads it from the default branch, as it reads the other files. It must be a regular file of at most 64 KiB, valid TOML, with `schema = 1` in `[meta]`.
 
 ```toml
 [meta]
-schema_version = 1
+schema = 1
 adr = "docs/adr/0001-verification-topology.md"
 
 [[runners]]
 id = "rust"
 roots = ["crates"]
-full_cmd = "cargo test --workspace"
+full = ["cargo", "test", "--workspace"]
 ```
+
+This is a part of a policy only. The runtime of the skill `ci-verify` owns the format and needs more tables. zygo checks only that the file is TOML and that `schema` is `1`.
 
 The policy has its own approval. A change to it does not change the digest of the workspace files.
 

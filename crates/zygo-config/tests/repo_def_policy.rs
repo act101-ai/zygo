@@ -14,8 +14,8 @@ use zygo_config::repo_def::{
 const MAIN: &str = "refs/remotes/origin/main";
 const ID: &str = "3f9a1c0d5e7b2a46";
 const ID2: &str = "0123456789abcdef";
-const A: &[u8] = b"[meta]\nschema_version = 1\n# A\n";
-const B: &[u8] = b"[meta]\nschema_version = 1\n# B\n";
+const A: &[u8] = b"[meta]\nschema = 1\n# A\n";
+const B: &[u8] = b"[meta]\nschema = 1\n# B\n";
 const WS: &[u8] = b"version = 1\n";
 
 /// `git -C <dir> <args>` with no user or system config, no signing and a fixed identity; returns stdout trimmed.
@@ -175,16 +175,16 @@ fn a_dot_zygo_file_on_the_default_branch_is_absent() {
 }
 
 #[test]
-fn schema_version_must_be_the_integer_one() {
-    for text in ["", "[meta]\n", "schema_version = 1\n", "meta = 1\n", "[meta]\nschema_version = 2\n", "[meta]\nschema_version = \"1\"\n"] {
+fn schema_must_be_the_integer_one() {
+    for text in ["", "[meta]\n", "schema = 1\n", "meta = 1\n", "[meta]\nschema_version = 1\n", "[meta]\nschema = 2\n", "[meta]\nschema = \"1\"\n"] {
         let f = Fx::new(&[(POLICY_PATH, text.as_bytes())]);
-        assert_eq!(why(f.read()), ".zygo/verification.toml: [meta] schema_version must be the integer 1", "{text:?}");
+        assert_eq!(why(f.read()), ".zygo/verification.toml: [meta] schema must be the integer 1", "{text:?}");
     }
 }
 
 #[test]
 fn a_toml_error_gives_position_and_message_but_no_source_line() {
-    let f = Fx::new(&[(POLICY_PATH, b"[meta]\nschema_version = 1\nsecretword = = 3\n")]);
+    let f = Fx::new(&[(POLICY_PATH, b"[meta]\nschema = 1\nsecretword = = 3\n")]);
     let w = why(f.read());
     assert!(w.starts_with(".zygo/verification.toml: TOML parse error at line 3, column "), "{w}");
     assert!(!w.contains("secretword") && !w.contains('\n'), "{w}");
