@@ -1,0 +1,6 @@
+# Decisions
+
+| ID | Date | Decision | By | Reason | State |
+|----|------|----------|----|--------|-------|
+| D1 | 2026-12-22 | The design and the graph as pushed | author | — | proposed |
+| D2 | 2026-12-22 | zygo agy starts by default with no proxy and Gemini models; with an explicit auth profile it uses that profile with the proxy. | operator | zygo has no agy login that keeps it inside the terms. | approved 2026-12-22 "yes. i want zygo agy to default to no proxy, gemini models. if used with an auth profile it uses that profile with proxy. since we have no agy auth that keeps us on the right side of terms." |
