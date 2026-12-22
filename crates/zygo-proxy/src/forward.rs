@@ -425,12 +425,16 @@ async fn run(
     let body: Value = serde_json::from_slice(&raw).map_err(|_| ZygoError::bad_request("invalid JSON body"))?;
     let cfg_now = app.served().cfg.clone();
     let mut initial_adjustments = Vec::new();
+    let mut genai_include_thoughts = false;
     let (body, changed) = if let Some(model_name) = genai_model {
         let wanted = format!("models/{model_name}");
         let listed = models::list_genai(s, &cfg_now)["models"].as_array().is_some_and(|ms| ms.iter().any(|m| m["name"].as_str() == Some(&wanted)));
         if !listed {
             return Err(ZygoError::new(StatusCode::BAD_REQUEST, "zygo_unknown_model", "unknown model name"));
         }
+        genai_include_thoughts =
+            body.get("generationConfig").and_then(|g| g.get("thinkingConfig")).and_then(|tc| tc.get("includeThoughts")).and_then(Value::as_bool)
+                == Some(true);
         let pre = resolve::resolve(&model_name, Dialect::Anthropic, s, &cfg_now)?;
         let model_facts = cfg_now.config.catalog.get(&pre.model).and_then(|m| m.facts.as_ref());
         let target = pre
@@ -852,7 +856,8 @@ async fn run(
     let encode = if genai && status.is_success() {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
         headers.remove(CONTENT_LENGTH);
-        Some(Encode::Genai(Box::new(genai_client::Encoder::new())))
+        let enc = genai_client::Encoder::new().with_target(Target::of(c)).with_include_thoughts(genai_include_thoughts);
+        Some(Encode::Genai(Box::new(enc)))
     } else if ctx.dialect == Dialect::Openai && translated && status.is_success() {
         let t = Target::of(c);
         let calls = calls.unwrap_or_default();
