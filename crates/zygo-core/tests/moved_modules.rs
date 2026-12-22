@@ -304,6 +304,7 @@ fn the_workspace_manifest_declares_its_contributions_and_the_d45_rights() {
         (Contribution::Verb, "workspace"),
         (Contribution::DoctorCheck, "tmux"),
         (Contribution::DoctorCheck, "workspace-files"),
+        (Contribution::DoctorCheck, "verification"),
         (Contribution::DoctorCheck, "mail-twin"),
         (Contribution::ConfigCheck, "limits-members"),
         (Contribution::ConfigCheck, "mail"),

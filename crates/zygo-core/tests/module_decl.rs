@@ -186,6 +186,7 @@ fn decl_order_doctor_holds_each_declared_doctor_check_once() {
             "preview",
             "repo-policy",
             "workspace-files",
+            "verification",
             "mail-twin",
             "update",
         ],
@@ -270,12 +271,12 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
     for (kind, list) in [(Contribution::DoctorCheck, order::DOCTOR), (Contribution::ConfigCheck, order::CONFIG)] {
         for name in list {
             // FM§6.1: the doctor checks `icons`, `preview` and the config check `statusline` are of the module `statusline`;
-            // the doctor checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`,
+            // the doctor checks `tmux`, `workspace-files`, `verification`, `mail-twin` and the config checks `limits-members`, `mail`,
             // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); PH-23: the module `workspace` moved into the plugin
             // `zygo-workspace` (`PLUGIN_DECLS`): no module owns its checks, and `gate_of` gives `base`.
             let id = match (kind, *name) {
                 (Contribution::DoctorCheck, "icons" | "preview") | (Contribution::ConfigCheck, "statusline") => "statusline",
-                (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
+                (Contribution::DoctorCheck, "tmux" | "workspace-files" | "verification" | "mail-twin")
                 | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
                 _ => "base",
             };

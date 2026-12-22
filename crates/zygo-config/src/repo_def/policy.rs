@@ -84,8 +84,9 @@ impl From<ListFail> for Fault {
 fn read_policy(top: &Path, git: &dyn GitRunner, commit: &str, d: Instant) -> Result<Option<Policy>, Fault> {
     let invalid = |what: &str| Fault::Invalid(format!("{POLICY_PATH}{what}"));
     let Some(zygo) = list(top, git, commit, ".zygo", None, b"", d)?.pop() else { return Ok(None) };
+    // VG-G7: a `.zygo` that is not a folder holds no policy.
     if !zygo.tree() {
-        return Err(Fault::Invalid(".zygo is not a directory".into()));
+        return Ok(None);
     }
     let Some(e) = list(top, git, commit, POLICY_PATH, Some(&zygo.oid), b".zygo/", d)?.pop() else { return Ok(None) };
     if !e.regular() {

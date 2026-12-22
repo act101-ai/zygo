@@ -64,6 +64,7 @@ pub const DOCTOR: &[&str] = &[
     "preview",
     "repo-policy",
     "workspace-files",
+    "verification",
     "mail-twin",
     "update",
 ];

@@ -345,7 +345,7 @@ fn module_workspace_owns_its_row() {
         (Contribution::Verb, &["down", "ls", "workspace"]),
         (Contribution::Segment, &[]),
         (Contribution::Sentence, &[]),
-        (Contribution::DoctorCheck, &["tmux", "workspace-files", "mail-twin"]),
+        (Contribution::DoctorCheck, &["tmux", "workspace-files", "verification", "mail-twin"]),
         (Contribution::ConfigCheck, &["limits-members", "mail", "loadouts"]),
         (Contribution::Guard, &[]),
         (Contribution::Metric, &[]),

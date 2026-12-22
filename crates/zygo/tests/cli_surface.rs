@@ -177,7 +177,7 @@ fn verbs_match_spec() {
         ("learn", "[capture [on|off|reset]|clear]"),
         ("down", "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]"),
         ("ls", ""),
-        ("workspace", "[approve [--yes] [--digest <hex>]]"),
+        ("workspace", "[approve [--verification] [--yes] [--digest <hex>]]"),
         ("decision", "ls|show|deps|check …"),
         ("mail", "send|read|ls …"),
         ("work-size", "[<id>|none|--json]"),

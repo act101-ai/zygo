@@ -24,7 +24,7 @@ const MIN: &str = "version = 1\n";
 const NEXT: &str = "to start it: zygo up (a workspace that exists already: zygo down, then zygo up --reset)";
 const REFUSED: &str = "zygo: approval is not available inside an agent session; run it in your own shell: zygo workspace approve";
 const SLASH: &str = "run in your shell: zygo workspace approve";
-const USAGE: &str = "zygo workspace: usage: workspace approve [--yes] [--digest <hex>]";
+const USAGE: &str = "zygo workspace: usage: workspace approve [--verification] [--yes] [--digest <hex>]";
 
 static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn serial() -> std::sync::MutexGuard<'static, ()> {

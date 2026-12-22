@@ -167,6 +167,13 @@ fn no_policy_is_absent_and_a_git_failure_is_unread() {
     assert!(matches!(read_default_policy(&f.r, &Fails), DefaultPolicy::Unread { why } if why == "git symbolic-ref: tool not found"));
 }
 
+/// VG-G7: a `.zygo` that is not a folder holds no policy.
+#[test]
+fn a_dot_zygo_file_on_the_default_branch_is_absent() {
+    let f = Fx::new(&[(".zygo", b"x")]);
+    assert_eq!(f.read(), DefaultPolicy::Absent { full_ref: Some("refs/heads/main".into()) });
+}
+
 #[test]
 fn schema_version_must_be_the_integer_one() {
     for text in ["", "[meta]\n", "schema_version = 1\n", "meta = 1\n", "[meta]\nschema_version = 2\n", "[meta]\nschema_version = \"1\"\n"] {
