@@ -848,3 +848,98 @@ fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
     assert_eq!(missing.lines.len(), 1);
     assert!(missing.lines[0].contains("not delivered"), "{:?}", missing.lines);
 }
+
+#[test]
+fn agy_launch_default_profile_starts_native_with_no_profile_line() {
+    for (config, flag) in [
+        ("[user]\ndefault_profile = \"work\"\n[profile.work]\nprompt = \"w\"\n", None),
+        ("[user]\ndefault_profile = \"work\"\n[profile.work]\ntransport = \"proxy\"\n", None),
+        ("[user]\ndefault_profile = \"work\"\n[profile.work]\ntransport = \"proxy\"\n", Some("none")),
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = flag.map(str::to_owned);
+        });
+        assert_eq!(run.code, 0, "config={config:?} flag={flag:?} stderr={}", run.stderr);
+        assert!(run.outcome.spawned, "config={config:?} flag={flag:?}");
+        assert!(!run.stderr.to_ascii_lowercase().contains("profile"), "unexpected profile line: {}", run.stderr);
+        assert!(!run.cap.env.contains_key("ZYGO_URL"));
+        assert!(!run.cap.env.contains_key("ANTHROPIC_BASE_URL"));
+        assert!(!run.cap.env.keys().any(|k| k.starts_with("AGY_LLM_GATEWAY_")));
+    }
+}
+
+#[test]
+fn agy_launch_removes_inherited_zygo_gateway_family_and_logs_names() {
+    for headers in [r#"{"X-Zygo-Session":"01OLD","X-Other":"v"}"#, "X-Other: v\nx-zygo-session: 01OLD"] {
+        let rig = harness::rig();
+        let run = recording_launch(&rig, |opts| {
+            opts.env.0.extend([
+                ("AGY_OTHER".into(), "keep".into()),
+                ("AGY_LLM_GATEWAY_URL".into(), "http://127.0.0.1:9999/genai".into()),
+                ("AGY_LLM_GATEWAY_API_KEY".into(), "old-token".into()),
+                ("AGY_LLM_GATEWAY_HEADERS".into(), headers.into()),
+                ("AGY_LLM_GATEWAY_MODELS".into(), "lead".into()),
+                ("AGY_LLM_GATEWAY_TIER_FLASH".into(), "code".into()),
+            ]);
+        });
+        assert_eq!(run.code, 0, "headers={headers:?} stderr={}", run.stderr);
+        assert!(run.outcome.spawned);
+        assert_eq!(run.cap.env.get("AGY_OTHER").map(String::as_str), Some("keep"));
+        assert!(
+            !run.cap.env.keys().any(|k| k.starts_with("AGY_LLM_GATEWAY_")),
+            "headers={headers:?} kept gateway vars: {:?}",
+            run.cap.env.keys().filter(|k| k.starts_with("AGY_LLM_GATEWAY_")).collect::<Vec<_>>()
+        );
+        let removed_line = run
+            .cap
+            .session
+            .get("session.log")
+            .and_then(|log| log.lines().find(|l| l.starts_with("env: removed ")))
+            .expect("session.log must record removed env names");
+        for name in
+            ["AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_HEADERS", "AGY_LLM_GATEWAY_MODELS", "AGY_LLM_GATEWAY_TIER_FLASH", "AGY_LLM_GATEWAY_URL"]
+        {
+            assert!(removed_line.contains(name), "missing {name} in {removed_line:?}");
+        }
+    }
+}
+
+#[test]
+fn agy_launch_keeps_inherited_foreign_gateway_family() {
+    let rig = harness::rig();
+    let run = recording_launch(&rig, |opts| {
+        opts.env.0.extend([
+            ("AGY_LLM_GATEWAY_URL".into(), "https://gateway.example.invalid".into()),
+            ("AGY_LLM_GATEWAY_API_KEY".into(), "user-key".into()),
+            ("AGY_LLM_GATEWAY_HEADERS".into(), r#"{"X-Corp-Tenant":"acme"}"#.into()),
+        ]);
+    });
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.outcome.spawned);
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_URL").map(String::as_str), Some("https://gateway.example.invalid"));
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_API_KEY").map(String::as_str), Some("user-key"));
+    assert_eq!(run.cap.env.get("AGY_LLM_GATEWAY_HEADERS").map(String::as_str), Some(r#"{"X-Corp-Tenant":"acme"}"#));
+    assert!(!run.cap.session.get("session.log").is_some_and(|log| log.contains("AGY_LLM_GATEWAY_")));
+}
+
+#[test]
+fn agy_launch_explicit_profile_still_stops_launch() {
+    for (config, profile) in [
+        ("[profile.work]\nprompt = \"w\"\n", "work"),
+        ("[profile.work]\ntransport = \"local-only\"\n", "work"),
+        ("[profile.work]\ntransport = \"proxy\"\n", "work"),
+        ("", "missing"),
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some(profile.into());
+        });
+        assert_eq!(run.code, 2, "config={config:?} profile={profile:?} stderr={}", run.stderr);
+        assert!(!run.outcome.spawned, "config={config:?} profile={profile:?}");
+        assert!(run.cap.argv.is_empty(), "config={config:?} profile={profile:?}");
+        assert!(!run.stderr.contains("profile validation unavailable"), "{}", run.stderr);
+    }
+}

@@ -25,6 +25,9 @@ const PREFIXES: [&str; 3] = ["ANTHROPIC_", "OPENAI_", "OPENROUTER_"];
 const EXACT: [&str; 2] = ["ZYGO_TEAM_TOKEN", crate::restore::RESTORE_OF_ENV];
 /// Set by a member launch (§8.4 "Set"); removed from every other child (workspaces design AU58).
 const MEMBER: [&str; 2] = ["ZYGO_WORKSPACE", "ZYGO_PANE"];
+const AGY_GATEWAY_PREFIX: &str = "AGY_LLM_GATEWAY_";
+const AGY_GATEWAY_HEADERS: &str = "AGY_LLM_GATEWAY_HEADERS";
+const ZYGO_SESSION_HEADER: &str = "x-zygo-session";
 
 fn same(name: &OsStr, other: &str, fold: bool) -> bool {
     match name.to_str() {
@@ -32,6 +35,26 @@ fn same(name: &OsStr, other: &str, fold: bool) -> bool {
         Some(n) => n == other,
         None => false,
     }
+}
+
+fn starts_with(name: &OsStr, prefix: &str, fold: bool) -> bool {
+    let Some(n) = name.to_str() else { return false };
+    if fold {
+        n.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    } else {
+        n.starts_with(prefix)
+    }
+}
+
+fn headers_name_zygo_session(raw: &str) -> bool {
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) {
+        return map.keys().any(|k| k.eq_ignore_ascii_case(ZYGO_SESSION_HEADER));
+    }
+    raw.lines().any(|line| line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(ZYGO_SESSION_HEADER)))
+}
+
+fn is_zygo_gateway(parent: &Env) -> bool {
+    parent.0.iter().any(|(k, v)| same(k, AGY_GATEWAY_HEADERS, cfg!(windows)) && v.to_str().is_some_and(headers_name_zygo_session))
 }
 
 /// The parent rows without the denied names and without the names of `set`, then `set`; the second value is the
@@ -46,13 +69,16 @@ pub fn local_child_env(parent: &Env, set: &[(String, String)]) -> (Env, Vec<Stri
     let mut out = Vec::with_capacity(parent.0.len() + set.len());
     let mut removed = Vec::new();
     let proxy_url = parent.get("ZYGO_URL").and_then(OsStr::to_str).map(|s| s.trim_end_matches('/')).filter(|s| !s.is_empty());
+    let zygo_gateway = is_zygo_gateway(parent);
     for (k, v) in &parent.0 {
         let is_set = set.iter().any(|(s, _)| same(k, s, cfg!(windows)));
         let stale_endpoint = same(k, "ANTHROPIC_BASE_URL", cfg!(windows))
             && proxy_url
                 .zip(v.to_str())
                 .is_some_and(|(base, value)| value == base || value.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')));
+        let stale_gateway = zygo_gateway && starts_with(k, AGY_GATEWAY_PREFIX, cfg!(windows));
         let denied = stale_endpoint
+            || stale_gateway
             || ["ZYGO_URL", "ZYGO_SESSION", "ZYGO_SESSION_DIR", "ZYGO_AGENT", "ZYGO_REPO", "ZYGO_WORK", "ZYGO_MAIN_ROLE"]
                 .iter()
                 .chain(&EXACT)
