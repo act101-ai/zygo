@@ -201,3 +201,54 @@ fn local_child_env_keeps_gateway_family_without_zygo_session() {
         assert!(removed.is_empty(), "{headers:?}: {removed:?}");
     }
 }
+
+#[test]
+fn agy_proxy_child_env_removes_gateway_family_and_google_key_vars() {
+    let t = tempfile::tempdir().unwrap();
+    let m = merged(&t);
+    let agy = spec("agy");
+    let parent = env_of(&[
+        ("PATH", "/usr/bin"),
+        ("HTTPS_PROXY", "http://corp-proxy.invalid:3128"),
+        ("HTTP_PROXY", "http://corp-proxy.invalid:3128"),
+        ("ALL_PROXY", "socks5://corp-proxy.invalid:1080"),
+        ("AGY_LLM_GATEWAY_URL", "http://old.invalid/genai"),
+        ("AGY_LLM_GATEWAY_API_KEY", "old-key"),
+        ("AGY_LLM_GATEWAY_HEADERS", r#"{"X-Corp-Tenant":"acme"}"#),
+        ("AGY_LLM_GATEWAY_MODELS", "gemini-2.5-pro"),
+        ("AGY_LLM_GATEWAY_WIRE_PROTOCOL", "openai"),
+        ("AGY_LLM_GATEWAY_EXTRA_MODELS", "foo"),
+        ("GEMINI_API_KEY", "fake-gemini-key"),
+        ("GOOGLE_API_KEY", "fake-google-key"),
+        ("GOOGLE_GEMINI_BASE_URL", "http://old-gemini.invalid"),
+        ("AGY_ADC_AUTH", "1"),
+    ]);
+    let set = vec![
+        ("AGY_LLM_GATEWAY_URL".into(), "http://127.0.0.1:4321/genai".into()),
+        ("AGY_LLM_GATEWAY_API_KEY".into(), "session-token".into()),
+        ("AGY_LLM_GATEWAY_HEADERS".into(), r#"{"X-Zygo-Session":"01S"}"#.into()),
+    ];
+    let (child, removed) = child_env(&parent, &m, agy, &set);
+    assert_eq!(child.get("AGY_LLM_GATEWAY_URL").and_then(|v| v.to_str()), Some("http://127.0.0.1:4321/genai"));
+    assert_eq!(child.get("AGY_LLM_GATEWAY_API_KEY").and_then(|v| v.to_str()), Some("session-token"));
+    assert_eq!(child.get("AGY_LLM_GATEWAY_HEADERS").and_then(|v| v.to_str()), Some(r#"{"X-Zygo-Session":"01S"}"#));
+    assert_eq!(child.get("HTTPS_PROXY").and_then(|v| v.to_str()), Some("http://corp-proxy.invalid:3128"));
+    assert_eq!(child.get("HTTP_PROXY").and_then(|v| v.to_str()), Some("http://corp-proxy.invalid:3128"));
+    assert_eq!(child.get("ALL_PROXY").and_then(|v| v.to_str()), Some("socks5://corp-proxy.invalid:1080"));
+    assert_eq!(
+        names(&child),
+        ["AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_HEADERS", "AGY_LLM_GATEWAY_URL", "ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "PATH",]
+    );
+    assert_eq!(
+        removed,
+        [
+            "AGY_ADC_AUTH",
+            "AGY_LLM_GATEWAY_EXTRA_MODELS",
+            "AGY_LLM_GATEWAY_MODELS",
+            "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GOOGLE_GEMINI_BASE_URL",
+        ]
+    );
+}

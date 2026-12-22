@@ -4,20 +4,247 @@
 //! containing `.agents/plugins/`, with zero repository edits and zero global config edits.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+use zygo_config::profile::Profile;
+use zygo_config::{Merged, ProviderKind};
 use zygo_core::{Agent, Transport};
 use zygo_plugins::snapshot::{command_found, Delivered, DeliveredPlugin};
 use zygo_plugins::store;
+use zygo_proxy::provider::KeyResolver;
 
 use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, PluginDelivery, PluginRequest, Preflight};
+use crate::env::Env;
+use crate::launch_mode::LaunchKeys;
+use crate::launcher::AgentSession;
 
 pub use zygo_hooks::agy_style::{clear_session_style, pre_invocation_style_reply, style_marker, write_session_style, ID};
 
+pub const PROXY_NEEDS_PROFILE: &str = "zygo: agy uses the proxy only with a profile; add --profile <name>";
+pub const SERVER_FLAG_REFUSED: &str = "zygo: agy with a profile uses the local proxy only; remove --server";
+pub const AGY_SERVER_ARG_REFUSED: &str = "zygo: agy --server is not available with a profile";
+pub const PROOF_FAILED: &str =
+    "zygo: agy did not use the zygo gateway; agy was not started. Look for a gateway in admin_settings.json and in ~/.gemini/config/config.json";
+pub const SHARED_SERVER_RUNNING: &str = "zygo: a shared agy server is running; stop it with `agy server stop` before launching with a profile";
+
 const ROOT_VAR: &str = "${CLAUDE_PLUGIN_ROOT}";
 pub(crate) const BUNDLE_SUBDIR: &str = "agy";
+
+fn before_double_dash(args: &[String]) -> &[String] {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    &args[..end]
+}
+
+pub(crate) fn has_server_arg(args: &[String]) -> bool {
+    before_double_dash(args).iter().any(|a| a == "--server" || a.starts_with("--server="))
+}
+
+fn has_model_flag(args: &[String]) -> bool {
+    before_double_dash(args).iter().any(|a| a == "--model" || a.starts_with("--model="))
+}
+
+/// Refuses resume flags in proxy mode until mode records land (AP§9, N9).
+pub(crate) fn resume_refusal(args: &[String], agent_session: Option<&AgentSession>) -> Option<String> {
+    if let Some(AgentSession::Resume(id)) = agent_session {
+        return Some(format!(
+            "zygo: conversation {} was made without a profile; resume it without --profile, or start a new conversation",
+            zygo_core::esc(id)
+        ));
+    }
+    let mut iter = before_double_dash(args).iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--continue" || arg == "-c" {
+            return Some("zygo: name the conversation: --conversation <id>".into());
+        }
+        if matches!(arg.as_str(), "--conversation" | "--resume" | "-r") {
+            return Some(match iter.next().map(String::as_str).filter(|s| !s.is_empty()) {
+                Some(id) => format!(
+                    "zygo: conversation {} was made without a profile; resume it without --profile, or start a new conversation",
+                    zygo_core::esc(id)
+                ),
+                None => "zygo: resume is not available with a profile yet; start a new conversation".into(),
+            });
+        }
+        if let Some(val) = arg.strip_prefix("--conversation=").or_else(|| arg.strip_prefix("--resume=")) {
+            return Some(if val.is_empty() {
+                "zygo: resume is not available with a profile yet; start a new conversation".into()
+            } else {
+                format!(
+                    "zygo: conversation {} was made without a profile; resume it without --profile, or start a new conversation",
+                    zygo_core::esc(val)
+                )
+            });
+        }
+    }
+    None
+}
+
+/// Whether `role` resolves to at least one usable non-`claude` provider for `agent` (AP§6.3, AP§7.3).
+pub(crate) fn role_has_usable_provider(cfg: &Merged, profile: Option<&Profile>, role: &str, agent: Agent, keys: &dyn KeyResolver) -> bool {
+    let Some(dialect) = agent.spec().dialect else { return false };
+    let Ok(r) = zygo_proxy::resolve::resolve_with(role, dialect, profile, &|_| None, cfg) else {
+        return false;
+    };
+    let require_zdr = cfg.config.proxy.require_zdr;
+    r.candidates.iter().any(|p| p.kind != ProviderKind::Claude && zygo_proxy::kind::usable(p, keys, agent, require_zdr))
+}
+
+fn gateway_env(ctx: &LaunchCtx) -> Vec<(String, String)> {
+    let Some(proxy) = &ctx.proxy else { return Vec::new() };
+    let url = format!("{}/genai", proxy.url.as_str().trim_end_matches('/'));
+    let mut headers = Map::new();
+    headers.insert("X-Zygo-Session".into(), json!(ctx.session));
+    if !ctx.agent_version.is_empty() {
+        headers.insert("X-Zygo-Agent-Version".into(), json!(ctx.agent_version));
+    }
+    if let Some(r) = &ctx.repo {
+        headers.insert("X-Zygo-Repo".into(), json!(r));
+    }
+    if let Some(w) = &ctx.work {
+        headers.insert("X-Zygo-Work".into(), json!(format!("{}:{}", w.source, w.id)));
+    }
+    let main = ctx.config.main_role.as_str();
+    let keys = LaunchKeys { env: ctx.env.clone(), paths: ctx.paths.clone() };
+    let tier = |role: &str| -> String {
+        if ctx.config.roles.contains_key(role) && role_has_usable_provider(&ctx.cfg, ctx.profile.as_ref(), role, ctx.agent, &keys) {
+            role.into()
+        } else {
+            main.into()
+        }
+    };
+    vec![
+        ("AGY_LLM_GATEWAY_URL".into(), url),
+        ("AGY_LLM_GATEWAY_API_KEY".into(), proxy.token.clone()),
+        ("AGY_LLM_GATEWAY_HEADERS".into(), Value::Object(headers).to_string()),
+        ("AGY_LLM_GATEWAY_TIER_FLASH_LITE".into(), tier("read")),
+        ("AGY_LLM_GATEWAY_TIER_FLASH".into(), tier("code")),
+        ("AGY_LLM_GATEWAY_TIER_PRO".into(), main.into()),
+    ]
+}
+
+fn proxy_child_env(ctx: &LaunchCtx) -> Env {
+    let mut set: Vec<(String, String)> = vec![
+        ("ZYGO_SESSION".into(), ctx.session.clone()),
+        ("ZYGO_SESSION_DIR".into(), ctx.session_dir.root.to_string_lossy().into_owned()),
+        ("ZYGO_AGENT".into(), ctx.agent.as_str().into()),
+        ("ZYGO_REPO".into(), ctx.repo.clone().unwrap_or_default()),
+        ("ZYGO_WORK".into(), ctx.work.as_ref().map(|w| format!("{}:{}", w.source, w.id)).unwrap_or_default()),
+        ("ZYGO_MAIN_ROLE".into(), ctx.effective_role.clone().unwrap_or_default()),
+    ];
+    if let Some(proxy) = &ctx.proxy {
+        set.push(("ZYGO_URL".into(), proxy.url.to_string()));
+    }
+    set.extend(gateway_env(ctx));
+    if let Some(ws) = &ctx.view.workspace {
+        set.push(("ZYGO_WORKSPACE".into(), ws.member.ws_id.clone()));
+        set.push(("ZYGO_PANE".into(), ws.member.pane.clone()));
+    }
+    crate::env::child_env(&ctx.env, &ctx.cfg, ctx.agent.spec(), &set).0
+}
+
+fn kill_group_and_child(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: `child` leads its own process group (`process_group(0)`) and has not been reaped yet.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Checks whether a shared `agy` server is currently running (P2 premise failure).
+/// Returns `true` only if `<program> server status` exits 0 with stdout containing `Status: running`
+/// (case-insensitive) within `limit`; errors, timeouts, and other outputs return `false`.
+pub fn shared_server_running(program: &Path, env: &Env, cwd: &Path, limit: Duration) -> bool {
+    let mut cmd = Command::new(program);
+    cmd.args(["server", "status"])
+        .env_clear()
+        .envs(env.0.iter().map(|(k, v)| (k, v)))
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let Ok(mut child) = cmd.spawn() else { return false };
+    let stdout = child.stdout.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(o) = stdout {
+            let _ = o.take(64 * 1024).read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                kill_group_and_child(&mut child);
+                return false;
+            }
+        }
+    };
+    if !status.success() {
+        return false;
+    }
+    let Ok(bytes) = rx.recv_timeout(Duration::from_millis(100)) else { return false };
+    String::from_utf8_lossy(&bytes).to_ascii_lowercase().contains("status: running")
+}
+
+/// Proves before launch that `agy` reads the zygo gateway with `auth_method=gateway` (AP§8.3).
+/// Runs `<agy> models` with the exact session environment and cwd, stdin null, for at most `limit`.
+/// Ignores the exit code and output of `agy models`; passes iff `SessionStatus.genai_model_reads >= 1`.
+pub fn prove_gateway(ctx: &LaunchCtx, limit: Duration) -> Result<(), String> {
+    if ctx.transport != Transport::Proxy || ctx.proxy.is_none() {
+        return Err(PROOF_FAILED.into());
+    }
+    let env = proxy_child_env(ctx);
+    let mut cmd = Command::new(&ctx.program);
+    cmd.arg("models")
+        .env_clear()
+        .envs(env.0.iter().map(|(k, v)| (k, v)))
+        .current_dir(&ctx.cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|_| PROOF_FAILED.to_string())?;
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                kill_group_and_child(&mut child);
+                break;
+            }
+        }
+    }
+    let status = zygo_proxy::client::SessionClient::from_session_dir(&ctx.session_dir.root)
+        .map_err(|_| PROOF_FAILED.to_string())?
+        .timeout(Duration::from_secs(5))
+        .status()
+        .map_err(|_| PROOF_FAILED.to_string())?;
+    if status.genai_model_reads >= 1 {
+        Ok(())
+    } else {
+        Err(PROOF_FAILED.into())
+    }
+}
 
 type Files = Vec<(String, Vec<u8>, bool)>;
 
@@ -383,8 +610,16 @@ impl AgentAdapter for Agy {
     }
 
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
-        if ctx.transport != Transport::LocalOnly || ctx.proxy.is_some() {
-            anyhow::bail!("agy supports local-only transport only");
+        if (ctx.transport == Transport::Proxy) != ctx.proxy.is_some() {
+            anyhow::bail!("agy proxy mode requires a proxy connection");
+        }
+        if ctx.transport == Transport::Proxy {
+            if has_server_arg(&ctx.args) {
+                anyhow::bail!("agy --server is not available with a profile");
+            }
+            if let Some(msg) = resume_refusal(&ctx.args, None) {
+                anyhow::bail!("{}", msg.strip_prefix("zygo: ").unwrap_or(&msg));
+            }
         }
         let mut supplied = None;
         let mut forwarded = Vec::new();
@@ -438,11 +673,21 @@ impl AgentAdapter for Agy {
         crate::adapter::retain_work_size_from(&ctx.session_dir, &installed);
 
         let mut args = vec!["--settings".into(), settings.to_string_lossy().into_owned(), "--add-dir".into(), plain_abs(&bundle_root)];
+        if ctx.transport == Transport::Proxy {
+            if !forwarded.iter().any(|a| a == "--no-server") {
+                args.push("--no-server".into());
+            }
+            if !has_model_flag(&forwarded) {
+                args.push("--model".into());
+                args.push(ctx.config.main_role.clone());
+            }
+        }
         if ctx.yolo && !forwarded.iter().any(|a| a == "--dangerously-skip-permissions") {
             args.push("--dangerously-skip-permissions".into());
         }
         args.extend(forwarded);
-        Ok(ChildSpec { args, env: vec![], lines, log })
+        let env = if ctx.transport == Transport::Proxy { gateway_env(ctx) } else { vec![] };
+        Ok(ChildSpec { args, env, lines, log })
     }
 
     fn deliver_plugins(&self, req: &PluginRequest<'_>) -> PluginDelivery {
@@ -454,11 +699,22 @@ impl AgentAdapter for Agy {
     }
 
     fn refusal(&self, ctx: &LaunchCtx) -> Option<String> {
-        (ctx.transport != Transport::LocalOnly || ctx.proxy.is_some()).then(|| "agy supports local-only transport only".into())
+        if (ctx.transport == Transport::Proxy) != ctx.proxy.is_some() {
+            return Some("agy proxy mode requires a proxy connection".into());
+        }
+        if ctx.transport == Transport::Proxy {
+            if has_server_arg(&ctx.args) {
+                return Some("agy --server is not available with a profile".into());
+            }
+            if let Some(msg) = resume_refusal(&ctx.args, None) {
+                return Some(msg.strip_prefix("zygo: ").unwrap_or(&msg).to_string());
+            }
+        }
+        None
     }
 
     fn has_session_arg(&self, args: &[String]) -> bool {
-        args.iter().any(|a| {
+        before_double_dash(args).iter().any(|a| {
             matches!(a.as_str(), "--conversation" | "-r" | "--resume" | "-c" | "--continue")
                 || a.starts_with("--conversation=")
                 || a.starts_with("--resume=")

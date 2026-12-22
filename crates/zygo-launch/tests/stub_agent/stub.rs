@@ -207,6 +207,35 @@ fn request(ms: u64, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Fetches `GET <AGY_LLM_GATEWAY_URL>/v1beta/models?pageSize=1000` with the gateway key, headers, and User-Agent
+/// so `prove_gateway` sees an authenticated gateway model read.
+fn fetch_gateway_models() -> Result<(), String> {
+    use std::io::{Read, Write};
+    let url = var("AGY_LLM_GATEWAY_URL").ok_or("AGY_LLM_GATEWAY_URL not set")?;
+    let rest = url.strip_prefix("http://").ok_or("AGY_LLM_GATEWAY_URL must be http://")?;
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let prefix = if path.trim_end_matches('/').is_empty() { String::new() } else { format!("/{}", path.trim_end_matches('/')) };
+    let key = var("AGY_LLM_GATEWAY_API_KEY").unwrap_or_default();
+    let ua = var("ZYGO_STUB_MODELS_USER_AGENT").unwrap_or_else(|| "antigravity/1.6.2 auth_method=gateway".into());
+    let mut head =
+        format!("GET {prefix}/v1beta/models?pageSize=1000 HTTP/1.1\r\nhost: {authority}\r\nuser-agent: {ua}\r\nauthorization: Bearer {key}\r\n");
+    if let Some(raw) = var("AGY_LLM_GATEWAY_HEADERS")
+        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw)
+    {
+        for (k, v) in map {
+            if let Some(val) = v.as_str() {
+                head.push_str(&format!("{k}: {val}\r\n"));
+            }
+        }
+    }
+    head.push_str("connection: close\r\n\r\n");
+    let mut c = std::net::TcpStream::connect(authority).map_err(|e| format!("connect {authority}: {e}"))?;
+    c.write_all(head.as_bytes()).map_err(|e| format!("send: {e}"))?;
+    let mut reply = Vec::new();
+    let _ = c.read_to_end(&mut reply);
+    Ok(())
+}
+
 /// Runs one step line. `Ok(Some(code))` is an `exit` step: the caller writes the `done` line, then exits.
 fn step(line: &str, out: &Path, settings: &Value, argv: &[String]) -> Result<Option<i32>, String> {
     let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -296,6 +325,23 @@ fn main() {
     if matches!(argv.first().map(String::as_str), Some("hook" | "mcp")) {
         println!("{}", argv.join(" "));
         return;
+    }
+    if argv.len() == 2 && argv[0] == "server" && argv[1] == "status" {
+        if let Some(status) = var("ZYGO_STUB_SERVER_STATUS") {
+            print!("{status}");
+            return;
+        }
+        std::process::exit(1);
+    }
+    if argv == ["models"] && var("AGY_LLM_GATEWAY_URL").is_some() {
+        let code = var("ZYGO_STUB_MODELS_EXIT").and_then(|v| v.parse().ok()).unwrap_or(0);
+        if let Some(ms) = var("ZYGO_STUB_MODELS_SLEEP_MS").and_then(|v| v.parse::<u64>().ok()) {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+        if var("ZYGO_STUB_SKIP_MODELS_READ").is_none() {
+            let _ = fetch_gateway_models();
+        }
+        std::process::exit(code);
     }
     let out = PathBuf::from(var("ZYGO_STUB_OUT").expect("ZYGO_STUB_OUT"));
     std::fs::create_dir_all(&out).unwrap();

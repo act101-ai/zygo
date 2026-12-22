@@ -23,6 +23,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(a.refuse_below, None);
     assert!(a.supported);
     assert!(!a.status_line);
+    assert_eq!(a.dialect, Some(zygo_core::Dialect::Anthropic));
     let c = "claude-code".parse::<Agent>().unwrap().spec();
     assert_eq!(c.id, "claude-code");
     assert_eq!(c.name, "Claude Code");

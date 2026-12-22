@@ -436,3 +436,111 @@ fn agy_mail_override_saves_closes_restore_and_reloads_on_resume() {
     let resumed: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("resumed-overrides.json")).unwrap()).unwrap();
     assert_eq!(resumed["output_style"], "none", "explicit resume must reload saved AGY override");
 }
+
+#[test]
+fn zygo_agy_with_profile_starts_through_proxy_and_stops_on_bad_cases() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let config = root.join("config.toml");
+    std::fs::write(
+        &config,
+        r#"[user]
+default_profile = "work"
+transport = "proxy"
+
+[provider.mock]
+kind = "api-key"
+base_url = "https://mock.invalid"
+dialects = ["anthropic"]
+key = "env:MOCK_TEST_KEY"
+
+[[model]]
+id = "mock-lead"
+[[model.route]]
+provider = "mock"
+upstream_model = "up-lead"
+
+[profile.work]
+overrides = { lead = "mock-lead" }
+"#,
+    )
+    .unwrap();
+    let zygo = env!("CARGO_BIN_EXE_zygo");
+    let stub = bin.join("agy");
+    let script = format!(
+        r#"#!/bin/sh
+set -e
+if [ "$1" = --version ]; then printf '1.6.2\n'; exit 0; fi
+if [ "$1" = server ] && [ "$2" = status ]; then exit 1; fi
+if [ "$1" = models ]; then
+  if [ -n "${{AGY_LLM_GATEWAY_URL:-}}" ]; then
+    python3 -c 'import json, os, urllib.request
+url = os.environ["AGY_LLM_GATEWAY_URL"].rstrip("/") + "/v1beta/models?pageSize=1000"
+headers = {{"User-Agent": "antigravity/1.6.2 auth_method=gateway", "Authorization": "Bearer " + os.environ["AGY_LLM_GATEWAY_API_KEY"]}}
+headers.update(json.loads(os.environ.get("AGY_LLM_GATEWAY_HEADERS", "{{}}")))
+req = urllib.request.Request(url, headers=headers)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    resp.read()
+'
+  fi
+  exit 0
+fi
+printf '%s\n' "$@" > '{root}/argv.txt'
+printf 'URL=%s\nKEY=%s\nHEADERS=%s\n' "${{AGY_LLM_GATEWAY_URL:-}}" "${{AGY_LLM_GATEWAY_API_KEY:-}}" "${{AGY_LLM_GATEWAY_HEADERS:-}}" > '{root}/env.txt'
+"#,
+        root = root.display()
+    );
+    std::fs::write(&stub, script).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run = |args: &[&str]| {
+        Command::new(zygo)
+            .args(args)
+            .env_clear()
+            .current_dir(root)
+            .env("HOME", root)
+            .env("ZYGO_CONFIG", &config)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local/share"))
+            .env("XDG_CACHE_HOME", root.join(".cache"))
+            .env("XDG_STATE_HOME", root.join(".local/state"))
+            .env("MOCK_TEST_KEY", "sk-made-up-test-key")
+            .output()
+            .unwrap()
+    };
+
+    // Plain `zygo agy` stays native despite user.default_profile and user.transport.
+    let native = run(&["agy"]);
+    assert!(native.status.success(), "{}", String::from_utf8_lossy(&native.stderr));
+    let native_err = String::from_utf8_lossy(&native.stderr);
+    assert!(!native_err.to_ascii_lowercase().contains("profile"), "{native_err}");
+    let native_env = std::fs::read_to_string(root.join("env.txt")).unwrap();
+    assert!(native_env.contains("URL=\n"), "{native_env}");
+
+    // `zygo agy --profile work` starts through proxy after proof.
+    let proxied = run(&["agy", "--profile", "work"]);
+    assert!(proxied.status.success(), "{}", String::from_utf8_lossy(&proxied.stderr));
+    let proxied_err = String::from_utf8_lossy(&proxied.stderr);
+    assert!(proxied_err.contains("zygo: agy uses profile work through the zygo proxy"), "{proxied_err}");
+    let argv = std::fs::read_to_string(root.join("argv.txt")).unwrap();
+    assert!(argv.lines().any(|l| l == "--no-server"), "{argv}");
+    let proxied_env = std::fs::read_to_string(root.join("env.txt")).unwrap();
+    assert!(proxied_env.contains("URL=http://127.0.0.1:") && proxied_env.contains("/genai\n"), "{proxied_env}");
+
+    // Missing profile stops exit 2.
+    let missing = run(&["agy", "--profile", "missing"]);
+    assert_eq!(missing.status.code(), Some(2), "{}", String::from_utf8_lossy(&missing.stderr));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("zygo: profile missing: not found; agy was not started"));
+
+    // Proxy flag without explicit profile stops exit 2.
+    let no_prof = run(&["agy", "--transport", "proxy"]);
+    assert_eq!(no_prof.status.code(), Some(2), "{}", String::from_utf8_lossy(&no_prof.stderr));
+    assert!(String::from_utf8_lossy(&no_prof.stderr).contains("zygo: agy uses the proxy only with a profile; add --profile <name>"));
+
+    // Resume in proxy mode stops exit 2.
+    let resume = run(&["agy", "--profile", "work", "--", "--conversation", "11111111-1111-4111-8111-111111111111"]);
+    assert_eq!(resume.status.code(), Some(2), "{}", String::from_utf8_lossy(&resume.stderr));
+}
