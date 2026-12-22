@@ -8,8 +8,8 @@
 
 ## Global constraints
 
-- The default launch has no proxy and native Gemini models; only an explicit auth profile turns the proxy on — D2.
-- No request, token or credential of a Google login reaches the proxy, a log or a fixture; zygo reads no login store — D3, D4.
+- The default launch has no proxy and native Gemini models; only an explicit auth profile turns the proxy on — D2
+- No request, token or credential of a Google login reaches the proxy, a log or a fixture; zygo reads no login store — D3, D4
 - When proxy mode was asked for and cannot be proved, agy does not start; zygo never changes to native mode by itself — docs/specs/2026-12-22-agy-proxy-design.md (AP-G4).
 - Each new setting rule resolves in one function at launch, and each layer has a precedence test — CLAUDE.md.
 - No test uses a Google account, a real provider or the network; each test takes less than 10 seconds — docs/specs/2026-12-22-agy-proxy-design.md (AP§13.4).
