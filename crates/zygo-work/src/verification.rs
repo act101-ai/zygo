@@ -1,9 +1,12 @@
 //! The verification record (verification gate design VG§7.4): one file per tested tree,
-//! `$ZYGO_SESSION_DIR/verify/<tree>.json`, mode 0600, written by `zygo verify` and read by the guard `verification`.
+//! `$ZYGO_SESSION_DIR/verify/<tree>.json`, mode 0600, written by `zygo verify` and read by the guard `verification`
+//! ([`keep_problem`], VG§8.1).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use zygo_config::repo_def::{policy_in_force, read_default_policy, DefaultPolicy, GitRunner, InForce};
 use zygo_core::session_dir::{write_atomic, SessionDir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,5 +86,34 @@ pub fn read(sd: &SessionDir, tree: &str) -> Result<Option<Record>, String> {
     match serde_json::from_slice::<Record>(&bytes) {
         Ok(r) if r.tree == tree => Ok(Some(r)),
         _ => Err("the verification record is corrupt".into()),
+    }
+}
+
+/// VG§8.1: why the keep of `head` is not covered by a verification; `None` when it is, and when the repository has no
+/// readable policy and no approval. It reads files and git objects; it starts no test.
+pub fn keep_problem(sd: &SessionDir, approvals: &Path, ws_id: &str, top: &Path, head: Option<&str>, git: &dyn GitRunner) -> Option<String> {
+    let policy = match policy_in_force(top, ws_id, approvals, git) {
+        InForce::Approved(p) => p,
+        InForce::Unreadable { .. } => return Some("the approved verification policy cannot be read".into()),
+        InForce::None => {
+            return matches!(read_default_policy(top, git), DefaultPolicy::Found { .. }).then(|| "the verification policy is not approved".into())
+        }
+    };
+    let rev = |rev: String| {
+        let out = git.git(top, &["rev-parse", "--verify", "--quiet", &rev], Instant::now() + Duration::from_secs(2)).ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    // A ref can have the name of an abbreviated commit id: the commit must be the one that `head` names.
+    let Some(commit) = head.and_then(|h| rev(format!("{h}^{{commit}}")).filter(|c| c.starts_with(h))) else {
+        return Some("no head commit".into());
+    };
+    let short = commit.get(..12).unwrap_or(&commit);
+    let Some(tree) = rev(format!("{commit}^{{tree}}")) else { return Some(format!("commit {short} is not verified; run zygo verify")) };
+    match read(sd, &tree) {
+        Ok(None) => Some(format!("commit {short} is not verified; run zygo verify")),
+        Ok(Some(r)) if r.policy != policy.digest => Some(format!("commit {short} was verified with an older policy; run zygo verify")),
+        Ok(Some(r)) if r.result == Outcome::Passed => None,
+        Ok(Some(r)) => Some(format!("verification of commit {short}: {}", r.result.name())),
+        Err(_) => Some(format!("verification of commit {short}: {}", Outcome::Unknown.name())),
     }
 }

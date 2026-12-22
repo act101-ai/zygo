@@ -5,7 +5,7 @@ usage — The session's savings
 compact <tokens|on|off> — Set the compaction window for the session
 results on|off|threshold <bytes> — Result trimming (now: on, threshold 16384)
 redaction [content on|off] — Shows both passes; switches the content pass; the secret pass is status only (now: secrets on, content on)
-guards [<guard> <level>] — Levels with their sources; sets one guard's level, never below its floor (now: claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce)
+guards [<guard> <level>] — Levels with their sources; sets one guard's level, never below its floor (now: claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce, verification notify)
 units on|off — Work units (now: on)
 work [<id>|clear] — Current work item
 plan [report <text>|clear] — The plan lines; report <text> stores the status sentence; clear removes it

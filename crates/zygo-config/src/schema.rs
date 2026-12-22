@@ -735,7 +735,7 @@ impl FromStr for Level {
     }
 }
 
-pub const GUARDS: [&str; 7] = ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions"];
+pub const GUARDS: [&str; 8] = ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions", "verification"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -748,6 +748,8 @@ pub struct GuardsConfig {
     pub repeat: Level,
     pub trailers: Level,
     pub dispositions: Level,
+    /// VG§8.
+    pub verification: Level,
 }
 
 impl Default for GuardsConfig {
@@ -761,6 +763,7 @@ impl Default for GuardsConfig {
             repeat: Level::Monitor,
             trailers: Level::Notify,
             dispositions: Level::Enforce,
+            verification: Level::Notify,
         }
     }
 }
@@ -775,6 +778,7 @@ impl GuardsConfig {
             "trailers" => &mut self.trailers,
             "repeat" => &mut self.repeat,
             "dispositions" => &mut self.dispositions,
+            "verification" => &mut self.verification,
             _ => return None,
         })
     }
@@ -788,6 +792,7 @@ impl GuardsConfig {
             "trailers" => self.trailers,
             "repeat" => self.repeat,
             "dispositions" => self.dispositions,
+            "verification" => self.verification,
             _ => return None,
         })
     }

@@ -1,6 +1,6 @@
 # The zygo part of the plugin (plugin host design PH§6.7). It takes the modules `work_units` and `plan` out
 # of the binary (PH§6.1 row `zygo-work`; PH-24). The guards `scope` and `trailers` judge a `PreToolUse` call; `claims`,
-# `repeat` and `dispositions` keep their names in the chain (PH§6.3 order rule) and allow a `PreToolUse` call,
+# `repeat`, `dispositions` and `verification` keep their names in the chain (PH§6.3 order rule) and allow a `PreToolUse` call,
 # as their core rows had no `PreToolUse` check. The core's guard seam (`crates/zygo-work/src/guards.rs` `guard_tool`)
 # keeps the levels, the log lines and the reply, and gives the facts of the call (`work-units.facts`). The MCP tools
 # `work_begin` and `plan_status` reply and write the plan report (the core shim keeps their gate and their definition
@@ -47,7 +47,7 @@ ungated = [
 tools = ["work_begin", "plan_status"]
 hooks = ["work"]
 verbs = ["plan"]
-guards = ["scope", "trailers", "claims", "repeat", "dispositions"]
+guards = ["scope", "trailers", "claims", "repeat", "dispositions", "verification"]
 segments = ["plan.program", "plan.bar", "plan.count", "plan.running", "plan.blocked", "plan.round", "plan.ready", "plan.report", "plan.age"]
 sentences = ["trailer"]
 metrics = ["units", "guard_events"]

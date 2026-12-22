@@ -589,6 +589,7 @@ fn begin_writes_the_levels_in_force() {
         ("trailers", "notify"),
         ("repeat", "monitor"),
         ("dispositions", "enforce"),
+        ("verification", "notify"),
     ]
     .into_iter()
     .map(|(g, l)| (g.to_string(), l.to_string()))

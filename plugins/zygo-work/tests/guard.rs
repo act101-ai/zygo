@@ -62,7 +62,7 @@ fn trailers_reads_the_inline_and_the_file_message() {
 fn the_guards_with_no_pretooluse_check_allow() {
     let t = setup();
     let root = t.path().canonicalize().unwrap();
-    for name in ["claims", "repeat", "dispositions", "lead"] {
+    for name in ["claims", "repeat", "dispositions", "verification", "lead"] {
         assert_eq!(check(&host(&root, "a1"), name, "Bash", r#"{"command":"git commit -m x"}"#, Level::Enforce), Verdict::Allow, "{name}");
     }
 }

@@ -334,7 +334,7 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
     assert_eq!(strings(&c["tools"]), ["work_begin", "plan_status"]);
     assert_eq!(strings(&c["hooks"]), ["work"]);
     assert_eq!(strings(&c["verbs"]), ["plan"]);
-    assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions"]);
+    assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions", "verification"]);
     assert_eq!(strings(&c["sentences"]), ["trailer"]);
     assert_eq!(strings(&c["metrics"]), ["units", "guard_events"]);
     assert!(c.get("config").is_none(), "no config check");
