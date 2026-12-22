@@ -280,6 +280,8 @@ fn a_pass_is_recorded_and_printed() {
     let args: Vec<&str> = argv["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
     assert_eq!(args[..3], ["verify", "--repo", top.to_str().unwrap()]);
     assert!(!args.contains(&"--act-lite"), "no act-lite server is delivered: {args:?}");
+    // The approval of the policy is the approval of its full commands (VG§9).
+    assert!(args.contains(&"--approve-full"), "{args:?}");
 }
 
 #[test]
@@ -504,6 +506,58 @@ fn an_ancestry_that_cannot_be_computed_is_not_verified() {
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
     let o = f.command().env("PATH", path).output().unwrap();
     not_verified(&o, "cannot compare the commit with the default branch");
+    assert_eq!(f.record(), None);
+}
+
+impl Fx {
+    /// One commit on `main` after the branch point of `work`; `work` stays checked out.
+    fn advance_main(&self) -> String {
+        git(&self.repo, &["checkout", "-q", "main"]);
+        git(&self.repo, &["commit", "-q", "--allow-empty", "-m", "ahead"]);
+        let tip = self.head();
+        git(&self.repo, &["checkout", "-q", "work"]);
+        tip
+    }
+
+    fn base_arg(&self) -> String {
+        let argv: Value = serde_json::from_slice(&std::fs::read(self.scripts().join("argv.json")).unwrap()).unwrap();
+        let args = argv["argv"].as_array().unwrap();
+        args[args.iter().position(|a| a == "--base-ref").unwrap() + 1].as_str().unwrap().to_string()
+    }
+}
+
+/// The runtime needs an ancestor of the commit: a branch behind the default branch gets the merge base.
+#[test]
+fn the_base_of_a_branch_behind_the_default_branch_is_the_merge_base() {
+    let f = Fx::ready(json!({}));
+    let fork = git(&f.repo, &["rev-parse", "main"]);
+    let tip = f.advance_main();
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(0), "{}{}", text(&o.stdout), text(&o.stderr));
+    assert_ne!(fork, tip);
+    assert_eq!(f.base_arg(), fork);
+    assert_eq!(f.record().unwrap().base, fork);
+}
+
+#[test]
+fn no_merge_base_is_not_verified() {
+    let f = Fx::ready(json!({}));
+    let other = git(&f.repo, &["commit-tree", "-m", "unrelated", "HEAD^{tree}"]);
+    git(&f.repo, &["update-ref", "refs/heads/main", &other]);
+    let o = f.verify();
+    not_verified(&o, "the commit has no merge base with the default branch");
+    assert!(!text(&o.stderr).contains("shallow"), "{}", text(&o.stderr));
+    assert_eq!(f.record(), None);
+}
+
+/// A clone whose history is cut before the branch point has no base to give.
+#[test]
+fn a_shallow_clone_with_no_merge_base_is_not_verified() {
+    let f = Fx::ready(json!({}));
+    let tip = f.advance_main();
+    std::fs::write(f.repo.join(".git/shallow"), format!("{}\n{tip}\n", f.head())).unwrap();
+    assert_eq!(git(&f.repo, &["rev-parse", "--is-shallow-repository"]), "true");
+    not_verified(&f.verify(), "this clone is shallow; run git fetch --unshallow");
     assert_eq!(f.record(), None);
 }
 

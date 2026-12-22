@@ -41,6 +41,8 @@ const CLEAN_CONFIG: [&str; 6] = [
     "core.splitIndex=false",
     "index.sparse=false",
 ];
+const NO_BASE: &str = "the commit has no merge base with the default branch";
+const NO_COMPARE: &str = "cannot compare the commit with the default branch";
 const APPROVE: &str = "run zygo workspace approve --verification";
 /// The deadline of one git call.
 const GIT: Duration = Duration::from_secs(30);
@@ -160,13 +162,18 @@ fn clean(top: &Path, scratch: &Path) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Whether `commit` is `base` or an ancestor of it.
-fn contained(top: &Path, commit: &str, base: &str) -> Result<bool, Stop> {
-    let out = SystemGit.git(top, &["merge-base", "--is-ancestor", commit, base], Instant::now() + GIT);
-    match out.ok().and_then(|o| o.status.code()) {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(stop("cannot compare the commit with the default branch")),
+/// The merge base of the default-branch commit `default` and `commit`: the runtime needs an ancestor of the commit
+/// (VG§7.2). With several merge bases, the first that git gives.
+fn merge_base(top: &Path, default: &str, commit: &str) -> Result<String, Stop> {
+    let out = SystemGit.git(top, &["merge-base", default, commit], Instant::now() + GIT);
+    let out = out.ok().ok_or_else(|| stop(NO_COMPARE))?;
+    match out.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        Some(1) if git(top, &["rev-parse", "--is-shallow-repository"])? == "true" => {
+            Err(stop(format!("{NO_BASE}; this clone is shallow; run git fetch --unshallow")))
+        }
+        Some(1) => Err(stop(NO_BASE)),
+        _ => Err(stop(NO_COMPARE)),
     }
 }
 
@@ -449,9 +456,10 @@ fn verify() -> Result<(i32, String), Stop> {
     // The logs are raw, so the folder is private and is removed with `run`.
     let run = run_dir(&verify_dir).map_err(io)?;
     clean(&co.top, run.dir.path())?;
-    let base = default_branch_commit(&co.top, &SystemGit).map_err(|why| stop(format!("cannot read the default branch: {}", esc(&why))))?;
+    let default = default_branch_commit(&co.top, &SystemGit).map_err(|why| stop(format!("cannot read the default branch: {}", esc(&why))))?;
+    let base = merge_base(&co.top, &default, &commit)?;
     // With the commit in the default branch no file is changed.
-    let unchanged = contained(&co.top, &commit, &base)?;
+    let unchanged = base == commit;
     // 4. The runtime, and Python for it.
     let runtime = delivered_runtime(&sd).ok_or_else(|| stop("no loaded plugin holds the ci-verify runtime"))?;
     let act_lite = delivered_act_lite(&sd);
@@ -478,6 +486,8 @@ fn verify() -> Result<(i32, String), Stop> {
     let mut c = Command::new(python);
     c.args(["-I", "-B", "-c", BOOT]).arg(&runtime).arg("verify").arg("--repo").arg(&co.top);
     c.args(["--policy-ref", &in_force.commit, "--base-ref", &base, "--candidate", &commit, "--log-dir"]).arg(&log_dir);
+    // The approval of the policy showed its full commands, so it is the approval that the runtime asks for (VG§9).
+    c.arg("--approve-full");
     if let Some(server) = &act_lite {
         c.arg("--act-lite").arg(server);
     }
