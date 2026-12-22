@@ -72,3 +72,26 @@ impl IntoResponse for ZygoError {
         (self.status, Json(self.body(Dialect::Anthropic))).into_response()
     }
 }
+
+/// Gemini API error status name for an HTTP status code (AP§7.1).
+fn google_status(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::BAD_REQUEST => "INVALID_ARGUMENT",
+        StatusCode::UNAUTHORIZED => "UNAUTHENTICATED",
+        StatusCode::FORBIDDEN => "PERMISSION_DENIED",
+        StatusCode::NOT_FOUND => "NOT_FOUND",
+        StatusCode::TOO_MANY_REQUESTS => "RESOURCE_EXHAUSTED",
+        StatusCode::NOT_IMPLEMENTED => "UNIMPLEMENTED",
+        StatusCode::INTERNAL_SERVER_ERROR => "INTERNAL",
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE => "UNAVAILABLE",
+        StatusCode::GATEWAY_TIMEOUT => "DEADLINE_EXCEEDED",
+        s if s.is_client_error() => "INVALID_ARGUMENT",
+        s if s.is_server_error() => "INTERNAL",
+        _ => "UNKNOWN",
+    }
+}
+
+/// A Gemini-shaped error reply (AP§7.1): `{"error":{"code":<u16>,"message":<message>,"status":<GOOGLE_STATUS>}}`.
+pub fn genai_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": { "code": status.as_u16(), "message": message, "status": google_status(status) } }))).into_response()
+}

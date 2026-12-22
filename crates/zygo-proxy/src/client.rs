@@ -104,6 +104,9 @@ pub struct SessionStatus {
     /// The reset time (seconds since the epoch) of that window, when the response gave one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_resets_at: Option<u64>,
+    /// Authenticated `GET /genai/v1beta/models` requests whose `User-Agent` contained `auth_method=gateway` (AP§8.3 step 3).
+    #[serde(default)]
+    pub genai_model_reads: u64,
 }
 
 /// A kind this build knows, else `None`; a value that is not a string is an error, as for the other fields. For

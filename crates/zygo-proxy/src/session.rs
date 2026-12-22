@@ -281,6 +281,8 @@ struct Live {
     learn_capture_override: Option<bool>,
     /// Explicit active loop/guard episode marker for `content_redaction` events.
     active_episode: bool,
+    /// Authenticated `GET /genai/v1beta/models` requests whose `User-Agent` contained `auth_method=gateway` (AP§8.3 step 3).
+    genai_model_reads: u64,
 }
 
 pub struct SessionState {
@@ -542,7 +544,14 @@ impl SessionState {
             main_provider_kind: None,
             quota_used_percent: l.codex_quota.map(|q| q.used_percent),
             quota_resets_at: l.codex_quota.and_then(|q| q.resets_at),
+            genai_model_reads: l.genai_model_reads,
         }
+    }
+
+    /// Records an authenticated `GET /genai/v1beta/models` request with `auth_method=gateway` in `User-Agent` (AP§8.3 step 3).
+    pub(crate) fn note_genai_model_read(&self) {
+        let mut l = lock(&self.live);
+        l.genai_model_reads = l.genai_model_reads.saturating_add(1);
     }
 
     /// Replaces the stored Codex seven-day window (the proxy calls it for a served `codex` response that has one).
@@ -759,6 +768,7 @@ impl Sessions {
                 codex_quota: None,
                 learn_capture_override: None,
                 active_episode: false,
+                genai_model_reads: 0,
             }),
             plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
             clock: self.clock.clone(),
