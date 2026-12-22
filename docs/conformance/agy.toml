@@ -109,67 +109,67 @@ url = "https://antigravity.google/docs/mcp/"
 [[grade]]
 criterion = "A-1.1"
 status = "not-met"
-reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid relaying AGY model traffic through a zygo proxy. Proxy mode is refused before spawn."
+reason = "Default launch is native by operator decision (2026-12-22). With an explicit profile each model request goes to the proxy route /genai (AP§7)."
 
 [[grade]]
 criterion = "A-1.2"
 status = "not-met"
-reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid third-party use of AGY OAuth tokens. No key helper or session token exists for AGY."
+reason = "agy has no key helper. In proxy mode the session token is the gateway key in the environment of agy (AP§8.1)."
 
 [[grade]]
 criterion = "A-1.3"
 status = "not-met"
-reason = "Local-only native client only; AGY keeps its native login and Google model host under terms 6(a)/6(b). zygo does not read login stores or scrape credentials."
+reason = "The default launch keeps the login and the model host of the client by operator decision. zygo reads no login store."
 
 [[grade]]
 criterion = "A-1.4"
 status = "not-met"
-reason = "AGY has no key-helper command; it is local-only and holds its own native authentication under terms 6(a)/6(b)."
+reason = "agy has no key helper. In proxy mode the session token is the gateway key in the environment of agy (AP§8.1)."
 
 [[grade]]
 criterion = "A-2.1"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Session."
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Session (AP§7.4)."
 
 [[grade]]
 criterion = "A-2.2"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Agent-Version."
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Agent-Version (AP§7.4)."
 
 [[grade]]
 criterion = "A-2.3"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Repo."
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Repo (AP§7.4)."
 
 [[grade]]
 criterion = "A-2.4"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Work."
+reason = "The default launch sends no request to the proxy. In proxy mode AGY_LLM_GATEWAY_HEADERS sets X-Zygo-Work (AP§7.4)."
 
 [[grade]]
 criterion = "A-3.1"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so the model picker shows Google models rather than zygo roles."
+reason = "The default launch shows the native models. In proxy mode the model list shows the session's roles (AP§7.2)."
 
 [[grade]]
 criterion = "A-3.2"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so default models are native Google IDs rather than zygo roles."
+reason = "The default launch shows the native models. In proxy mode the default model is a role (AP§7.2, AP§7.3)."
 
 [[grade]]
 criterion = "A-3.3"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing; AGY model tiers resolve inside AGY rather than to zygo roles."
+reason = "The default launch shows the native models. In proxy mode the three tiers resolve to roles (AP§7.2, AP§7.3)."
 
 [[grade]]
 criterion = "A-4.1"
 status = "not-met"
-reason = "Local-only native client only; no proxy routing under terms 6(a)/6(b) and no verified mapping of built-in AGY subagents to zygo roles."
+reason = "No mapping of the built-in subagents of agy to roles is verified."
 
 [[grade]]
 criterion = "A-4.2"
 status = "not-met"
-reason = "Local-only native client only; no proxy routing under terms 6(a)/6(b) and no verified zygo-<role> subagent generation with exact model routing."
+reason = "No mapping of the built-in subagents of agy to roles is verified."
 
 [[grade]]
 criterion = "A-5.1"
@@ -258,7 +258,7 @@ reason = "zygo status handler integration and identity enforcement for AGY statu
 [[grade]]
 criterion = "A-9.3"
 status = "not-met"
-reason = "Local-only AGY has no proxy context telemetry and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+reason = "Not implemented for agy (AP§12); zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
 
 [[grade]]
 criterion = "A-9.4"
@@ -268,7 +268,7 @@ reason = "Local-only AGY has no live compaction override and zygo statusLine han
 [[grade]]
 criterion = "A-9.5"
 status = "not-met"
-reason = "Local-only AGY has no proxy token/savings telemetry and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+reason = "Not implemented for agy (AP§12); zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
 
 [[grade]]
 criterion = "A-9.6"
@@ -303,19 +303,19 @@ evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches
 [[grade]]
 criterion = "A-9.12"
 status = "not-met"
-reason = "Local-only AGY has no proxy quota telemetry and no verified zygo statusLine handler (fixtures/agy/callbacks.json)."
+reason = "Not implemented for agy (AP§12); zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
 
 [[grade]]
 criterion = "A-10.1"
 status = "met"
-evidence = ["test:crates/zygo-launch/tests/agy.rs::agy_env_denylist_strips_secrets_and_gateway_key"]
-reason = "AGY ClientSpec env_deny includes AGY_LLM_GATEWAY_API_KEY alongside the common env denylist."
+evidence = ["test:crates/zygo-launch/tests/agy.rs::agy_env_denylist_strips_secrets_and_gateway_key", "test:crates/zygo-launch/tests/agy.rs::agy_proxy_mode_env_args_and_start_message"]
+reason = "AGY ClientSpec env_deny includes AGY_LLM_GATEWAY_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY, GOOGLE_GEMINI_BASE_URL, and AGY_ADC_AUTH alongside the common env denylist, and proxy mode removes inherited AGY_LLM_GATEWAY_* override rows (AP§8.1)."
 
 [[grade]]
 criterion = "A-10.2"
 status = "met"
-evidence = ["fixture:fixtures/agy/launch.json", "test:crates/zygo-launch/tests/agy.rs::agy_launch_builds_private_independent_settings"]
-reason = "Local-only AGY launches issue no proxy session token and pass no URL or token into child config or environment; zygo reads no AGY login store."
+evidence = ["fixture:fixtures/agy/launch.json", "test:crates/zygo-launch/tests/agy.rs::agy_launch_builds_private_independent_settings", "test:crates/zygo-launch/tests/agy.rs::agy_proxy_mode_env_args_and_start_message"]
+reason = "True for the default launch: no proxy session token is issued and no URL or token enters child config or environment; zygo reads no AGY login store. In proxy mode the session token is in AGY_LLM_GATEWAY_API_KEY in the environment of agy (AP§8.1)."
 
 [[grade]]
 criterion = "A-11.1"
@@ -337,8 +337,9 @@ reason = "Verified on AGY 1.6.1 via PreInvocation injectSteps (D31): one main st
 
 [[grade]]
 criterion = "A-12.1"
-status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so --profile cannot map roles to models through a proxy for AGY."
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/agy.rs::agy_proxy_mode_env_args_and_start_message", "test:crates/zygo-launch/tests/agy.rs::agy_proxy_mode_proof_passes_and_fails", "test:crates/zygo-launch/tests/agy.rs::agy_proxy_mode_stop_lines_and_no_fallback", "test:crates/zygo-launch/tests/agy.rs::agy_launch_profile_local_only_and_precedence_layers"]
+reason = "With an explicit --profile <name> (or pane profile), agy starts in proxy mode with the profile's roles and providers after the gateway proof passes (AP§6, AP§8, AP§13.4)."
 
 [[grade]]
 criterion = "A-13.1"
@@ -365,7 +366,7 @@ reason = "zygo-<role> subagent prompt delivery is not implemented or verified on
 [[grade]]
 criterion = "A-16.1"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy window rewriting and AGY exposes no verified soft compaction window setting."
+reason = "Not implemented for agy (AP§12)."
 
 [[grade]]
 criterion = "A-16.2"
@@ -385,7 +386,7 @@ reason = "lists_compact_tool is false on agy; the compact MCP tool is not listed
 [[grade]]
 criterion = "A-17.2"
 status = "not-met"
-reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy SSE rewrite and no native hook or MCP compaction trigger is verified."
+reason = "Not implemented for agy (AP§12)."
 
 [[grade]]
 criterion = "A-18.1"

@@ -83,6 +83,12 @@ The proxy reads this row; it holds no other values for the type. zygo never read
 - Claude Code reads the session token (in `ANTHROPIC_CUSTOM_HEADERS`) once at start. The session has no idle expiry: its token stays valid while its launcher runs.
 - A login token in the environment (`CLAUDE_CODE_OAUTH_TOKEN`) is removed by the denylist and is not supported. Use `/login`.
 
+## Antigravity (`zygo agy`)
+
+`zygo agy` starts in **native mode** by default: no proxy, no `AGY_*` gateway variables, and native Gemini models. zygo never reads Antigravity's login store, and a Google login never goes through the proxy.
+
+Only an explicit profile (`--profile <name>` or a loadout pane `profile`) enables **proxy mode** through the local in-process proxy on `/genai`. Proxy mode requires a passing gateway proof (`agy models` hitting `/genai/v1beta/models`) and refuses `--server`, `[server] url`, and `agy --server`. Roles pinned to a `claude` login provider are refused for `agy` in proxy mode. Conversations keep the mode that made them (`--continue` is refused when mode cannot be determined before launch).
+
 ## A pool of logins for workspace members
 
 A pool is a folder in user config whose subdirectories are Claude Code config directories, each with its own login. A workspace member that takes a directory from the pool runs on the login of its directory: each of its roles whose model has a `claude` route is pinned to `claude`.

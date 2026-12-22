@@ -193,6 +193,11 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared. [plugin-host:106]
 - PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` says "the plugin zygo-work is not loaded"; there is no user-config fallback for this verb. [plugin-host:116]
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393. [plugin-host:127]
+- AP-P4 (deferred): capture a real `googleSearch` request from `agy` and verify a reply shape `agy` accepts (AP§14 P4). [docs/specs/2026-12-22-agy-proxy-design.md:413]
+- AP-P5 (observed): on `agy` 1.6.2, `--effort none`, `xhigh`, and `max` are rejected for gateway model `"lead"` (`exit 1`); only `low`, `medium`, and `high` emit `thinkingLevel`. [docs/premises.md:155]
+- AP-P6 (deferred): `agy` 1.6.2 sends distinct `labels.cascade_id != labels.root_cascade_id` for `invoke_subagent`, but the proxy does not yet emit per-subagent `usage.db` rows (AP§12, AP§14 P6). [docs/specs/2026-12-22-agy-proxy-design.md:415]
+- AP-P7 (observed): on `agy` 1.6.2, `inputTokenLimit: 10000, outputTokenLimit: 32000` fails `checkpoint config validation` (`MaxTokenLimit`) and `45000`/`4000` fails `maxMessageTokens must be positive, got 0`; `200000`/`32000` compacts automatically at `190000`. [docs/premises.md:155]
+- AP-P8 (unverified): no `:generateContent` call or separate title request was observed in `agy` 1.6.2 print mode (`gateway-title.json` also used `:streamGenerateContent?alt=sse`); non-print functions that use `:generateContent` and untested F15 model names remain unverified (AP§14 P8). [docs/specs/2026-12-22-agy-proxy-design.md:417]
 
 ## Closed in the consolidation
 
