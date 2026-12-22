@@ -1,6 +1,6 @@
 # zygo: verification policy approval and the verification guard — design
 
-**Status:** draft; waits for the operator's review.
+**Status:** approved by the operator 2026-12-21.
 **Date:** 2026-12-21
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`), `docs/specs/2026-11-24-workspace-definition-design.md` (`R§n`), `docs/specs/2026-12-07-zygo-marketplace-design.md` (`MK§n`), `docs/specs/2026-12-01-feature-modules-design.md` (`FM§n`). `VG§n` is a section of this document.
 **Source:** the draft "RFC: Native Verification Topology & Reconciliation Support in zygo" (2026-12-21). This design replaces it. VG§13 lists each part of the RFC and its result.
