@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, HookReply, LiveWindow, PluginForm, PrintMode, ResumeKind, SessionText, TurnEnd};
+use super::{flag, ArgClass, ArgFlag, Arity, ClientSpec, Dialect, HookReply, LiveWindow, PluginForm, PrintMode, ResumeKind, SessionText, TurnEnd};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "agy",
@@ -19,7 +19,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     release_source: None,
     status_line: false,
     hook_input,
-    dialect: None,
+    dialect: Some(Dialect::Anthropic),
     request_class_header: None,
     compaction_header: None,
     agent_id_header: None,
@@ -58,7 +58,17 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     turn_end: TurnEnd::Unavailable,
     plugin_form: PluginForm::Converted,
     installed_plugins: None,
-    env_deny: &["AGY_LLM_GATEWAY_API_KEY"],
+    env_deny: &[
+        "AGY_LLM_GATEWAY_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_GEMINI_BASE_URL",
+        "AGY_ADC_AUTH",
+    ],
     env_markers: &[],
     env_set: &[],
     live_window: LiveWindow::Refused("Antigravity does not support changing the live window"),

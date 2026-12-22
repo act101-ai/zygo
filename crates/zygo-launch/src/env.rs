@@ -20,7 +20,7 @@ impl Env {
     }
 }
 
-const PREFIXES: [&str; 3] = ["ANTHROPIC_", "OPENAI_", "OPENROUTER_"];
+const PREFIXES: [&str; 4] = ["ANTHROPIC_", "OPENAI_", "OPENROUTER_", "AGY_LLM_GATEWAY_"];
 /// The team token's variable and one-shot launcher control vars; the client rows are in the descriptors (K§6.1.2 concern 11).
 const EXACT: [&str; 2] = ["ZYGO_TEAM_TOKEN", crate::restore::RESTORE_OF_ENV];
 /// Set by a member launch (§8.4 "Set"); removed from every other child (workspaces design AU58).

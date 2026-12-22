@@ -1,3 +1,6 @@
 - `crates/zygo-config/src/check.rs:1069`: `p.profile.as_ref().is_some_and(|name| !cfg.profile.contains_key(name))` emits an `"unknown profile"` warning even when `profile = "none"`, though `"none"` means no profile (`crates/zygo-config/src/profile.rs:55`).
 - `crates/zygo-proxy/src/forward.rs:438`: `genai_client::request` runs once before candidate fallback using the first non-Claude candidate's `Target`, while `Encoder` uses the actually served candidate's `Target::of(c)`; on fallback, incoming `thoughtSignature` values bound to candidate 1 would be dropped.
 - `crates/zygo-proxy/src/translate/genai_client.rs:50`: `temperature` and `top_p` are forwarded even when `thinking` is enabled; Anthropic Messages API rejects non-default values with extended thinking.
+- `crates/zygo-core/src/client/antigravity.rs:16`: `refuse_below` is `None` while `min_version` is `"1.6.1"`; AP§8.4 notes that an agy version below the minimum stops a launch in proxy mode.
+- `crates/zygo-proxy/tests/genai_route.rs:367`: comment still says `agy` keeps `ClientSpec.dialect = None` until N6 (stale comment after N6).
+- `crates/zygo-launch/src/client/agy/mod.rs:608`: `picked_model` still returns `None`, so a CLI `--model <role>@<provider>` flag is not inspected by `launch_mode::decide`.
