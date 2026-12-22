@@ -23,6 +23,9 @@ const DEFAULT_THINKING_BUDGET: u64 = 8192;
 /// The longest upstream error message echoed in a Gemini SSE error chunk.
 const ECHO_MAX: usize = 512;
 
+/// Refusal text for requests carrying a `googleSearch` tool (AP§7.5).
+const WEB_SEARCH_UNAVAILABLE: &str = "zygo: web search is not available with a profile";
+
 /// A genai request body as a Messages request body for `model` (AP§7.1).
 ///
 /// `t` binds `thoughtSignature` decoding to the target provider and upstream model.
@@ -35,8 +38,8 @@ pub fn request(req: &Value, model: &str, t: &Target, facts: Option<&Facts>) -> R
 
     let system = system_text(obj.get("systemInstruction"))?;
     let messages = convert_contents(obj.get("contents"), t)?;
-    let tools = convert_tools(obj.get("tools"))?;
     let mut adj = Vec::new();
+    let tools = convert_tools(obj.get("tools"), &mut adj)?;
     let missing_tool_thinking = last_model_tool_turn_lacks_thinking(&messages);
     let cfg = generation_config(obj.get("generationConfig"), facts, !missing_tool_thinking, &mut adj)?;
 
@@ -227,16 +230,28 @@ fn function_response_content(v: Option<&Value>) -> String {
 }
 
 /// Converts `tools[].functionDeclarations[]` to Messages `tools[]` with lowercased JSON Schema type names.
-fn convert_tools(v: Option<&Value>) -> Result<Vec<Value>, ZygoError> {
+///
+/// Per AP§7.5, `search_web` is removed with adjustment `tool_removed:search_web`, and any `googleSearch` (or
+/// `google_search`) tool entry is refused with HTTP 501 `UNIMPLEMENTED`.
+fn convert_tools(v: Option<&Value>, adj: &mut Vec<Adjustment>) -> Result<Vec<Value>, ZygoError> {
     let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
     let arr = v.as_array().ok_or_else(|| bad("tools must be an array"))?;
     let mut out = Vec::new();
     for entry in arr {
+        if let Some(obj) = entry.as_object()
+            && (obj.get("googleSearch").is_some_and(|v| !v.is_null()) || obj.get("google_search").is_some_and(|v| !v.is_null()))
+        {
+            return Err(ZygoError::new(StatusCode::NOT_IMPLEMENTED, "zygo_web_search_unavailable", WEB_SEARCH_UNAVAILABLE));
+        }
         let Some(decls) = entry.get("functionDeclarations").and_then(Value::as_array) else {
             continue;
         };
         for fd in decls {
             let name = s(fd, "name").filter(|n| !n.is_empty()).ok_or_else(|| bad("functionDeclaration: missing name"))?;
+            if name == "search_web" {
+                adj.push(Adjustment("tool_removed:search_web".into()));
+                continue;
+            }
             let mut schema = match fd.get("parameters") {
                 None | Some(Value::Null) => json!({"type": "object"}),
                 Some(p) if p.is_object() => p.clone(),
@@ -851,4 +866,278 @@ impl Encoder {
             }]
         }));
     }
+}
+
+// ---- Messages JSON (or SSE) → genai JSON (AP§7.1) ----
+
+/// A Messages JSON reply as one non-streaming genai JSON reply for `model` and target `t` (AP§7.1).
+pub fn response(msg: &Value, model: &str, t: &Target) -> (Value, Vec<Adjustment>) {
+    response_with_options(msg, model, t, false)
+}
+
+/// Like [`response`], optionally emitting `thinking` text as `{"text": ..., "thought": true}` parts.
+pub(crate) fn response_with_options(msg: &Value, _model: &str, t: &Target, include_thoughts: bool) -> (Value, Vec<Adjustment>) {
+    let stop = s(msg, "stop_reason");
+    let refused = stop == Some("refusal");
+    let mut parts: Vec<Value> = Vec::new();
+    let mut pending_sig: Option<String> = None;
+    let mut first_call_idx: Option<usize> = None;
+    let mut last_text_idx: Option<usize> = None;
+
+    for b in msg.get("content").and_then(Value::as_array).into_iter().flatten() {
+        match s(b, "type").unwrap_or("") {
+            "text" => {
+                if let Some(text) = s(b, "text").filter(|x| !x.is_empty()) {
+                    last_text_idx = Some(parts.len());
+                    parts.push(json!({ "text": text }));
+                }
+            }
+            "thinking" => {
+                let text = s(b, "thinking").unwrap_or("");
+                let sig = s(b, "signature").unwrap_or("");
+                if include_thoughts && !text.is_empty() {
+                    parts.push(json!({ "text": text, "thought": true }));
+                }
+                if pending_sig.is_none() && (!text.is_empty() || !sig.is_empty()) {
+                    let block = json!({ "type": "thinking", "thinking": text, "signature": sig });
+                    let mark = encode_thinking(t, &block);
+                    if mark.len() <= MARK_MAX {
+                        pending_sig = Some(mark);
+                    }
+                }
+            }
+            "redacted_thinking" => {
+                if pending_sig.is_none()
+                    && let Some(data) = s(b, "data")
+                {
+                    let block = json!({ "type": "redacted_thinking", "data": data });
+                    let mark = encode_thinking(t, &block);
+                    if mark.len() <= MARK_MAX {
+                        pending_sig = Some(mark);
+                    }
+                }
+            }
+            "tool_use" if !refused => {
+                let name = s(b, "name").unwrap_or("");
+                let args = b.get("input").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+                let idx = parts.len();
+                if first_call_idx.is_none() {
+                    first_call_idx = Some(idx);
+                }
+                parts.push(json!({ "functionCall": { "name": name, "args": args } }));
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(sig) = pending_sig {
+        if let Some(idx) = first_call_idx.or(last_text_idx)
+            && let Some(obj) = parts[idx].as_object_mut()
+        {
+            obj.insert("thoughtSignature".into(), Value::String(sig));
+        } else {
+            parts.push(json!({ "text": "", "thoughtSignature": sig }));
+        }
+    }
+
+    let out = json!({
+        "candidates": [{
+            "content": { "role": "model", "parts": parts },
+            "finishReason": finish_reason(stop),
+            "index": 0
+        }],
+        "usageMetadata": usage_metadata(usage_fields(msg.get("usage")))
+    });
+    (out, Vec::new())
+}
+
+enum CollectBlock {
+    Text(String),
+    Thinking { text: String, sig: String },
+    Redacted(String),
+    ToolUse { id: String, name: String, input: String, saw_delta: bool },
+}
+
+impl CollectBlock {
+    fn into_value(self) -> Value {
+        match self {
+            CollectBlock::Text(text) => json!({ "type": "text", "text": text }),
+            CollectBlock::Thinking { text, sig } => json!({ "type": "thinking", "thinking": text, "signature": sig }),
+            CollectBlock::Redacted(data) => json!({ "type": "redacted_thinking", "data": data }),
+            CollectBlock::ToolUse { id, name, input, .. } => json!({ "type": "tool_use", "id": id, "name": name, "input": input_of(Some(&input)) }),
+        }
+    }
+}
+
+/// Collects a Messages SSE stream into a single Messages JSON object (for `:generateContent` when an upstream ignores `stream: false`).
+pub(crate) fn collect_message(sse: &[u8]) -> Result<Value, ZygoError> {
+    let bad_stream = || ZygoError::new(StatusCode::BAD_GATEWAY, "zygo_upstream_bad_response", "upstream response could not be translated");
+    let too_long = || ZygoError::new(StatusCode::BAD_GATEWAY, "zygo_upstream_bad_response", "upstream event too long");
+
+    let mut data: Option<Vec<u8>> = None;
+    let mut usage: Usage = [0; 4];
+    let mut stop_reason: Option<String> = None;
+    let mut content: Vec<Value> = Vec::new();
+    let mut open: Option<(u64, CollectBlock)> = None;
+    let mut ended = false;
+
+    let mut dispatch = |raw: &[u8]| -> Result<bool, ZygoError> {
+        let v: Value = serde_json::from_slice(raw).map_err(|_| bad_stream())?;
+        let index = v.get("index").and_then(Value::as_u64);
+        match s(&v, "type").unwrap_or("") {
+            "message_start" => {
+                usage = usage_fields(v.get("message").and_then(|m| m.get("usage")));
+            }
+            "content_block_start" => {
+                if let Some((_, blk)) = open.take() {
+                    content.push(blk.into_value());
+                }
+                if let (Some(i), Some(cb)) = (index, v.get("content_block")) {
+                    let blk = match s(cb, "type").unwrap_or("") {
+                        "text" => Some(CollectBlock::Text(s(cb, "text").unwrap_or("").to_owned())),
+                        "thinking" => Some(CollectBlock::Thinking {
+                            text: s(cb, "thinking").unwrap_or("").to_owned(),
+                            sig: s(cb, "signature").unwrap_or("").to_owned(),
+                        }),
+                        "redacted_thinking" => s(cb, "data").map(|d| CollectBlock::Redacted(d.to_owned())),
+                        "tool_use" => Some(CollectBlock::ToolUse {
+                            id: s(cb, "id").unwrap_or("").to_owned(),
+                            name: s(cb, "name").unwrap_or("").to_owned(),
+                            input: cb.get("input").map_or_else(|| "{}".to_owned(), Value::to_string),
+                            saw_delta: false,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(blk) = blk {
+                        open = Some((i, blk));
+                    }
+                }
+            }
+            "content_block_delta" => {
+                let (Some(i), Some(delta)) = (index, v.get("delta")) else { return Ok(false) };
+                if let Some((oi, blk)) = open.as_mut()
+                    && *oi == i
+                {
+                    match (s(delta, "type"), blk) {
+                        (Some("text_delta"), CollectBlock::Text(buf)) => {
+                            if let Some(t) = s(delta, "text") {
+                                if buf.len().saturating_add(t.len()) > HOLD_MAX {
+                                    return Err(too_long());
+                                }
+                                buf.push_str(t);
+                            }
+                        }
+                        (Some("thinking_delta"), CollectBlock::Thinking { text, sig }) => {
+                            if let Some(t) = s(delta, "thinking") {
+                                if text.len().saturating_add(sig.len()).saturating_add(t.len()) > HOLD_MAX {
+                                    return Err(too_long());
+                                }
+                                text.push_str(t);
+                            }
+                        }
+                        (Some("signature_delta"), CollectBlock::Thinking { text, sig }) => {
+                            if let Some(p) = s(delta, "signature") {
+                                if text.len().saturating_add(sig.len()).saturating_add(p.len()) > HOLD_MAX {
+                                    return Err(too_long());
+                                }
+                                sig.push_str(p);
+                            }
+                        }
+                        (Some("input_json_delta"), CollectBlock::ToolUse { input, saw_delta, .. }) => {
+                            if let Some(p) = s(delta, "partial_json").filter(|p| !p.is_empty()) {
+                                if !*saw_delta {
+                                    *saw_delta = true;
+                                    input.clear();
+                                }
+                                if input.len().saturating_add(p.len()) > HOLD_MAX {
+                                    return Err(too_long());
+                                }
+                                input.push_str(p);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "content_block_stop" => {
+                if let Some((oi, _)) = &open
+                    && Some(*oi) == index
+                    && let Some((_, blk)) = open.take()
+                {
+                    content.push(blk.into_value());
+                }
+            }
+            "message_delta" => {
+                if let Some(r) = v.get("delta").and_then(|d| s(d, "stop_reason")) {
+                    stop_reason = Some(r.to_owned());
+                }
+                for (have, new) in usage.iter_mut().zip(usage_fields(v.get("usage"))) {
+                    *have = (*have).max(new);
+                }
+            }
+            "message_stop" => {
+                if let Some((_, blk)) = open.take() {
+                    content.push(blk.into_value());
+                }
+                return Ok(true);
+            }
+            "error" => {
+                let e = v.get("error");
+                let status = e.and_then(|e| s(e, "type")).map_or(StatusCode::BAD_GATEWAY, error_type_status);
+                let message = e.and_then(|e| s(e, "message")).unwrap_or("upstream error");
+                return Err(ZygoError::new(status, "zygo_upstream_failed", cut(message)));
+            }
+            _ => {}
+        }
+        Ok(false)
+    };
+
+    for line in sse.split(|&b| b == b'\n') {
+        if ended {
+            break;
+        }
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            if let Some(d) = data.take() {
+                ended = dispatch(&d)?;
+            }
+        } else if let Some(d) = line.strip_prefix(b"data:") {
+            let d = d.strip_prefix(b" ").unwrap_or(d);
+            let cur = data.as_ref().map_or(0, Vec::len);
+            if cur.saturating_add(d.len()).saturating_add(usize::from(data.is_some())) > HOLD_MAX {
+                return Err(too_long());
+            }
+            match &mut data {
+                Some(held) => {
+                    held.push(b'\n');
+                    held.extend_from_slice(d);
+                }
+                None => data = Some(d.to_vec()),
+            }
+        }
+    }
+    if !ended && let Some(d) = data.take() {
+        ended = dispatch(&d)?;
+    }
+    if !ended {
+        return Err(ZygoError::new(StatusCode::BAD_GATEWAY, "zygo_upstream_bad_response", "upstream stream ended early"));
+    }
+
+    let mut msg = Map::new();
+    msg.insert("type".into(), json!("message"));
+    msg.insert("role".into(), json!("assistant"));
+    msg.insert("content".into(), Value::Array(content));
+    if let Some(r) = stop_reason {
+        msg.insert("stop_reason".into(), json!(r));
+    }
+    msg.insert(
+        "usage".into(),
+        json!({
+            "input_tokens": usage[0],
+            "cache_read_input_tokens": usage[1],
+            "cache_creation_input_tokens": usage[2],
+            "output_tokens": usage[3],
+        }),
+    );
+    Ok(Value::Object(msg))
 }

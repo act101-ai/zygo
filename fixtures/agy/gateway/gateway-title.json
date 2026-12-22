@@ -1,0 +1,72 @@
+{
+  "kind": "LOCAL",
+  "method": "POST",
+  "host": "127.0.0.1:8099",
+  "path": "/v1beta/models/fast:streamGenerateContent?alt=sse",
+  "headers": [
+    [
+      "Host",
+      "127.0.0.1:8099"
+    ],
+    [
+      "User-Agent",
+      "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=amd64; cl=1050352594; auth_method=gateway)"
+    ],
+    [
+      "Content-Length",
+      "420"
+    ],
+    [
+      "Authorization",
+      "Bearer probe-key-not-real"
+    ],
+    [
+      "Content-Type",
+      "application/json"
+    ],
+    [
+      "X-Goog-Ext-525006001-Bin",
+      "CiphbnRpZ3Jhdml0eS5jbGlfZ2F0ZXdheS5lbnZfcHJvZC50aWVyX3BhaWQ="
+    ],
+    [
+      "Accept-Encoding",
+      "gzip"
+    ]
+  ],
+  "body": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "say hello interactive"
+          }
+        ]
+      }
+    ],
+    "systemInstruction": {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Generate a short title for the user request."
+        }
+      ]
+    },
+    "labels": {
+      "client": "antigravity-cli",
+      "goog-originating-logical-product-id": "00000000-0000-0000-0000-000000000001",
+      "goog-originating-service-id": "0000-0000-0001"
+    },
+    "generationConfig": {
+      "thinkingConfig": {
+        "includeThoughts": false,
+        "thinkingBudget": 0
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "body": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"MOCK-ANSWER hello from the local mock\"}]}, \"finishReason\": \"STOP\", \"index\": 0}], \"usageMetadata\": {\"promptTokenCount\": 100, \"candidatesTokenCount\": 10, \"totalTokenCount\": 110}, \"modelVersion\": \"mock\", \"responseId\": \"mock-1\"}\r\n\r\n"
+  }
+}

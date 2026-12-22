@@ -182,9 +182,11 @@ fn text_fixture_round_trips_with_lowercased_schema_usage_and_no_labels() {
     assert_eq!(msgs[0]["role"], "user");
     assert!(msgs[0]["content"][0]["text"].as_str().unwrap().contains("say hello"));
 
-    // Tool declarations kept and schema type names lowercased recursively.
+    // Tool declarations kept (minus `search_web`, AP§7.5) and schema type names lowercased recursively.
     let tools = sent["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 2);
+    assert!(tools.iter().all(|t| t["name"] != "search_web"));
+    assert!(hd.get("x-zygo-adjustments").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("tool_removed:search_web")));
     let read_file = tools.iter().find(|t| t["name"] == "read_file").unwrap();
     assert_eq!(read_file["input_schema"]["type"], "object");
     assert_eq!(read_file["input_schema"]["properties"]["Path"]["type"], "string");

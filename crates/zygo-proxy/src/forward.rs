@@ -322,16 +322,21 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
     handle_inner(app, s, route, req, None).await
 }
 
-/// The genai streaming route after stage 1 (AP§7.1). Every error reply uses Gemini error form.
-pub(crate) async fn handle_genai(app: Arc<App>, s: Arc<SessionState>, model: String, req: Request) -> Response {
-    handle_inner(app, s, ModelRoute::Genai, req, Some(model)).await
+/// The genai `:streamGenerateContent` (`stream = true`) or `:generateContent` (`stream = false`) route after stage 1
+/// (AP§7.1). Every error reply uses Gemini error form.
+pub(crate) async fn handle_genai(app: Arc<App>, s: Arc<SessionState>, model: String, stream: bool, req: Request) -> Response {
+    handle_inner(app, s, ModelRoute::Genai, req, Some((model, stream))).await
 }
 
-async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, req: Request, genai_model: Option<String>) -> Response {
+async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, req: Request, genai_info: Option<(String, bool)>) -> Response {
     let start = app.clock.now();
     let h = req.headers();
     let client = s.agent.spec();
     let hint = |n: Option<&str>| n.and_then(|n| h.get(n)).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let route_path = match (&route, &genai_info) {
+        (ModelRoute::Genai, Some((_, false))) => "/genai/v1beta/models/:generateContent",
+        _ => route.client_path(),
+    };
     let row = RequestRow {
         ts: app.clock.utc().unix_timestamp(),
         session: s.id.clone(),
@@ -342,7 +347,7 @@ async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, re
         agent_type: hint(client.agent_type_header),
         request_class: hint(client.request_class_header),
         compaction: client.compaction_header.is_some_and(|n| h.contains_key(n)),
-        route: route.client_path().into(),
+        route: route_path.into(),
         profile: s.profile.as_ref().map(|p| p.name.clone()),
         repo: s.repo.clone(),
         work_item: s.work.clone(),
@@ -363,7 +368,7 @@ async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, re
         in_flight: None,
         upstream_error: None,
     });
-    match run(&app, &s, route, req, genai_model, &mut slot, start).await {
+    match run(&app, &s, route, req, genai_info, &mut slot, start).await {
         Ok(r) => r,
         Err(e) => {
             if let Some(p) = slot.as_mut() {
@@ -414,7 +419,7 @@ async fn run(
     s: &Arc<SessionState>,
     route: ModelRoute,
     req: Request,
-    genai_model: Option<String>,
+    genai_info: Option<(String, bool)>,
     slot: &mut Option<Pending>,
     start: Instant,
 ) -> Result<Response, ZygoError> {
@@ -426,7 +431,8 @@ async fn run(
     let cfg_now = app.served().cfg.clone();
     let mut initial_adjustments = Vec::new();
     let mut genai_include_thoughts = false;
-    let (body, changed) = if let Some(model_name) = genai_model {
+    let genai_stream = genai_info.as_ref().is_some_and(|(_, st)| *st);
+    let (body, changed) = if let Some((model_name, stream)) = genai_info {
         let wanted = format!("models/{model_name}");
         let listed = models::list_genai(s, &cfg_now)["models"].as_array().is_some_and(|ms| ms.iter().any(|m| m["name"].as_str() == Some(&wanted)));
         if !listed {
@@ -443,7 +449,10 @@ async fn run(
             .find(|p| p.kind != ProviderKind::Claude)
             .map(|p| Target { provider: p.name.clone(), upstream_model: p.upstream_model.clone() })
             .unwrap_or_else(|| Target { provider: String::new(), upstream_model: pre.model.clone() });
-        let (msg_body, adj) = genai_client::request(&body, &model_name, &target, model_facts)?;
+        let (mut msg_body, adj) = genai_client::request(&body, &model_name, &target, model_facts)?;
+        if !stream {
+            msg_body["stream"] = Value::Bool(false);
+        }
         initial_adjustments = adj;
         (msg_body, true)
     } else {
@@ -759,7 +768,44 @@ async fn run(
         headers.remove(CONTENT_LENGTH);
         raw = key_scrubbed(raw, k);
     }
-    let upstream: Upstream = if genai && status.is_success() && !streamed {
+    let upstream: Upstream = if genai && !genai_stream && status.is_success() {
+        let bytes = read_capped(raw).await.map_err(|e| read_failed(slot, c, &adjustments, e))?;
+        let mut m = if streamed {
+            let mapped_bytes = if c.dialect != Dialect::Anthropic {
+                let mut m = StreamMapper::new(c.dialect, &Target::of(c)).errors(estimate, key);
+                let mut rf = armed.then(|| RestoreFilter::new(nulls));
+                let mut out = event_bytes(m.push(&bytes), &mut rf, m.ended());
+                if !m.ended() {
+                    out.extend_from_slice(&event_bytes(m.finish_events(), &mut rf, true));
+                }
+                out
+            } else if armed {
+                let mut rf = RestoreFilter::new(nulls);
+                let mut out = rf.push_raw(&bytes);
+                out.extend_from_slice(&rf.finish_raw());
+                out
+            } else {
+                bytes.to_vec()
+            };
+            genai_client::collect_message(&mapped_bytes).map_err(|e| read_failed(slot, c, &adjustments, e))?
+        } else {
+            let anthropic = c.dialect == Dialect::Anthropic;
+            let v = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .filter(|v| if anthropic { is_message(v) } else { is_response(v, c.dialect) })
+                .ok_or_else(|| read_failed(slot, c, &adjustments, upstream_bad_response()))?;
+            let mut m = if anthropic { v } else { translate_response(&v, c.dialect, &Target::of(c)) };
+            if armed {
+                nulls.restore_message(&mut m);
+            }
+            m
+        };
+        adjustments.extend(call_dropped_code(take_calls_dropped(&mut m)));
+        let msg_bytes = serde_json::to_vec(&m).unwrap_or_default();
+        msg = Some(m);
+        streamed = false;
+        futures_util::stream::once(async move { Ok(Bytes::from(msg_bytes)) }).boxed()
+    } else if genai && status.is_success() && !streamed {
         let bytes = read_capped(raw).await.map_err(|e| read_failed(slot, c, &adjustments, e))?;
         let anthropic = c.dialect == Dialect::Anthropic;
         let v = serde_json::from_slice::<Value>(&bytes)
@@ -854,10 +900,20 @@ async fn run(
     };
     // A translated 2xx to a Responses client, or any 2xx to a genai client: the encoder after the tee (K§6.4.2 C3, AP§7.1).
     let encode = if genai && status.is_success() {
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        headers.remove(CONTENT_LENGTH);
-        let enc = genai_client::Encoder::new().with_target(Target::of(c)).with_include_thoughts(genai_include_thoughts);
-        Some(Encode::Genai(Box::new(enc)))
+        if genai_stream {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+            headers.remove(CONTENT_LENGTH);
+            let enc = genai_client::Encoder::new().with_target(Target::of(c)).with_include_thoughts(genai_include_thoughts);
+            Some(Encode::Genai(Box::new(enc)))
+        } else {
+            let (r, codes) =
+                genai_client::response_with_options(msg.as_ref().unwrap_or(&Value::Null), &client_model, &Target::of(c), genai_include_thoughts);
+            adjustments.extend(codes);
+            let out = Bytes::from(serde_json::to_vec(&r).unwrap_or_default());
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(out.len()));
+            Some(Encode::Whole(out))
+        }
     } else if ctx.dialect == Dialect::Openai && translated && status.is_success() {
         let t = Target::of(c);
         let calls = calls.unwrap_or_default();
@@ -886,7 +942,7 @@ async fn run(
     // A Responses stream is read in lines too: its upstream `error` lines are rewritten before the encoder (K§6.4.4).
     let line_stages = ctx.line_mode || ctx.plugin_line_mode;
     let lines = line_stages || matches!(encode, Some(Encode::Stream(_)));
-    if lines && status.is_success() && sse_upstream {
+    if lines && status.is_success() && sse_upstream && !matches!(encode, Some(Encode::Whole(_))) {
         tee.arm_line_mode();
     }
     if tee.line_mode() {

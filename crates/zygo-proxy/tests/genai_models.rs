@@ -316,7 +316,7 @@ fn other_genai_paths_return_404_and_405_in_gemini_form() {
     for (method, path) in [
         ("GET", "genai"),
         ("GET", "genai/v1beta/other"),
-        ("POST", "genai/v1beta/models/code:generateContent"),
+        ("POST", "genai/v1beta/models/code:embedContent"),
         ("POST", "genai/v1beta/models/code:countTokens"),
     ] {
         let (s, _, b) = if method == "POST" { h.post_as(path, &[], &json!({})) } else { h.get_as(path, &[]) };
