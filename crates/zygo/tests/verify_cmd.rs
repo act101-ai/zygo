@@ -755,3 +755,204 @@ fn wrong_use_exits_2() {
     let o = f.command().arg("extra").output().unwrap();
     assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
 }
+
+/// Acceptance 13 with the real runtime. `ZYGO_TEST_CI_VERIFY` is the folder of a plugin that holds the skill
+/// `ci-verify`; `ZYGO_TEST_ACT_LITE`, when set, is the act-lite launcher `bin/act-lite-mcp`.
+mod real {
+    use super::*;
+
+    const ADR: &str = "# Context\n# Decision\n# Tier justification\n# Runner\n# Fallback\n# Deferred decisions\n# Retirement record\n";
+    const ADD: &str = "def add(a, b):\n    return a + b\n";
+    const PYTHON: &str = r#"targeted = ["python3", "-m", "unittest", "{target}"]
+full = ["python3", "-m", "unittest"]
+count_format = "python""#;
+
+    /// The policy with one runner whose commands and count are `commands`.
+    fn policy(commands: &str) -> String {
+        let tier = |name: &str| {
+            format!("[tiers.{name}]\nexecution = \"manual\"\nchecks = [\"test\"]\nkind = \"test\"\nrunners = [\"python\"]\ntrigger = \"manual\"\nprovider = \"optional\"\nadr = \"#runner\"\n")
+        };
+        format!(
+            r##"equivalence_groups = []
+[meta]
+schema = 1
+adr = "docs/adr/0001.md"
+provider = "act-lite"
+downgrade = "degrade"
+mode = "shadow"
+[receipt]
+mode = "best-effort"
+bind = ["base", "tree", "topology"]
+cache = ".zygo/cache/last-receipt.json"
+[reconciliation]
+strategy = "manual"
+max_attempts = 3
+[[runners]]
+id = "python"
+roots = ["src", "tests"]
+{commands}
+target_format = "file"
+test_mapping = {{ "src" = ["tests/test_calc.py"], "tests" = ["tests/test_calc.py"] }}
+adr = "#runner"
+{}{}{}cadence = "weekly"
+[fallbacks]
+full_local = "#fallback"
+integration = "#fallback"
+[[targets]]
+id = "linux"
+configuration = "default"
+"##,
+            tier("local"),
+            tier("integration"),
+            tier("async")
+        )
+    }
+
+    fn write(f: &Fx, path: &str, text: &str) {
+        let file = f.repo.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    fn commit(f: &Fx) {
+        git(&f.repo, &["add", "-A"]);
+        git(&f.repo, &["commit", "-q", "-m", "c"]);
+    }
+
+    /// Commits the policy on the checked-out branch and approves it.
+    fn approve(f: &Fx, text: &str) {
+        write(f, ".zygo/verification.toml", text);
+        commit(f);
+        let ws = zygo_workspace::identity::workspace_id(&f.repo.join(".git").canonicalize().unwrap());
+        let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()));
+        approve_policy_in(&common::home_paths(&f.home).approvals_file, &ws, &digest, &f.head()).unwrap();
+    }
+
+    /// A Python project on `main` with an approved policy, the real runtime in the session and `work` checked out.
+    fn project(commands: &str) -> Fx {
+        let plugin = PathBuf::from(std::env::var_os("ZYGO_TEST_CI_VERIFY").expect("set ZYGO_TEST_CI_VERIFY to the plugin folder"));
+        let t = tempfile::tempdir().unwrap();
+        let (repo, home) = (t.path().join("repo"), t.path().join("home"));
+        let sd = SessionDir::new(t.path().join("session"));
+        for d in [&repo, &home, &sd.root] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(home.join("config.toml"), common::NO_MARKETPLACE).unwrap();
+        let f = Fx { t, repo, home, sd };
+        git(&f.repo, &["init", "-q", "-b", "main"]);
+        write(&f, ".gitignore", "__pycache__/\n");
+        write(&f, "src/__init__.py", "");
+        write(&f, "src/calc.py", ADD);
+        write(&f, "tests/__init__.py", "");
+        write(
+            &f,
+            "tests/test_calc.py",
+            "import unittest\n\nfrom src.calc import add\n\n\nclass Add(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n",
+        );
+        write(&f, "docs/adr/0001.md", ADR);
+        approve(&f, &policy(commands));
+        git(&f.repo, &["checkout", "-q", "-b", "work"]);
+        std::fs::create_dir_all(f.scripts()).unwrap();
+        std::fs::copy(plugin.join("skills/ci-verify/scripts/verification.py"), f.scripts().join("verification.py")).expect("the runtime");
+        f
+    }
+
+    fn server(f: &Fx) -> PathBuf {
+        f.sd.root.join("plugins/act-lite/bin/act-lite-mcp")
+    }
+
+    fn set_server(f: &Fx, run: &str) {
+        std::fs::create_dir_all(server(f).parent().unwrap()).unwrap();
+        std::fs::write(server(f), format!("#!/bin/sh\n{run}\n")).unwrap();
+        std::fs::set_permissions(server(f), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    /// One run: the reply, after the record is compared with it. A runtime log that zygo did not store is noted in
+    /// `lost`.
+    fn run(f: &Fx, what: &str, lost: &mut Vec<String>) -> Value {
+        let mut c = f.command();
+        c.env_remove("PYTHONPATH");
+        if std::env::var_os("CLAUDE_PLUGIN_DATA").is_none() {
+            c.env("CLAUDE_PLUGIN_DATA", f.t.path().join("plugin-data"));
+        }
+        // With no delivered server the runtime takes `act-lite` from `PATH`; this test has it from the launcher only.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        c.env("PATH", std::env::join_paths(std::env::split_paths(&path).filter(|d| !d.join("act-lite").exists())).unwrap());
+        let start = Instant::now();
+        let o = c.output().expect("run zygo");
+        let out = reply(&o);
+        eprintln!("{what}: exit {:?}, {:?}, {out}", o.status.code(), start.elapsed());
+        let r = f.record().unwrap();
+        assert_eq!(json!({"result": r.result, "selection": r.selection, "reason": r.reason, "failed": r.failed, "logs": r.logs}), out, "{what}");
+        assert_eq!(r.commit, f.head(), "{what}");
+        assert_eq!(r.base, git(&f.repo, &["merge-base", "main", "HEAD"]), "{what}");
+        let code = match r.result {
+            Outcome::Passed => 0,
+            Outcome::Failed => 1,
+            Outcome::Unknown => 3,
+        };
+        assert_eq!(o.status.code(), Some(code), "{what}");
+        if r.logs.is_empty() || r.reason.contains("not stored") {
+            lost.push(format!("{what}: {}", r.reason));
+        }
+        out
+    }
+
+    fn outcome(reply: &Value) -> (&str, &str) {
+        (reply["result"].as_str().unwrap(), reply["selection"].as_str().unwrap_or("none"))
+    }
+
+    #[test]
+    #[ignore = "needs the real ci-verify runtime: set ZYGO_TEST_CI_VERIFY (and ZYGO_TEST_ACT_LITE)"]
+    fn zygo_verify_with_the_real_runtime() {
+        let f = project(PYTHON);
+        let lost = &mut Vec::new();
+        let launcher = std::env::var("ZYGO_TEST_ACT_LITE").ok();
+        if let Some(launcher) = &launcher {
+            set_server(&f, &format!("exec '{launcher}' \"$@\""));
+        }
+        let changed = format!("{ADD}\n\ndef double(a):\n    return add(a, a)\n");
+        write(&f, "src/calc.py", &changed);
+        commit(&f);
+        let out = run(&f, "a real change", lost);
+        assert_eq!(outcome(&out), ("passed", if launcher.is_some() { "mapped" } else { "full" }));
+
+        write(&f, "src/calc.py", "def add(a, b):\n    return a - b\n");
+        commit(&f);
+        let out = run(&f, "a failing test", lost);
+        assert_eq!((outcome(&out).0, &out["failed"]), ("failed", &json!(["python"])));
+
+        write(&f, "src/calc.py", &changed);
+        commit(&f);
+        git(&f.repo, &["checkout", "-q", "main"]);
+        assert_eq!(outcome(&run(&f, "a commit of the default branch", lost)), ("passed", "full"));
+
+        write(&f, "README", "ahead\n");
+        commit(&f);
+        git(&f.repo, &["checkout", "-q", "work"]);
+        assert_eq!(outcome(&run(&f, "a branch behind the default branch", lost)).0, "passed");
+
+        set_server(&f, "exit 1");
+        assert_eq!(outcome(&run(&f, "an act-lite that fails", lost)), ("passed", "full"));
+        std::fs::remove_file(server(&f)).unwrap();
+        assert_eq!(outcome(&run(&f, "no act-lite", lost)), ("passed", "full"));
+        assert!(lost.is_empty(), "runtime logs that zygo did not store: {lost:#?}");
+    }
+
+    #[test]
+    #[ignore = "needs the real ci-verify runtime: set ZYGO_TEST_CI_VERIFY"]
+    fn an_exit_code_count_passes_with_nonempty_tests_only() {
+        let quiet = "targeted = [\"python3\", \"-c\", \"print('done')\", \"{target}\"]\nfull = [\"python3\", \"-c\", \"print('done')\"]\ncount_format = \"exit-code\"";
+        let f = project(&format!("{quiet}\nnonempty_tests = true"));
+        let lost = &mut Vec::new();
+        write(&f, "src/calc.py", &format!("{ADD}# one\n"));
+        commit(&f);
+        assert_eq!(outcome(&run(&f, "exit-code with nonempty_tests", lost)).0, "passed");
+
+        git(&f.repo, &["checkout", "-q", "main"]);
+        approve(&f, &policy(quiet));
+        git(&f.repo, &["checkout", "-q", "work"]);
+        assert_eq!(outcome(&run(&f, "exit-code without nonempty_tests", lost)).0, "unknown");
+        assert!(lost.is_empty(), "runtime logs that zygo did not store: {lost:#?}");
+    }
+}
