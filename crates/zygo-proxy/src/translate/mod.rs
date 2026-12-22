@@ -2,6 +2,7 @@
 
 pub mod chat;
 pub mod facts;
+pub mod genai_client;
 pub mod reasoning;
 pub mod responses;
 pub mod responses_client;

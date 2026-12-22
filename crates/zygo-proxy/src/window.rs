@@ -135,7 +135,7 @@ pub fn responses_compact_tool(client: &ClientSpec, namespace: Option<&str>, name
 pub fn route_compact_tool(client: &ClientSpec, route: ModelRoute, name: &str) -> bool {
     match route {
         ModelRoute::Responses => responses_compact_tool(client, None, name),
-        ModelRoute::Messages | ModelRoute::CountTokens => compact_tool(client, name),
+        ModelRoute::Messages | ModelRoute::CountTokens | ModelRoute::Genai => compact_tool(client, name),
     }
 }
 

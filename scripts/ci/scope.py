@@ -199,6 +199,7 @@ ALONE_READS = (
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
     ("fixtures/agy", ("zygo-launch",)),
+    ("fixtures/agy/gateway", ("zygo-proxy",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),

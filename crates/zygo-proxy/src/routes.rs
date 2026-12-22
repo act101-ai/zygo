@@ -50,6 +50,7 @@ pub(crate) fn router(app: Arc<App>) -> Router {
         .route("/openai/v1/chat/completions", post(not_in_v1))
         .route("/openai/v1/models", get(openai_models))
         .route("/genai/v1beta/models", get(genai_models))
+        .route("/genai/v1beta/models/{*rest}", post(genai_model_post))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .with_state(app)
@@ -370,6 +371,25 @@ async fn genai_models(State(app): State<Arc<App>>, h: HeaderMap) -> Response {
             }
             Json(models::list_genai(&s, &app.served().cfg)).into_response()
         }
+        Err(e) => genai_error(e.status, &e.message),
+    }
+}
+
+/// `POST /genai/v1beta/models/<model>:streamGenerateContent` (AP§7.1). Other methods under `/genai/v1beta/models/`
+/// return 404 in Gemini error form.
+async fn genai_model_post(State(app): State<Arc<App>>, rest: Result<Path<String>, PathRejection>, req: Request) -> Response {
+    let Ok(Path(rest)) = rest else {
+        return genai_error(StatusCode::NOT_FOUND, "no such route");
+    };
+    let Some(raw_model) = rest.strip_suffix(":streamGenerateContent") else {
+        return genai_error(StatusCode::NOT_FOUND, "no such route");
+    };
+    let model = raw_model.strip_prefix("models/").unwrap_or(raw_model);
+    if model.is_empty() || model.contains('/') {
+        return genai_error(StatusCode::NOT_FOUND, "no such route");
+    }
+    match model_identity(req.headers(), &app.sessions) {
+        Ok(s) => forward::handle_genai(app, s, model.to_owned(), req).await,
         Err(e) => genai_error(e.status, &e.message),
     }
 }
