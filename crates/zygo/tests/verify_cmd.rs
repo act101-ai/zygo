@@ -25,7 +25,7 @@ opts = dict(zip(args[1::2], args[2::2]))
 with open(os.path.join(here, "control.json")) as f:
     ctl = json.load(f)
 with open(os.path.join(here, "argv.json"), "w") as f:
-    json.dump({"argv": args, "isolated": sys.flags.isolated, "path": sys.path}, f)
+    json.dump({"argv": args, "data": os.environ.get("CLAUDE_PLUGIN_DATA"), "isolated": sys.flags.isolated, "path": sys.path}, f)
 
 def git(*a):
     return subprocess.check_output(["git", "-C", opts["--repo"], *a])
@@ -187,6 +187,7 @@ impl Fx {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             // The checkout must never be on the import path, whatever the caller's variables say.
             .env("PYTHONPATH", &self.repo)
+            .env("CLAUDE_PLUGIN_DATA", self.t.path().join("other-plugin"))
             .env_remove("ZYGO_SESSION")
             .stdin(Stdio::null());
         // A test runner in the background ignores SIGINT, and an ignored signal stays ignored.
@@ -293,6 +294,9 @@ fn the_delivered_act_lite_is_given() {
     assert_eq!(f.verify().status.code(), Some(0));
     let argv = std::fs::read_to_string(f.scripts().join("argv.json")).unwrap();
     assert!(argv.contains("\"--act-lite\"") && argv.contains("act-lite-mcp"), "{argv}");
+    // The launcher deletes other versions in its data folder: never in the folder that the caller's variable names.
+    let argv: Value = serde_json::from_str(&argv).unwrap();
+    assert_eq!(argv["data"], json!(common::home_paths(&f.home).cache_dir.join("act-lite")));
 }
 
 /// The lookup covers the folders of the other clients (OpenCode, Antigravity).
@@ -389,6 +393,18 @@ fn a_mismatch_is_unknown() {
         assert_eq!(reply(&o)["result"], "unknown", "{shown}");
         assert_eq!(f.record().unwrap().result, Outcome::Unknown, "{shown}");
     }
+}
+
+#[test]
+fn an_early_stop_keeps_the_reason_of_the_runtime() {
+    let stopped = |result: &str| json!({"exit": 1, "out": {"policy_digest": null, "tree": null, "result": result, "reason": "invalid policy"}});
+    let f = Fx::ready(stopped("unknown"));
+    assert_eq!(f.verify().status.code(), Some(3));
+    let r = f.record().unwrap();
+    assert_eq!((r.result.name(), r.reason.as_str()), ("unknown", "invalid policy"));
+    f.control(stopped("failed"));
+    assert_eq!(f.verify().status.code(), Some(3));
+    assert_eq!(f.record().unwrap().reason, "the runtime result names another policy");
 }
 
 #[test]
@@ -872,9 +888,9 @@ configuration = "default"
     fn run(f: &Fx, what: &str, lost: &mut Vec<String>) -> Value {
         let mut c = f.command();
         c.env_remove("PYTHONPATH");
-        if std::env::var_os("CLAUDE_PLUGIN_DATA").is_none() {
-            c.env("CLAUDE_PLUGIN_DATA", f.t.path().join("plugin-data"));
-        }
+        // Two versions of `calc.py` have one size, and a checkout can write them in one second: Python then takes the
+        // cached bytecode of the other version.
+        c.env("PYTHONDONTWRITEBYTECODE", "1");
         // With no delivered server the runtime takes `act-lite` from `PATH`; this test has it from the launcher only.
         let path = std::env::var_os("PATH").unwrap_or_default();
         c.env("PATH", std::env::join_paths(std::env::split_paths(&path).filter(|d| !d.join("act-lite").exists())).unwrap());

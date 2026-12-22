@@ -314,8 +314,9 @@ pub(super) fn find_python(top: &Path, path: Option<&OsStr>) -> Option<PathBuf> {
 #[derive(Deserialize)]
 struct Answer {
     schema: u64,
-    policy_digest: String,
-    tree: String,
+    /// `None` in an `unknown` answer of a run that stopped before the runtime read them, as `tree`.
+    policy_digest: Option<String>,
+    tree: Option<String>,
     result: Outcome,
     selection: Selection,
     reason: String,
@@ -489,7 +490,9 @@ fn verify() -> Result<(i32, String), Stop> {
     // The approval of the policy showed its full commands, so it is the approval that the runtime asks for (VG§9).
     c.arg("--approve-full");
     if let Some(server) = &act_lite {
-        c.arg("--act-lite").arg(server);
+        // The launcher keeps its binary in this folder and deletes the other versions there, so the caller's value,
+        // which can name the data folder of another plugin, does not reach it.
+        c.arg("--act-lite").arg(server).env("CLAUDE_PLUGIN_DATA", paths.cache_dir.join("act-lite"));
     }
     c.current_dir(&co.top).stdin(Stdio::null()).stderr(Stdio::null()).stdout(File::create(&out).map_err(io)?);
     if signals::seen() {
@@ -501,8 +504,9 @@ fn verify() -> Result<(i32, String), Stop> {
     let mut wrong = match &parsed {
         None => Some("the runtime gave no valid result"),
         Some(a) if a.schema != SCHEMA => Some("the runtime result has another schema"),
-        Some(a) if a.policy_digest != in_force.digest => Some("the runtime result names another policy"),
-        Some(a) if a.tree != tree => Some("the runtime result names another tree"),
+        Some(a) if a.result == Outcome::Unknown && a.policy_digest.is_none() && a.tree.is_none() && status.code() != Some(0) => None,
+        Some(a) if a.policy_digest.as_ref() != Some(&in_force.digest) => Some("the runtime result names another policy"),
+        Some(a) if a.tree.as_ref() != Some(&tree) => Some("the runtime result names another tree"),
         Some(a) if status.code().is_none() || (status.code() == Some(0)) != (a.result == Outcome::Passed) => {
             Some("the exit code of the runtime does not agree with its result")
         }
