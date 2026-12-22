@@ -278,12 +278,24 @@ fn tool_call_streams_once_complete_and_tool_result_fixture_maps_with_stable_ids(
     );
 }
 
+fn admit(h: &Harness, id: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let hist = "/home/test/.gemini/antigravity-cli";
+    let store = zygo_core::resume_transport::ResumeTransportStore::new(dir.path().to_path_buf());
+    let key = zygo_core::resume_transport::Key::new("agy", hist, id).unwrap();
+    store.record_proxy_mode(&key, Some("work".into())).unwrap();
+    h.set_genai_admission(dir.path().to_path_buf(), hist.into());
+    dir
+}
+
 #[test]
 fn equal_history_produces_equal_synthetic_ids() {
     let h = Harness::start(Dialect::Anthropic, agent_agy(), &extra_roles_toml());
+    let _adm = admit(&h, "conv-ids");
     h.reply_with(200, "text/event-stream", text_stream_sse(&["done"], 10, 0, 2));
 
     let req = json!({
+        "labels": {"root_cascade_id": "conv-ids"},
         "contents": [
             {"role": "user", "parts": [{"text": "check two files"}]},
             {
@@ -340,6 +352,7 @@ fn equal_history_produces_equal_synthetic_ids() {
 #[test]
 fn compact_fixture_merges_consecutive_user_turns() {
     let h = Harness::start(Dialect::Anthropic, agent_agy(), &extra_roles_toml());
+    let _adm = admit(&h, "conv-0001");
     h.reply_with(200, "text/event-stream", text_stream_sse(&["summary"], 30, 0, 10));
 
     let req = gateway_fixture("gateway-compact");
@@ -386,8 +399,10 @@ fn gemini_model_names_catalog_ids_and_unusable_roles_are_refused() {
 #[test]
 fn bad_function_response_and_cached_content_return_gemini_400() {
     let h = Harness::start(Dialect::Anthropic, agent_agy(), &extra_roles_toml());
+    let _adm = admit(&h, "conv-bad");
 
     let mismatch = json!({
+        "labels": {"root_cascade_id": "conv-bad"},
         "contents": [
             {"role": "user", "parts": [{"text": "go"}]},
             {"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {"Path": "/x"}}}]},

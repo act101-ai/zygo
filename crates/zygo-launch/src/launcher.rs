@@ -428,7 +428,7 @@ impl Launcher {
                 return 1;
             }
         };
-        if opts.member.is_none() && opts.transport_override.is_none() {
+        if !agy && opts.member.is_none() && opts.transport_override.is_none() {
             let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
             if resuming {
                 let store = native_store(adapter.agent(), &opts);
@@ -620,7 +620,11 @@ impl Launcher {
                 out.line(crate::client::agy::AGY_SERVER_ARG_REFUSED);
                 return 2;
             }
-            if let Some(msg) = crate::client::agy::resume_refusal(&opts.args, opts.agent_session.as_ref()) {
+        }
+        if agy {
+            let target = crate::client::agy::resume_target(&orig_args, opts.agent_session.as_ref());
+            let store = native_store(adapter.agent(), &opts);
+            if let Err(msg) = crate::client::agy::check_resume(transport, target.as_ref(), store.as_deref(), &resume_store) {
                 out.line(&msg);
                 return 2;
             }
@@ -917,6 +921,9 @@ impl Launcher {
                         return signals::or_stopped(1);
                     }
                 };
+                if agy_proxy && let Some(history_store) = native_store(adapter.agent(), &opts) {
+                    proxy.set_genai_admission(&grant.session, opts.paths.state_dir().join("resume-transport"), history_store);
+                }
                 let url = proxy.url();
                 let session = grant.session.clone();
                 (Some(grant), End::Local { proxy, session }, Some(url), store_err)
@@ -1189,7 +1196,28 @@ impl Launcher {
         let has_saved_overrides = saved_override.is_some() || saved_style.is_some() || saved_work_size.is_some() || !saved_role_effort.is_empty();
         let mut retain_restore = false;
         if marks.spawned.get() {
-            if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
+            if agy {
+                if has_saved_overrides {
+                    if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
+                        let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id).and_then(|key| {
+                            resume_store.save_choices_preserving_transport(
+                                &key,
+                                saved_style.clone(),
+                                saved_role_effort.clone(),
+                                saved_work_size.clone(),
+                                generation,
+                            )
+                        });
+                        if let Err(e) = result {
+                            out.line(&format!("zygo: cannot save session overrides: {e}"));
+                            retain_restore = true;
+                        }
+                    } else {
+                        out.line("zygo: cannot save session overrides: missing agent session or native store");
+                        retain_restore = true;
+                    }
+                }
+            } else if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
                 let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id).and_then(|key| {
                     resume_store.save_session_overrides(
                         &key,
@@ -1349,17 +1377,7 @@ fn native_store(agent: Agent, opts: &LaunchOpts) -> Option<String> {
         return None;
     };
     let path = if path.is_absolute() { path } else { opts.cwd.join(path) };
-    let mut normalized = PathBuf::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            _ => normalized.push(part.as_os_str()),
-        }
-    }
-    normalized.into_os_string().into_string().ok()
+    zygo_core::resume_transport::normalize_store_path(path)
 }
 
 impl Session<'_> {

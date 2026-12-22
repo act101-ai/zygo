@@ -198,12 +198,24 @@ fn simple_text_sse(text: &str) -> Vec<u8> {
     messages_sse(&evs)
 }
 
+fn admit(h: &Harness, id: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let hist = "/home/test/.gemini/antigravity-cli";
+    let store = zygo_core::resume_transport::ResumeTransportStore::new(dir.path().to_path_buf());
+    let key = zygo_core::resume_transport::Key::new("agy", hist, id).unwrap();
+    store.record_proxy_mode(&key, Some("work".into())).unwrap();
+    h.set_genai_admission(dir.path().to_path_buf(), hist.into());
+    dir
+}
+
 #[test]
 fn thinking_round_trips_on_first_function_call_for_same_model() {
     let h = Harness::start(Dialect::Anthropic, agent_agy(), &extra_models_toml());
+    let _adm = admit(&h, "conv-think-call");
     h.reply_with(200, "text/event-stream", thinking_and_two_calls_sse(&["step 1 ", "step 2"], &["sig_", "abc"], "Checking files."));
 
     let req1 = json!({
+        "labels": {"root_cascade_id": "conv-think-call"},
         "contents": [{"role": "user", "parts": [{"text": "read two files"}]}],
         "generationConfig": {"thinkingConfig": {"includeThoughts": true, "thinkingBudget": 2048}}
     });
@@ -237,6 +249,7 @@ fn thinking_round_trips_on_first_function_call_for_same_model() {
     // Second request sends thoughtSignature back (and omits raw thought text, per F19).
     h.reply_with(200, "text/event-stream", simple_text_sse("done"));
     let req2 = json!({
+        "labels": {"root_cascade_id": "conv-think-call"},
         "contents": [
             {"role": "user", "parts": [{"text": "read two files"}]},
             {
@@ -275,9 +288,11 @@ fn thinking_round_trips_on_first_function_call_for_same_model() {
 #[test]
 fn thinking_attaches_to_last_text_part_when_no_call_and_round_trips() {
     let h = Harness::start(Dialect::Anthropic, agent_agy(), &extra_models_toml());
+    let _adm = admit(&h, "conv-think-text");
     h.reply_with(200, "text/event-stream", thinking_and_text_sse("plan first", "sig_text", &["Hello ", "world!"]));
 
     let req1 = json!({
+        "labels": {"root_cascade_id": "conv-think-text"},
         "contents": [{"role": "user", "parts": [{"text": "greet"}]}],
         "generationConfig": {"thinkingConfig": {"includeThoughts": true, "thinkingBudget": 1500}}
     });
@@ -295,6 +310,7 @@ fn thinking_attaches_to_last_text_part_when_no_call_and_round_trips() {
     // Next turn returns thoughtSignature on the text part; decoded thinking precedes that text block.
     h.reply_with(200, "text/event-stream", simple_text_sse("again"));
     let req2 = json!({
+        "labels": {"root_cascade_id": "conv-think-text"},
         "contents": [
             {"role": "user", "parts": [{"text": "greet"}]},
             {"role": "model", "parts": [{"text": "Hello world!", "thoughtSignature": sig}]},
@@ -312,6 +328,7 @@ fn thinking_attaches_to_last_text_part_when_no_call_and_round_trips() {
 #[test]
 fn thought_signature_for_another_model_or_provider_or_invalid_is_dropped() {
     let h = Harness::start(Dialect::Anthropic, agent_agy(), &extra_models_toml());
+    let _adm = admit(&h, "conv-drop-sig");
     h.reply_with(200, "text/event-stream", simple_text_sse("ok"));
 
     let block = json!({"type": "thinking", "thinking": "secret", "signature": "s1"});
@@ -320,6 +337,7 @@ fn thought_signature_for_another_model_or_provider_or_invalid_is_dropped() {
     let same_target_sig = encode_thinking(&Target { provider: PROVIDER.into(), upstream_model: UPSTREAM_MODEL.into() }, &block);
 
     let req = json!({
+        "labels": {"root_cascade_id": "conv-drop-sig"},
         "contents": [
             {"role": "user", "parts": [{"text": "hi"}]},
             {
@@ -352,6 +370,7 @@ fn thought_signature_for_another_model_or_provider_or_invalid_is_dropped() {
 #[test]
 fn thinking_is_turned_off_when_last_model_tool_turn_lacks_valid_block() {
     let h = Harness::start(Dialect::Anthropic, agent_agy(), &extra_models_toml());
+    let _adm = admit(&h, "conv-think-off");
     h.reply_with(200, "text/event-stream", simple_text_sse("ok"));
 
     let block = json!({"type": "thinking", "thinking": "t", "signature": "s"});
@@ -359,6 +378,7 @@ fn thinking_is_turned_off_when_last_model_tool_turn_lacks_valid_block() {
 
     // Case 1: no thoughtSignature on last model tool turn.
     let no_sig = json!({
+        "labels": {"root_cascade_id": "conv-think-off"},
         "contents": [
             {"role": "user", "parts": [{"text": "go"}]},
             {"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {"Path": "/a"}}}]},
@@ -371,6 +391,7 @@ fn thinking_is_turned_off_when_last_model_tool_turn_lacks_valid_block() {
 
     // Case 2: thoughtSignature for another model gets dropped, so last model tool turn has no valid thinking block.
     let bad_sig = json!({
+        "labels": {"root_cascade_id": "conv-think-off"},
         "contents": [
             {"role": "user", "parts": [{"text": "go"}]},
             {"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {"Path": "/a"}}, "thoughtSignature": wrong_model_sig}]},
@@ -383,6 +404,7 @@ fn thinking_is_turned_off_when_last_model_tool_turn_lacks_valid_block() {
 
     // Case 3: earlier tool turn lacked thinking, but last model turn is text-only -> thinking stays ON.
     let last_text = json!({
+        "labels": {"root_cascade_id": "conv-think-off"},
         "contents": [
             {"role": "user", "parts": [{"text": "go"}]},
             {"role": "model", "parts": [{"functionCall": {"name": "read_file", "args": {"Path": "/a"}}}]},

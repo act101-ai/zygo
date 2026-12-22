@@ -47,40 +47,105 @@ fn has_model_flag(args: &[String]) -> bool {
     before_double_dash(args).iter().any(|a| a == "--model" || a.starts_with("--model="))
 }
 
-/// Refuses resume flags in proxy mode until mode records land (AP§9, N9).
-pub(crate) fn resume_refusal(args: &[String], agent_session: Option<&AgentSession>) -> Option<String> {
+/// Parsed resume argument for agy launches (AP§9.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResumeTarget {
+    Continue,
+    Conversation(String),
+    MissingId,
+}
+
+/// Extracts the resume target from `agent_session` or CLI arguments before `--`.
+pub(crate) fn resume_target(args: &[String], agent_session: Option<&AgentSession>) -> Option<ResumeTarget> {
     if let Some(AgentSession::Resume(id)) = agent_session {
-        return Some(format!(
-            "zygo: conversation {} was made without a profile; resume it without --profile, or start a new conversation",
-            zygo_core::esc(id)
-        ));
+        return Some(ResumeTarget::Conversation(id.clone()));
     }
     let mut iter = before_double_dash(args).iter();
     while let Some(arg) = iter.next() {
         if arg == "--continue" || arg == "-c" {
-            return Some("zygo: name the conversation: --conversation <id>".into());
+            return Some(ResumeTarget::Continue);
         }
         if matches!(arg.as_str(), "--conversation" | "--resume" | "-r") {
             return Some(match iter.next().map(String::as_str).filter(|s| !s.is_empty()) {
-                Some(id) => format!(
-                    "zygo: conversation {} was made without a profile; resume it without --profile, or start a new conversation",
-                    zygo_core::esc(id)
-                ),
-                None => "zygo: resume is not available with a profile yet; start a new conversation".into(),
+                Some(id) => ResumeTarget::Conversation(id.to_owned()),
+                None => ResumeTarget::MissingId,
             });
         }
         if let Some(val) = arg.strip_prefix("--conversation=").or_else(|| arg.strip_prefix("--resume=")) {
-            return Some(if val.is_empty() {
-                "zygo: resume is not available with a profile yet; start a new conversation".into()
-            } else {
-                format!(
-                    "zygo: conversation {} was made without a profile; resume it without --profile, or start a new conversation",
-                    zygo_core::esc(val)
-                )
-            });
+            return Some(if val.is_empty() { ResumeTarget::MissingId } else { ResumeTarget::Conversation(val.to_owned()) });
         }
     }
     None
+}
+
+/// Enforces every row of AP§9.2 at launch using `ResumeTransportStore` and exact AP§10 messages.
+pub(crate) fn check_resume(
+    transport: Transport,
+    target: Option<&ResumeTarget>,
+    store_path: Option<&str>,
+    resume_store: &zygo_core::resume_transport::ResumeTransportStore,
+) -> Result<(), String> {
+    const NAME_CONV: &str = "zygo: name the conversation: --conversation <id>";
+    match target {
+        None => Ok(()),
+        Some(ResumeTarget::MissingId) => Err(NAME_CONV.into()),
+        Some(ResumeTarget::Continue) => match transport {
+            Transport::Proxy => Err(NAME_CONV.into()),
+            Transport::LocalOnly => {
+                let has_proxy = match store_path {
+                    Some(store) => resume_store.has_transport(ID, store, Transport::Proxy),
+                    None => resume_store.has_client_transport(ID, Transport::Proxy),
+                }
+                .map_err(|e| format!("zygo: cannot access saved transport overrides: {e}"))?;
+                if has_proxy {
+                    Err(NAME_CONV.into())
+                } else {
+                    Ok(())
+                }
+            }
+        },
+        Some(ResumeTarget::Conversation(id)) => {
+            let key_id = id.to_ascii_lowercase();
+            let entry_transport = match store_path {
+                Some(store) => {
+                    let key = zygo_core::resume_transport::Key::new(ID, store, &key_id)
+                        .map_err(|_| format!("zygo: invalid agy conversation id {}", zygo_core::esc(id)))?;
+                    let t = resume_store.get(&key).map_err(|e| format!("zygo: cannot access saved transport overrides: {e}"))?;
+                    Some((key, t))
+                }
+                None => None,
+            };
+            match transport {
+                Transport::Proxy => {
+                    if matches!(entry_transport.as_ref().and_then(|(_, t)| *t), Some(Transport::Proxy)) {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "zygo: conversation {} was made without a profile; resume it without --profile, or start a new conversation",
+                            zygo_core::esc(id)
+                        ))
+                    }
+                }
+                Transport::LocalOnly => {
+                    if let Some((key, Some(Transport::Proxy))) = entry_transport {
+                        let profile = resume_store
+                            .get_profile(&key)
+                            .map_err(|e| format!("zygo: cannot access saved transport overrides: {e}"))?
+                            .filter(|p| !p.is_empty());
+                        match profile {
+                            Some(p) => {
+                                let pe = zygo_core::esc(&p);
+                                Err(format!("zygo: conversation {} was made with profile {pe}; add --profile {pe}", zygo_core::esc(id)))
+                            }
+                            None => Err(format!("zygo: conversation {} was made with a profile; add --profile <name>", zygo_core::esc(id))),
+                        }
+                    } else {
+                        Ok(())
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Whether `role` resolves to at least one usable non-`claude` provider for `agent` (AP§6.3, AP§7.3).
@@ -617,8 +682,8 @@ impl AgentAdapter for Agy {
             if has_server_arg(&ctx.args) {
                 anyhow::bail!("agy --server is not available with a profile");
             }
-            if let Some(msg) = resume_refusal(&ctx.args, None) {
-                anyhow::bail!("{}", msg.strip_prefix("zygo: ").unwrap_or(&msg));
+            if matches!(resume_target(&ctx.args, None), Some(ResumeTarget::Continue | ResumeTarget::MissingId)) {
+                anyhow::bail!("name the conversation: --conversation <id>");
             }
         }
         let mut supplied = None;
@@ -706,8 +771,8 @@ impl AgentAdapter for Agy {
             if has_server_arg(&ctx.args) {
                 return Some("agy --server is not available with a profile".into());
             }
-            if let Some(msg) = resume_refusal(&ctx.args, None) {
-                return Some(msg.strip_prefix("zygo: ").unwrap_or(&msg).to_string());
+            if matches!(resume_target(&ctx.args, None), Some(ResumeTarget::Continue | ResumeTarget::MissingId)) {
+                return Some("name the conversation: --conversation <id>".into());
             }
         }
         None

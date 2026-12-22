@@ -408,6 +408,26 @@ mod agy_identity_tests {
     }
 }
 
+fn agy_main_conversation_id(bytes: &[u8], statusline: bool) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let key = if statusline { "session_id" } else { "rootConversationId" };
+    let id = v.get(key)?.as_str()?.trim();
+    (!id.is_empty()).then(|| id.to_ascii_lowercase())
+}
+
+/// AP§9.1: record `Transport::Proxy` and the session's profile in `ResumeTransportStore` for the main conversation ID.
+fn record_agy_proxy_mode(sd: &SessionDir, paths: &Paths, bytes: &[u8], statusline: bool) {
+    let Ok(view) = SessionView::load(sd) else { return };
+    if view.transport != zygo_core::Transport::Proxy {
+        return;
+    }
+    let Some(id) = agy_main_conversation_id(bytes, statusline) else { return };
+    let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from) else { return };
+    let Some(store_path) = zygo_core::resume_transport::normalize_store_path(home.join(".gemini/antigravity-cli")) else { return };
+    let Ok(key) = zygo_core::resume_transport::Key::new("agy", &store_path, &id) else { return };
+    let _ = zygo_core::resume_transport::ResumeTransportStore::at(paths).record_proxy_mode(&key, view.profile);
+}
+
 fn agy_callback_allowed(sd: &SessionDir, bytes: &[u8], statusline: bool, allow_child: bool) -> bool {
     serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
@@ -465,6 +485,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE, name == "guard") {
             return 0;
         }
+        record_agy_proxy_mode(&sd, &Paths::from_env(), &bytes, name == STATUSLINE);
         agy_stdin = Some(bytes);
     }
     // The session folder of the plugin hooks, read only for a hook that can have them (not `token`, `statusline`).

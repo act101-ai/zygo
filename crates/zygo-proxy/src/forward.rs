@@ -414,6 +414,45 @@ fn pending(slot: &mut Option<Pending>) -> &mut Pending {
     slot.as_mut().expect("the usage row is pending until the response")
 }
 
+/// Exact error message for an unadmitted genai conversation (AP§9.3, AP§10).
+pub const GENAI_CONVERSATION_NOT_ADMITTED: &str = "zygo: this conversation was made without a profile; start a new conversation";
+
+fn genai_has_model_turn(body: &Value) -> bool {
+    body.get("contents").and_then(Value::as_array).is_some_and(|cs| cs.iter().any(|c| c.get("role").and_then(Value::as_str) == Some("model")))
+}
+
+fn genai_root_cascade_id(body: &Value) -> Option<&str> {
+    body.get("labels").and_then(|l| l.get("root_cascade_id")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+async fn check_genai_admission(s: &SessionState, body: &Value) -> Result<(), ZygoError> {
+    let has_model = genai_has_model_turn(body);
+    let root_id = genai_root_cascade_id(body);
+    let admitted = match s.check_genai_admission_memory(root_id, has_model) {
+        Ok(ok) => ok,
+        Err((store_dir, history_store, key_id)) => {
+            let found = tokio::task::spawn_blocking(move || {
+                let store = zygo_core::resume_transport::ResumeTransportStore::new(store_dir);
+                let Ok(key) = zygo_core::resume_transport::Key::new("agy", &history_store, &key_id) else {
+                    return false;
+                };
+                matches!(store.get(&key), Ok(Some(zygo_core::Transport::Proxy)))
+            })
+            .await
+            .unwrap_or(false);
+            if found {
+                s.admit_genai_conversation(root_id.expect("root_id present when Err returned").to_ascii_lowercase());
+            }
+            found
+        }
+    };
+    if admitted {
+        Ok(())
+    } else {
+        Err(ZygoError::new(StatusCode::FORBIDDEN, "zygo_conversation_not_admitted", GENAI_CONVERSATION_NOT_ADMITTED))
+    }
+}
+
 async fn run(
     app: &Arc<App>,
     s: &Arc<SessionState>,
@@ -438,6 +477,7 @@ async fn run(
         if !listed {
             return Err(ZygoError::new(StatusCode::BAD_REQUEST, "zygo_unknown_model", "unknown model name"));
         }
+        check_genai_admission(s, &body).await?;
         genai_include_thoughts =
             body.get("generationConfig").and_then(|g| g.get("thinkingConfig")).and_then(|tc| tc.get("includeThoughts")).and_then(Value::as_bool)
                 == Some(true);

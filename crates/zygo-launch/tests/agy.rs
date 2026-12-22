@@ -1258,7 +1258,7 @@ overrides = { lead = "mock-missing" }"#,
         assert!(!run.stderr.contains("launching without"), "{label}: {}", run.stderr);
     }
 
-    // Resume arguments in proxy mode stop with exit 2 until N9.
+    // Unrecorded resume arguments in proxy mode stop with exit 2 (AP§9.2).
     for args in [
         vec!["--conversation", "11111111-1111-4111-8111-111111111111"],
         vec!["--conversation=11111111-1111-4111-8111-111111111111"],
@@ -1277,6 +1277,163 @@ overrides = { lead = "mock-missing" }"#,
         assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
         assert!(!run.outcome.spawned, "args={args:?}");
         assert!(run.cap.argv.is_empty(), "args={args:?}");
+    }
+}
+
+#[test]
+fn agy_resume_enforces_every_ap9_2_row_at_launch() {
+    use zygo_core::resume_transport::{normalize_store_path, Key, ResumeTransportStore};
+
+    let config = proxy_config(
+        r#"[profile.work]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }
+[profile.other]
+overrides = { lead = "mock-lead", read = "mock-read", code = "mock-code" }"#,
+    );
+    let proxy_id = "11111111-1111-4111-8111-111111111111";
+    let native_id = "22222222-2222-4222-8222-222222222222";
+    let style_id = "33333333-3333-4333-8333-333333333333";
+
+    let seed_proxy = |rig: &harness::Rig, id: &str, profile: Option<&str>| {
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.user.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, id).unwrap();
+        if let Some(p) = profile {
+            store.record_proxy_mode(&key, Some(p.into())).unwrap();
+        } else {
+            let legacy = serde_json::json!([{"key": {"client": "agy", "store": hist, "id": id}, "transport": "proxy", "generation": 1}]);
+            std::fs::create_dir_all(rig.paths.state_dir().join("resume-transport")).unwrap();
+            std::fs::write(rig.paths.state_dir().join("resume-transport/store.json"), serde_json::to_vec(&legacy).unwrap()).unwrap();
+        }
+    };
+
+    // Row 1: Proxy mode, --conversation/-r/--resume <id>, entry proxy -> starts (another profile permitted).
+    for (profile, args) in [
+        ("work", vec!["--conversation", proxy_id]),
+        ("other", vec!["--conversation", proxy_id]),
+        ("other", vec!["-r", proxy_id]),
+        ("other", vec!["--resume", proxy_id]),
+        ("other", vec!["--resume=11111111-1111-4111-8111-111111111111"]),
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some(profile.into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 0, "profile={profile} args={args:?}: {}", run.stderr);
+        assert!(run.outcome.spawned, "profile={profile} args={args:?}");
+        // Mode record must survive resuming without hooks running.
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.user.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, proxy_id).unwrap();
+        assert_eq!(store.get(&key).unwrap(), Some(Transport::Proxy));
+        assert_eq!(store.get_profile(&key).unwrap().as_deref(), Some("work"));
+    }
+
+    // Row 2: Proxy mode, --conversation/-r/--resume <id>, no entry -> exit 2 with exact AP§10 line.
+    let expected_native_in_proxy =
+        format!("zygo: conversation {native_id} was made without a profile; resume it without --profile, or start a new conversation");
+    for args in [
+        vec!["--conversation", native_id],
+        vec!["--conversation=22222222-2222-4222-8222-222222222222"],
+        vec!["-r", native_id],
+        vec!["--resume", native_id],
+    ] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains(&expected_native_in_proxy), "got: {}", run.stderr);
+    }
+
+    // Row 3: Native mode, --conversation/-r/--resume <id>, entry proxy -> exit 2 naming the profile.
+    let expected_proxy_in_native = format!("zygo: conversation {proxy_id} was made with profile work; add --profile work");
+    for args in [vec!["--conversation", proxy_id], vec!["-r", proxy_id], vec!["--resume", proxy_id]] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.args = args.iter().map(|s| (*s).to_string()).collect();
+        });
+        assert_eq!(run.code, 2, "args={args:?}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains(&expected_proxy_in_native), "got: {}", run.stderr);
+    }
+
+    // Row 3 (legacy entry without profile name): fails gracefully with exit 2.
+    {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, None);
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec!["--conversation".into(), proxy_id.into()];
+        });
+        assert_eq!(run.code, 2, "{}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains(&format!("zygo: conversation {proxy_id} was made with a profile; add --profile <name>")), "{}", run.stderr);
+    }
+
+    // Row 4: Native mode, --conversation <id>, no entry -> starts as today.
+    {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec!["--conversation".into(), native_id.into()];
+        });
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(run.outcome.spawned);
+    }
+
+    // Row 5: Proxy mode, --continue / -c -> exit 2 naming --conversation <id>.
+    for arg in ["--continue", "-c"] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.profile = Some("work".into());
+            opts.args = vec![arg.into()];
+            opts.env.0.push(("MOCK_TEST_KEY".into(), "sk-made-up".into()));
+        });
+        assert_eq!(run.code, 2, "arg={arg}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains("zygo: name the conversation: --conversation <id>"), "{}", run.stderr);
+    }
+
+    // Row 6: Native mode, --continue / -c, folder has a proxy entry -> exit 2 naming --conversation <id>.
+    for arg in ["--continue", "-c"] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        seed_proxy(&rig, proxy_id, Some("work"));
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec![arg.into()];
+        });
+        assert_eq!(run.code, 2, "arg={arg}: {}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.stderr.contains("zygo: name the conversation: --conversation <id>"), "{}", run.stderr);
+    }
+
+    // Row 7: Native mode, --continue / -c, folder has no proxy entry (even with style-only entry) -> starts.
+    for arg in ["--continue", "-c"] {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, &config).unwrap();
+        let store = ResumeTransportStore::at(&rig.paths);
+        let hist = normalize_store_path(rig.home.join(".gemini/antigravity-cli")).unwrap();
+        let key = Key::new("agy", &hist, style_id).unwrap();
+        let g = store.reserve_generation().unwrap();
+        store.save_choices_preserving_transport(&key, Some("none".into()), Default::default(), None, g).unwrap();
+        let run = recording_launch(&rig, |opts| {
+            opts.args = vec![arg.into()];
+        });
+        assert_eq!(run.code, 0, "arg={arg}: {}", run.stderr);
+        assert!(run.outcome.spawned);
     }
 }
 

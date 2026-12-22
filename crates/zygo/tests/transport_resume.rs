@@ -413,3 +413,36 @@ fn transport_command_mirrors_restore_without_changing_active_view() {
     assert_eq!(serde_json::to_value(store.get("old").unwrap()).unwrap(), before);
     assert_eq!(SessionView::load(&SessionDir::new(session)).unwrap().transport, Transport::Proxy);
 }
+
+#[test]
+fn transport_verb_refused_in_agy_session() {
+    use zygo_core::{session_dir::SessionDir, session_view::SessionView, Agent, Transport};
+
+    let home = tempfile::tempdir().unwrap();
+    let session = home.path().join("session");
+    std::fs::create_dir(&session).unwrap();
+    let view = SessionView { session: "agy-s1".into(), agent: "agy".parse::<Agent>().unwrap(), transport: Transport::Proxy, ..Default::default() };
+    view.save(&SessionDir::new(session.clone())).unwrap();
+
+    for value in ["local-only", "proxy"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_zygo"))
+            .args(["transport", value])
+            .env("ZYGO_SESSION_DIR", &session)
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "value={value}: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("zygo transport: an agy conversation keeps its mode"),
+            "value={value}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!session.join("overrides.json").exists(), "value={value}: overrides.json must not be created");
+    }
+}

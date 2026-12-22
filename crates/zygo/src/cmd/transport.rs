@@ -6,8 +6,11 @@ use super::verbs::{mirror, Mirror, VerbCtx, NOT_SAVED};
 use super::UsageError;
 
 pub fn run(ctx: &VerbCtx, value: &str) -> anyhow::Result<String> {
-    let transport = value.parse().map_err(|_| UsageError("zygo transport: expected proxy or local-only".into()))?;
     let dir = ctx.session_dir.as_ref().ok_or_else(|| UsageError("zygo transport: not in a zygo session".into()))?;
+    if zygo_core::session_view::SessionView::load(dir).ok().is_some_and(|view| view.agent.spec().id == "agy") {
+        return Err(UsageError("zygo transport: an agy conversation keeps its mode".into()).into());
+    }
+    let transport = value.parse().map_err(|_| UsageError("zygo transport: expected proxy or local-only".into()))?;
     let bytes = read_session_file(&dir.overrides_json()).map_err(|e| anyhow!("zygo transport: cannot read {e:#}"))?;
     let mut overrides = Overrides::parse(bytes.as_deref());
     overrides.transport = Some(transport);
