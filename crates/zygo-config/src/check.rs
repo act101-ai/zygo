@@ -1051,6 +1051,21 @@ fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Sever
                 if p.pool && p.config_dir.is_some() {
                     v.push((Severity::Error, format!("{pp}.pool"), "not with config_dir".into()));
                 }
+                if p.kind == "agy" {
+                    if p.server.is_some() {
+                        v.push((Severity::Error, format!("{pp}.server"), "not with kind = \"agy\"; agy uses the local proxy only".into()));
+                    }
+                    if p.transport.as_ref().and_then(toml::Value::as_str).and_then(|s| s.parse::<zygo_core::Transport>().ok())
+                        == Some(zygo_core::Transport::Proxy)
+                        && p.profile.as_deref().is_none_or(|name| name.is_empty() || name == "none")
+                    {
+                        v.push((
+                            Severity::Error,
+                            format!("{pp}.transport"),
+                            "agy uses the proxy only with a profile; set profile or remove transport".into(),
+                        ));
+                    }
+                }
                 if p.profile.as_ref().is_some_and(|name| !cfg.profile.contains_key(name)) {
                     v.push((Severity::Warning, format!("{pp}.profile"), "unknown profile".into()));
                 }
