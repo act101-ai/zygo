@@ -208,15 +208,18 @@ fn verdicts(v: &Value, path: &str, out: &mut BTreeSet<(String, String)>) {
             for (key, v) in t {
                 if key == "short_circuit_verdicts" {
                     let list = v.as_array().map_or_else(|| vec![v], |a| a.iter().collect());
-                    out.extend(list.into_iter().map(|e| (path.to_string(), e.to_string())));
+                    let shown = if path.is_empty() { "the top table" } else { path };
+                    out.extend(list.into_iter().map(|e| (shown.to_string(), e.to_string())));
+                } else if path.is_empty() {
+                    verdicts(v, key, out);
                 } else {
                     verdicts(v, &format!("{path}.{key}"), out);
                 }
             }
         }
         Value::Array(items) => {
-            for item in items {
-                let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+            for (i, item) in items.iter().enumerate() {
+                let id = item.get("id").and_then(Value::as_str).map_or_else(|| i.to_string(), str::to_string);
                 verdicts(item, &format!("{path}[{id}]"), out);
             }
         }
@@ -227,9 +230,7 @@ fn verdicts(v: &Value, path: &str, out: &mut BTreeSet<(String, String)>) {
 fn short_circuits(old: &Table, new: &Table, out: &mut Vec<String>) {
     let of = |t: &Table| {
         let mut set = BTreeSet::new();
-        if let Some(v) = t.get("tiers") {
-            verdicts(v, "tiers", &mut set);
-        }
+        verdicts(&Value::Table(t.clone()), "", &mut set);
         set
     };
     let before = of(old);
@@ -393,6 +394,19 @@ force_integration = ["Cargo.lock", "infra/**"]
             edit("[tiers.async]\n", "[tiers.async]\nshort_circuit_verdicts = \"X\"\n"),
             [r#"new short_circuit_verdicts entry: tiers.async: "X""#]
         );
+    }
+
+    #[test]
+    fn a_short_circuit_anywhere_and_a_table_with_no_id() {
+        assert_eq!(
+            edit("[tiers.async]\n", "[other.deep]\nshort_circuit_verdicts = [\"X\"]\n[tiers.async]\n"),
+            [r#"new short_circuit_verdicts entry: other.deep: "X""#]
+        );
+        let top = format!("short_circuit_verdicts = [\"X\"]\n{OLD}");
+        assert_eq!(changes(&top), [r#"new short_circuit_verdicts entry: the top table: "X""#]);
+        let two = "[[gates]]\nshort_circuit_verdicts = [\"X\"]\n[[gates]]\n";
+        let new: Table = format!("{two}short_circuit_verdicts = [\"X\"]\n").parse().unwrap();
+        assert_eq!(weaker(&two.parse().unwrap(), &new), [r#"new short_circuit_verdicts entry: gates[1]: "X""#]);
     }
 
     #[test]
