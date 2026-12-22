@@ -16,6 +16,8 @@ pub enum Guard {
     Repeat,
     /// D§9.3: checked in work_verdict; default enforce.
     Dispositions,
+    /// VG§8: checked in work_verdict after dispositions; default notify.
+    Verification,
     Redaction,
     /// FIX-21: Claude attribution in a commit, tag, pull request, issue or release; fixed `enforce`, no `[guards]` key.
     Attribution,
@@ -23,11 +25,11 @@ pub enum Guard {
 
 impl Guard {
     /// The guards set in `[guards]`, in `zygo_config::GUARDS` order.
-    pub const CONFIGURED: [Guard; 7] =
-        [Guard::Claims, Guard::Scope, Guard::Navigation, Guard::Output, Guard::Trailers, Guard::Repeat, Guard::Dispositions];
+    pub const CONFIGURED: [Guard; 8] =
+        [Guard::Claims, Guard::Scope, Guard::Navigation, Guard::Output, Guard::Trailers, Guard::Repeat, Guard::Dispositions, Guard::Verification];
 
     /// Each guard, in `zygo_core::module::order::GUARDS` order (FM§6.10).
-    pub const ALL: [Guard; 9] = [
+    pub const ALL: [Guard; 10] = [
         Guard::Redaction,
         Guard::Attribution,
         Guard::Scope,
@@ -37,6 +39,7 @@ impl Guard {
         Guard::Claims,
         Guard::Repeat,
         Guard::Dispositions,
+        Guard::Verification,
     ];
 
     /// The name of the row of the guard in `GUARDS` (FM§6.10).

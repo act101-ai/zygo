@@ -13,5 +13,6 @@ pub mod repo;
 pub mod report;
 pub mod run;
 pub mod sources;
+pub mod verification;
 
 pub use current::WorkItem;

@@ -40,7 +40,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     sentences: &[SentenceDecl { name: "trailer", gate: ON, capability: "A-8" }],
     doctor_checks: &[],
     config_checks: &[],
-    guards: &[guard("scope"), guard("trailers"), guard("claims"), guard("repeat"), guard("dispositions")],
+    guards: &[guard("scope"), guard("trailers"), guard("claims"), guard("repeat"), guard("dispositions"), guard("verification")],
     metrics: &[
         MetricDecl { name: "units", label: "work units", unit: Unit::Count },
         MetricDecl { name: "guard_events", label: "guard events", unit: Unit::Count },

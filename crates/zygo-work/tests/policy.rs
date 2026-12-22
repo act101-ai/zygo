@@ -69,7 +69,7 @@ fn line(root: &Path, levels: &str) -> String {
     format!("repo policy: {}@main ({levels})", root.display())
 }
 const DEFAULT_LEVELS: &str =
-    "claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce";
+    "claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce, verification notify";
 
 #[test]
 fn defaults_without_file() {
@@ -98,7 +98,7 @@ fn file_on_default_branch_sets_levels() {
     assert_eq!(p.level(Guard::Trailers), Level::Enforce);
     assert_eq!(
         p.describe(),
-        line(r.path(), "claims enforce, scope notify, navigation monitor, output notify, trailers enforce, repeat monitor, dispositions enforce")
+        line(r.path(), "claims enforce, scope notify, navigation monitor, output notify, trailers enforce, repeat monitor, dispositions enforce, verification notify")
     );
 }
 
@@ -152,7 +152,7 @@ fn session_override_is_shown_and_floor_refused() {
     assert_eq!(p.level(Guard::Claims), Level::Enforce);
     assert_eq!(
         p.describe(),
-        line(r.path(), "claims enforce, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce")
+        line(r.path(), "claims enforce, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce, verification notify")
     );
 
     let m2 = merged("[guards]\nmin_level = \"notify\"\n", r.path());
@@ -172,13 +172,14 @@ fn guard_names_and_fixed_levels() {
         (Guard::Trailers, "trailers"),
         (Guard::Repeat, "repeat"),
         (Guard::Dispositions, "dispositions"),
+        (Guard::Verification, "verification"),
         (Guard::Redaction, "redaction"),
         (Guard::Attribution, "attribution"),
     ];
     for (g, n) in names {
         assert_eq!(g.name(), n);
     }
-    assert_eq!(Guard::CONFIGURED.map(Guard::name), ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions"]);
+    assert_eq!(Guard::CONFIGURED.map(Guard::name), ["claims", "scope", "navigation", "output", "trailers", "repeat", "dispositions", "verification"]);
 
     let r = repo(Some("version = 1\n[guards]\nclaims = \"monitor\"\n"), None);
     let p = policy("[guards]\nmin_level = \"enforce\"\n", r.path());
@@ -268,6 +269,6 @@ fn dispositions_from_repo_file() {
     assert_eq!(p.level(Guard::Dispositions), Level::Notify);
     assert_eq!(
         p.describe(),
-        line(r.path(), "claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions notify")
+        line(r.path(), "claims monitor, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions notify, verification notify")
     );
 }

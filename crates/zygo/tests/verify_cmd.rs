@@ -1,0 +1,469 @@
+//! `zygo verify` (verification gate design VG§7, acceptance items 7, 8, 10, 11 and 14). The runtime is a small Python
+//! program that each test writes into a plugin folder of a session; it takes its behaviour from `control.json`. No
+//! network, no act101, no act-lite binary. A test needs `git` and Python 3.11 or later.
+#![cfg(unix)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use zygo_config::repo_def::approve_policy_in;
+use zygo_core::session_dir::SessionDir;
+use zygo_work::verification::{read, Outcome, Selection};
+
+const STAND_IN: &str = r#"
+import hashlib, json, os, subprocess, sys, time
+import sibling
+
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+assert args[0] == "verify", args
+opts = dict(zip(args[1::2], args[2::2]))
+with open(os.path.join(here, "control.json")) as f:
+    ctl = json.load(f)
+with open(os.path.join(here, "argv.json"), "w") as f:
+    json.dump({"argv": args, "isolated": sys.flags.isolated, "path": sys.path}, f)
+
+def git(*a):
+    return subprocess.check_output(["git", "-C", opts["--repo"], *a])
+
+policy = git("show", opts["--policy-ref"] + ":.zygo/verification.toml")
+tree = git("rev-parse", opts["--candidate"] + "^{tree}").decode().strip()
+logs = []
+for name, text in ctl.get("files", {}).items():
+    with open(os.path.join(opts["--log-dir"], name), "w") as f:
+        f.write(text)
+for name, target in ctl.get("symlinks", {}).items():
+    os.symlink(target, os.path.join(opts["--log-dir"], name))
+for name in ctl.get("logs", []):
+    logs.append({"runner": "unit", "file": name})
+if ctl.get("commit_during"):
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "-q", "--allow-empty", "-m", "during")
+if ctl.get("sleep"):
+    open(os.path.join(here, "started"), "w").close()
+    time.sleep(ctl["sleep"])
+if ctl.get("stderr"):
+    sys.stderr.write(ctl["stderr"])
+out = {"schema": 1, "policy_digest": hashlib.sha256(policy).hexdigest(), "tree": tree, "result": "passed",
+       "selection": "mapped", "reason": "mapped by act-lite", "failed": [], "logs": logs}
+out.update(ctl.get("out", {}))
+sys.stdout.write(ctl["raw"] if "raw" in ctl else json.dumps(out))
+sys.exit(ctl.get("exit", 0))
+"#;
+
+const POLICY: &str = "[meta]\nschema_version = 1\n";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TEMPLATE_DIR", "")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C"])
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("git on PATH");
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap().trim().to_string()
+}
+
+struct Fx {
+    t: tempfile::TempDir,
+    repo: PathBuf,
+    home: PathBuf,
+    sd: SessionDir,
+}
+
+impl Fx {
+    /// A repository on `main` with one commit; with `policy`, that commit holds the policy.
+    fn new(policy: bool) -> Fx {
+        let t = tempfile::tempdir().unwrap();
+        let (repo, home) = (t.path().join("repo"), t.path().join("home"));
+        let sd = SessionDir::new(t.path().join("session"));
+        for d in [&repo, &home, &sd.root] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(home.join("config.toml"), common::NO_MARKETPLACE).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("README"), "seed\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "ignored\n").unwrap();
+        if policy {
+            std::fs::create_dir_all(repo.join(".zygo")).unwrap();
+            std::fs::write(repo.join(".zygo/verification.toml"), POLICY).unwrap();
+        }
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "c"]);
+        Fx { t, repo, home, sd }
+    }
+
+    /// A fixture with an approved policy and the stand-in runtime.
+    fn ready(control: Value) -> Fx {
+        let f = Fx::new(true);
+        f.approve();
+        f.runtime(control);
+        f
+    }
+
+    fn approve(&self) {
+        let ws = zygo_workspace::identity::workspace_id(&self.repo.join(".git").canonicalize().unwrap());
+        let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(POLICY.as_bytes()));
+        approve_policy_in(&common::home_paths(&self.home).approvals_file, &ws, &digest, &self.head()).unwrap();
+    }
+
+    fn scripts(&self) -> PathBuf {
+        self.sd.root.join("plugins/act-lite/skills/ci-verify/scripts")
+    }
+
+    fn runtime(&self, control: Value) {
+        let dir = self.scripts();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("verification.py"), STAND_IN).unwrap();
+        std::fs::write(dir.join("sibling.py"), "").unwrap();
+        self.control(control);
+    }
+
+    fn control(&self, control: Value) {
+        std::fs::write(self.scripts().join("control.json"), control.to_string()).unwrap();
+    }
+
+    fn head(&self) -> String {
+        git(&self.repo, &["rev-parse", "HEAD"])
+    }
+
+    fn tree(&self) -> String {
+        git(&self.repo, &["rev-parse", "HEAD^{tree}"])
+    }
+
+    fn command(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_zygo"));
+        common::scratch_home(&mut c, &self.home);
+        c.arg("verify")
+            .current_dir(&self.repo)
+            .env("ZYGO_SESSION_DIR", &self.sd.root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            // The checkout must never be on the import path, whatever the caller's variables say.
+            .env("PYTHONPATH", &self.repo)
+            .env_remove("ZYGO_SESSION")
+            .stdin(Stdio::null());
+        c
+    }
+
+    fn verify(&self) -> Output {
+        self.command().output().expect("run zygo")
+    }
+
+    fn record(&self) -> Option<zygo_work::verification::Record> {
+        read(&self.sd, &self.tree()).unwrap()
+    }
+
+    fn result_texts(&self) -> String {
+        std::fs::read_dir(self.sd.results())
+            .map(|d| d.map(|e| String::from_utf8_lossy(&std::fs::read(e.unwrap().path()).unwrap()).into_owned()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Every file under the session folder, outside the runtime's own folder.
+    fn session_texts(&self) -> String {
+        fn walk(dir: &Path, out: &mut String) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                match e.file_type() {
+                    Ok(t) if t.is_dir() && e.file_name() != "plugins" => walk(&e.path(), out),
+                    Ok(t) if t.is_file() => out.push_str(&String::from_utf8_lossy(&std::fs::read(e.path()).unwrap())),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(&self.sd.root, &mut out);
+        out
+    }
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+fn reply(o: &Output) -> Value {
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}{}", text(&o.stdout), text(&o.stderr)))
+}
+
+/// The exit code 3 with `needle` on stderr.
+#[track_caller]
+fn not_verified(o: &Output, needle: &str) {
+    assert_eq!(o.status.code(), Some(3), "{}{}", text(&o.stdout), text(&o.stderr));
+    assert!(text(&o.stderr).contains(needle), "{}", text(&o.stderr));
+}
+
+#[test]
+fn a_pass_is_recorded_and_printed() {
+    let f = Fx::ready(json!({"files": {"unit.log": "all good\n"}, "logs": ["unit.log"]}));
+    std::fs::write(f.repo.join("ignored"), "x").unwrap();
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let out = reply(&o);
+    assert_eq!((&out["result"], &out["selection"]), (&json!("passed"), &json!("mapped")));
+    assert_eq!(out["failed"], json!([]));
+    assert!(!text(&o.stdout).contains("all good"), "no raw log");
+    let r = f.record().unwrap();
+    assert_eq!((r.result, r.selection), (Outcome::Passed, Some(Selection::Mapped)));
+    assert_eq!((r.commit.as_str(), r.base.as_str()), (f.head().as_str(), f.head().as_str()));
+    assert_eq!(out["logs"], json!(r.logs));
+    assert_eq!(r.logs.len(), 1);
+    assert!(f.result_texts().contains("all good"));
+    let argv: Value = serde_json::from_slice(&std::fs::read(f.scripts().join("argv.json")).unwrap()).unwrap();
+    assert_eq!(argv["isolated"], 1);
+    let top = f.repo.canonicalize().unwrap();
+    assert!(argv["path"].as_array().unwrap().iter().all(|p| !Path::new(p.as_str().unwrap()).starts_with(&top)), "{argv}");
+    let args: Vec<&str> = argv["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    assert_eq!(args[..3], ["verify", "--repo", top.to_str().unwrap()]);
+    assert!(!args.contains(&"--act-lite"), "no act-lite server is delivered: {args:?}");
+}
+
+#[test]
+fn the_delivered_act_lite_is_given() {
+    let f = Fx::ready(json!({}));
+    let server = f.sd.root.join("plugins/act-lite/bin/act-lite-mcp");
+    std::fs::create_dir_all(server.parent().unwrap()).unwrap();
+    std::fs::write(&server, "").unwrap();
+    assert_eq!(f.verify().status.code(), Some(0));
+    let argv = std::fs::read_to_string(f.scripts().join("argv.json")).unwrap();
+    assert!(argv.contains("\"--act-lite\"") && argv.contains("act-lite-mcp"), "{argv}");
+}
+
+/// The lookup covers the folders of the other clients (OpenCode, Antigravity).
+#[test]
+fn the_runtime_of_the_other_clients_is_found() {
+    for (skill, server) in [
+        ("opencode/skills/act-lite-ci-verify", "opencode/plugin-root/act-lite/bin"),
+        ("agy/.agents/plugins/zygo-plugin-zygo-act-lite/skills/act-lite-ci-verify", "agy/.agents/plugins/zygo-plugin-zygo-act-lite/bin"),
+    ] {
+        let f = Fx::new(true);
+        f.approve();
+        let (from, to) = (f.scripts(), f.sd.root.join(skill).join("scripts"));
+        f.runtime(json!({}));
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::rename(from, &to).unwrap();
+        std::fs::create_dir_all(f.sd.root.join(server)).unwrap();
+        std::fs::write(f.sd.root.join(server).join("act-lite-mcp"), "").unwrap();
+        let o = f.verify();
+        assert_eq!(o.status.code(), Some(0), "{skill}: {}", text(&o.stderr));
+        assert!(std::fs::read_to_string(to.join("argv.json")).unwrap().contains("act-lite-mcp"), "{skill}");
+    }
+}
+
+#[test]
+fn a_failure_is_recorded_and_removes_the_pass() {
+    let f = Fx::ready(json!({}));
+    assert_eq!(f.verify().status.code(), Some(0));
+    f.control(json!({"exit": 1, "out": {"result": "failed", "selection": "full", "failed": ["t::a"]}}));
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert_eq!(reply(&o)["failed"], json!(["t::a"]));
+    assert_eq!(f.record().unwrap().result, Outcome::Failed);
+}
+
+/// Acceptance 10: a new commit message keeps the record, a changed file does not.
+#[test]
+fn an_amend_keeps_the_record_and_a_change_does_not() {
+    let f = Fx::ready(json!({}));
+    assert_eq!(f.verify().status.code(), Some(0));
+    git(&f.repo, &["commit", "-q", "--amend", "-m", "new message"]);
+    assert_eq!(f.record().unwrap().result, Outcome::Passed);
+    std::fs::write(f.repo.join("README"), "changed\n").unwrap();
+    git(&f.repo, &["commit", "-q", "-am", "d"]);
+    assert_eq!(f.record(), None);
+}
+
+/// Acceptance 7.
+#[test]
+fn a_dirty_tree_exits_3_with_no_record() {
+    let f = Fx::ready(json!({}));
+    for (file, bytes) in [("untracked", "x"), ("README", "changed\n")] {
+        std::fs::write(f.repo.join(file), bytes).unwrap();
+        not_verified(&f.verify(), "commit your changes first");
+        assert_eq!(f.record(), None, "{file}");
+        let _ = std::fs::remove_file(f.repo.join("untracked"));
+    }
+    assert!(!f.scripts().join("argv.json").exists(), "the runtime did not start");
+}
+
+/// Acceptance 8.
+#[test]
+fn a_commit_during_the_run_gives_unknown() {
+    let f = Fx::ready(json!({"commit_during": true}));
+    let tree = f.tree();
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o.stderr));
+    assert_eq!(reply(&o)["result"], "unknown");
+    assert_eq!(read(&f.sd, &tree).unwrap().unwrap().result, Outcome::Unknown);
+}
+
+/// A forged or wrong answer is never a pass.
+#[test]
+fn a_mismatch_is_unknown() {
+    let big = "x".repeat(2 << 20);
+    let zeros = "0".repeat(64);
+    for control in [
+        json!({"out": {"tree": "0".repeat(40)}}),
+        json!({"out": {"policy_digest": zeros}}),
+        json!({"out": {"schema": 2}}),
+        json!({"out": {"result": "failed"}}),
+        json!({"out": {"result": "unknown"}}),
+        json!({"exit": 1}),
+        json!({"raw": "not json"}),
+        json!({"raw": "{}"}),
+        json!({"raw": big}),
+        json!({"out": {"selection": "some"}}),
+    ] {
+        let f = Fx::ready(control.clone());
+        let o = f.verify();
+        let shown = control.to_string().chars().take(100).collect::<String>();
+        assert_eq!(o.status.code(), Some(3), "{shown}: {}", text(&o.stderr));
+        assert_eq!(reply(&o)["result"], "unknown", "{shown}");
+        assert_eq!(f.record().unwrap().result, Outcome::Unknown, "{shown}");
+    }
+}
+
+#[test]
+fn a_killed_run_leaves_no_pass() {
+    let f = Fx::ready(json!({}));
+    assert_eq!(f.verify().status.code(), Some(0));
+    f.control(json!({"sleep": 3}));
+    let mut child = f.command().stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(8);
+    while !f.scripts().join("started").exists() {
+        assert!(Instant::now() < end, "the runtime did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(f.record().unwrap().result, Outcome::Unknown);
+}
+
+#[test]
+fn a_missing_runtime_is_not_verified() {
+    let f = Fx::new(true);
+    f.approve();
+    // A runtime in the repository is never used.
+    std::fs::create_dir_all(f.repo.join(".git/info")).unwrap();
+    std::fs::write(f.repo.join(".git/info/exclude"), "skills\n").unwrap();
+    std::fs::create_dir_all(f.repo.join("skills/ci-verify/scripts")).unwrap();
+    std::fs::write(f.repo.join("skills/ci-verify/scripts/verification.py"), STAND_IN).unwrap();
+    not_verified(&f.verify(), "no loaded plugin holds the ci-verify runtime");
+    assert_eq!(f.record(), None);
+}
+
+#[test]
+fn a_missing_python_is_not_verified() {
+    let f = Fx::ready(json!({}));
+    // A `PATH` with `git` only, and an old `python3`.
+    let bin = f.t.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|d| d.join("git")).find(|p| p.is_file()).unwrap();
+    std::os::unix::fs::symlink(real, bin.join("git")).unwrap();
+    std::os::unix::fs::symlink("/bin/false", bin.join("python3")).unwrap();
+    let o = f.command().env("PATH", &bin).output().unwrap();
+    not_verified(&o, "Python 3.11 or later not found");
+    assert_eq!(f.record(), None);
+}
+
+#[test]
+fn only_a_file_in_the_log_folder_is_stored() {
+    let f = Fx::ready(json!({}));
+    let outside = f.t.path().join("outside.log");
+    std::fs::write(&outside, "outside-content\n").unwrap();
+    f.control(json!({
+        "files": {"ok.log": "ok-content\n"},
+        "symlinks": {"link.log": outside},
+        "logs": ["../../outside.log", outside, "link.log", "..", "none.log", "ok.log"],
+    }));
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_eq!(reply(&o)["logs"].as_array().unwrap().len(), 1);
+    assert!(reply(&o)["reason"].as_str().unwrap().contains("5 logs not stored"), "{}", text(&o.stdout));
+    let stored = f.result_texts();
+    assert!(stored.contains("ok-content") && !stored.contains("outside-content"), "{stored}");
+}
+
+/// Acceptance 11. The secret is built here, so this file holds no credential-shaped string.
+#[test]
+fn a_secret_is_redacted_everywhere() {
+    let secret = format!("ghp_{}", "a1B2".repeat(9));
+    let line = format!("token={secret}\n");
+    let f = Fx::ready(json!({
+        "files": {"unit.log": line}, "logs": ["unit.log"], "exit": 1, "stderr": line,
+        "out": {"result": "failed", "reason": line, "failed": [line]},
+    }));
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    for (what, s) in [("stdout", text(&o.stdout)), ("stderr", text(&o.stderr)), ("session", f.session_texts())] {
+        assert!(!s.contains(&secret), "{what}: {s}");
+    }
+    assert!(f.result_texts().contains("[REDACTED:"));
+}
+
+#[test]
+fn no_redaction_stores_no_log_and_no_outside_text() {
+    let f = Fx::ready(json!({"files": {"unit.log": "raw-log\n"}, "logs": ["unit.log"], "out": {"reason": "outside-reason"}}));
+    std::fs::write(f.sd.root.join("team.toml"), "[features.redaction]\nsecrets = \"not-a-bool\"\n").unwrap();
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let out = reply(&o);
+    assert_eq!((&out["logs"], &out["failed"]), (&json!([]), &json!([])));
+    assert!(out["reason"].as_str().unwrap().contains("redaction did not run"), "{out}");
+    assert!(!f.session_texts().contains("raw-log") && !text(&o.stdout).contains("outside-reason"));
+}
+
+#[test]
+fn long_and_many_names_are_cut() {
+    let names: Vec<String> = (0..80).map(|i| format!("{i}-{}", "n".repeat(500))).collect();
+    let f = Fx::ready(json!({"exit": 1, "out": {"result": "failed", "reason": "r".repeat(5000), "failed": names}}));
+    let out = reply(&f.verify());
+    assert_eq!(out["failed"].as_array().unwrap().len(), 50);
+    assert!(out["failed"][0].as_str().unwrap().len() <= 200);
+    assert!(out["reason"].as_str().unwrap().len() <= 1000);
+}
+
+/// Acceptance 14.
+#[test]
+fn no_policy_is_no_verification() {
+    let f = Fx::new(false);
+    let o = f.verify();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout), "no verification policy\n");
+    assert_eq!(f.record(), None);
+    assert!(!f.sd.root.join("verify").exists());
+}
+
+#[test]
+fn a_policy_that_is_not_usable_names_the_approval() {
+    let approve = "zygo workspace approve --verification";
+    let f = Fx::new(true);
+    f.runtime(json!({}));
+    not_verified(&f.verify(), approve);
+    // An approved commit that is gone.
+    let ws = zygo_workspace::identity::workspace_id(&f.repo.join(".git").canonicalize().unwrap());
+    approve_policy_in(&common::home_paths(&f.home).approvals_file, &ws, &"a".repeat(64), &"b".repeat(40)).unwrap();
+    not_verified(&f.verify(), approve);
+    std::fs::write(common::home_paths(&f.home).approvals_file, "[[verification").unwrap();
+    not_verified(&f.verify(), approve);
+    assert_eq!(f.record(), None);
+}
+
+#[test]
+fn wrong_use_exits_2() {
+    let f = Fx::ready(json!({}));
+    let o = f.command().env_remove("ZYGO_SESSION_DIR").output().unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    let o = f.command().arg("extra").output().unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+}

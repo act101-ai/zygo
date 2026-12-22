@@ -22,6 +22,7 @@ Commands:
   plugins       Plugins
   auth          Provider credentials: <provider> add|list|status|rm; list (every provider)
   config        Configuration
+  verify        Run the verification of this commit and record the result
   update        Replace the binary from the latest release
   help          Every verb, or one verb's details
   results       Result trimming: on|off|threshold <bytes>

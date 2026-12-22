@@ -4,7 +4,9 @@ pub mod opencode;
 
 use std::path::{Path, PathBuf};
 
+use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
+use zygo_plugins::select::NAV_PLUGINS;
 
 use crate::adapter::AgentAdapter;
 use crate::env::Env;
@@ -23,6 +25,46 @@ pub fn adapter_for(agent: Agent, zygo: PathBuf) -> Box<dyn AgentAdapter> {
         Some((_, make)) => make(zygo),
         None => panic!("client {id}: no row in the adapter table (test the_adapter_table_has_one_row_per_client)"),
     }
+}
+
+/// The folders in `dir`, sorted by name.
+fn folders(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    v.sort();
+    v
+}
+
+/// The folder of the delivered plugins of an Antigravity session.
+fn bundle_plugins(sd: &SessionDir) -> PathBuf {
+    sd.root.join(agy::BUNDLE_SUBDIR).join(".agents").join("plugins")
+}
+
+/// VG§7.2 step 4: the runtime of the skill `ci-verify` in the first delivered plugin of the session that holds it. The
+/// folders are those of the deliveries of each client: the plugin snapshot (Claude Code), the skill folders
+/// `<plugin>-ci-verify` (OpenCode, Antigravity). No `PATH` search and nothing of the repository.
+pub fn delivered_runtime(sd: &SessionDir) -> Option<PathBuf> {
+    let script = |skill: PathBuf| Some(skill.join("scripts").join("verification.py")).filter(|p| p.is_file());
+    let renamed = |skills: PathBuf| {
+        folders(&skills).into_iter().filter(|s| s.file_name().is_some_and(|n| n.to_string_lossy().ends_with("-ci-verify"))).find_map(script)
+    };
+    folders(&sd.root.join("plugins"))
+        .into_iter()
+        .find_map(|p| script(p.join("skills").join("ci-verify")))
+        .or_else(|| renamed(sd.root.join(opencode::ID).join("skills")))
+        .or_else(|| folders(&bundle_plugins(sd)).into_iter().find_map(|p| renamed(p.join("skills"))))
+}
+
+/// `bin/act-lite-mcp` of the delivered act-lite plugin, in the same three deliveries.
+pub fn delivered_act_lite(sd: &SessionDir) -> Option<PathBuf> {
+    let (marketplace, name) = NAV_PLUGINS.0;
+    [
+        sd.root.join("plugins").join(name),
+        sd.root.join(opencode::ID).join("plugin-root").join(name),
+        bundle_plugins(sd).join(format!("zygo-plugin-{marketplace}-{name}")),
+    ]
+    .into_iter()
+    .map(|d| d.join("bin").join("act-lite-mcp"))
+    .find(|p| p.is_file())
 }
 
 /// AU61 (D8, at a resume): `None` when the launch `PATH` has `program`; else `saved` when it is an existing file.

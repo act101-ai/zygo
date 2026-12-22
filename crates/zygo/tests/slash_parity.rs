@@ -559,7 +559,7 @@ const KEEP: &[(&str, &str, &str)] = &[
     (
         "guards claims enforce",
         "guards",
-        "now: claims enforce, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce",
+        "now: claims enforce, scope monitor, navigation monitor, output monitor, trailers notify, repeat monitor, dispositions enforce, verification notify",
     ),
     ("redaction content off", "redaction", "now: secrets on, content off"),
 ];

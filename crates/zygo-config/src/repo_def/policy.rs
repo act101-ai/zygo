@@ -64,6 +64,15 @@ pub fn read_default_policy(top: &Path, git: &dyn GitRunner) -> DefaultPolicy {
     }
 }
 
+/// VG§7.2: the commit of the default branch, found with the ref rules of [`read_default_policy`].
+pub fn default_branch_commit(top: &Path, git: &dyn GitRunner) -> Result<String, String> {
+    match default_commit(top, git, Instant::now() + BUDGET) {
+        Ok((_, commit)) => Ok(commit),
+        Err(NoHead::Absent(full_ref)) => Err(format!("no default branch at {}", esc(&full_ref))),
+        Err(NoHead::Unread(why)) => Err(why),
+    }
+}
+
 /// Why the policy of a commit was not read.
 enum Fault {
     Unread(String),
