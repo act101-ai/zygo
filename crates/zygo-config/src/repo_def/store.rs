@@ -1,10 +1,11 @@
 //! Workspace approvals (R§7.2): [[workspace]] id digest in the plugin approvals file, written with the protocol of
-//! zygo_plugins::approve::approve_in.
+//! zygo_plugins::approve::approve_in. The policy rows (VG§6.2) use the same writer.
 
 use std::io::Write;
 use std::path::Path;
 
 use anyhow::{bail, Context};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use zygo_core::file_lock::{FileLock, Mode};
 
@@ -31,11 +32,11 @@ fn lower_hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn id16(s: &str) -> bool {
+pub(super) fn id16(s: &str) -> bool {
     lower_hex(s, 16)
 }
 
-fn hex64(s: &str) -> bool {
+pub(super) fn hex64(s: &str) -> bool {
     lower_hex(s, 64)
 }
 
@@ -68,6 +69,18 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
     if !hex64(digest) {
         bail!("digest is not 64 lower-case hex characters");
     }
+    let row = format!("id = {}\ndigest = {}\n", quoted(ws_id), quoted(digest));
+    append_row(file, "workspace", &row, |f: &File| f.has(ws_id, digest))
+}
+
+/// `value` as a TOML string.
+pub(super) fn quoted(value: &str) -> String {
+    toml::Value::String(value.to_string()).to_string()
+}
+
+/// The write protocol of R§7.2: appends `[[table]]` with the lines `row` to `file`, unless `present` says that the
+/// file, read under the lock, already has it. `F` is the shape that the file must have before and after.
+pub(super) fn append_row<F: DeserializeOwned>(file: &Path, table: &str, row: &str, present: impl FnOnce(&F) -> bool) -> anyhow::Result<Stored> {
     let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -86,12 +99,11 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| file.display().to_string()),
     };
-    let parsed = toml::from_str::<File>(&text).with_context(|| format!("{}: invalid approvals file", file.display()))?;
-    if parsed.has(ws_id, digest) {
+    let parsed = toml::from_str::<F>(&text).with_context(|| format!("{}: invalid approvals file", file.display()))?;
+    if present(&parsed) {
         return Ok(Stored::AlreadyPresent);
     }
     // Appended as text: every byte already in the file stays.
-    let q = |v: &str| toml::Value::String(v.to_string()).to_string();
     let mut out = text;
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
@@ -99,8 +111,8 @@ pub fn approve_workspace_in(file: &Path, ws_id: &str, digest: &str) -> anyhow::R
     if !out.is_empty() {
         out.push('\n');
     }
-    out.push_str(&format!("[[workspace]]\nid = {}\ndigest = {}\n", q(ws_id), q(digest)));
-    toml::from_str::<File>(&out).with_context(|| format!("{}: workspace is not an array of tables", file.display()))?;
+    out.push_str(&format!("[[{table}]]\n{row}"));
+    toml::from_str::<F>(&out).with_context(|| format!("{}: {table} is not an array of tables", file.display()))?;
 
     let tmp = dir.join(format!(".{name}.{}.tmp", zygo_core::ids::ulid()));
     write_replace(&tmp, &out, file, |from, to| std::fs::rename(from, to))?;

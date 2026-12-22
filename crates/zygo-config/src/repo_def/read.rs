@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use zygo_core::esc;
 
 /// One budget for all the git calls of a read (R§6.1, as `repo_file::GIT_BOUND`).
-const BUDGET: Duration = Duration::from_secs(2);
+pub(super) const BUDGET: Duration = Duration::from_secs(2);
 const REFUSAL: &str = "origin/HEAD points outside refs/remotes/origin/";
 /// git's pathspec-magic variables: inherited, they change what an `ls-tree` pathspec matches, or make it fail.
 const PATHSPEC_ENV: [&str; 4] = ["GIT_ICASE_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS"];
@@ -105,52 +105,68 @@ pub const LISTING_BYTES_MAX: usize = 131072;
 pub fn read_default(top: &Path, git: &dyn GitRunner) -> Read {
     super::trap("read_default");
     let d = Instant::now() + BUDGET;
-    let unread = |why: &str| Read::Unread { why: why.to_string() };
-    let full_ref = match git.git(top, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], d) {
-        Err(w) => return unread(&format!("git symbolic-ref: {w}")),
-        Ok(o) if o.status.success() => {
-            let t = o.stdout.strip_suffix(b"\n").unwrap_or(&o.stdout);
-            let Ok(t) = std::str::from_utf8(t) else { return unread("git symbolic-ref: failed") };
-            if !t.starts_with("refs/remotes/origin/") {
-                return unread(REFUSAL);
-            }
-            t.to_string()
-        }
-        // No such ref, or a direct one: `symbolic-ref` says the same, `show-ref` tells them apart.
-        Ok(o) if quiet_exit(&o, 1) => match exists(top, git, "refs/remotes/origin/HEAD", d) {
-            Err(w) => return unread(&w),
-            Ok(false) => "refs/heads/main".to_string(),
-            Ok(true) => return unread(REFUSAL),
-        },
-        Ok(_) => return unread("git symbolic-ref: failed"),
-    };
-    // The ref by exact name: `rev-parse <name>` would also take `refs/tags/<name>` when the ref is missing.
-    match exists(top, git, &full_ref, d) {
-        Err(w) => return unread(&w),
-        Ok(false) => return Read::Absent { full_ref: Some(full_ref) },
-        Ok(true) => {}
-    }
-    let oid = match git.git(top, &["show-ref", "--verify", "--hash", &full_ref], d) {
-        Err(w) => return unread(&format!("git show-ref: {w}")),
-        Ok(o) if o.status.success() => match std::str::from_utf8(&o.stdout).map(str::trim) {
-            Ok(c) if is_oid(c) => c.to_string(),
-            _ => return unread("git show-ref: failed"),
-        },
-        Ok(_) => return unread("git show-ref: failed"),
-    };
-    let commit = match git.git(top, &["rev-parse", "--verify", "--quiet", &format!("{oid}^{{commit}}")], d) {
-        Err(w) => return unread(&format!("git rev-parse: {w}")),
-        Ok(o) if quiet_exit(&o, 1) => return Read::Absent { full_ref: Some(full_ref) },
-        Ok(o) if o.status.success() => match std::str::from_utf8(&o.stdout).map(str::trim) {
-            Ok(c) if is_oid(c) => c.to_string(),
-            _ => return unread("git rev-parse: failed"),
-        },
-        Ok(_) => return unread("git rev-parse: failed"),
+    let (full_ref, commit) = match default_commit(top, git, d) {
+        Ok(head) => head,
+        Err(NoHead::Absent(full_ref)) => return Read::Absent { full_ref: Some(full_ref) },
+        Err(NoHead::Unread(why)) => return Read::Unread { why },
     };
     match steps(top, git, Some(full_ref), commit, d) {
         Read::Gone { commit } => Read::Unread { why: format!("commit {commit} or one of its objects is missing") },
         r => r,
     }
+}
+
+/// Why the default branch gave no commit.
+pub(super) enum NoHead {
+    /// The full ref that does not exist, or names no commit.
+    Absent(String),
+    Unread(String),
+}
+
+/// R§6.1 step 2: the full ref of the default branch and its commit.
+pub(super) fn default_commit(top: &Path, git: &dyn GitRunner, d: Instant) -> Result<(String, String), NoHead> {
+    let full_ref = match git.git(top, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], d) {
+        Err(w) => return Err(NoHead::Unread(format!("git symbolic-ref: {w}"))),
+        Ok(o) if o.status.success() => {
+            let t = o.stdout.strip_suffix(b"\n").unwrap_or(&o.stdout);
+            let Ok(t) = std::str::from_utf8(t) else { return Err(NoHead::Unread("git symbolic-ref: failed".into())) };
+            if !t.starts_with("refs/remotes/origin/") {
+                return Err(NoHead::Unread(REFUSAL.into()));
+            }
+            t.to_string()
+        }
+        // No such ref, or a direct one: `symbolic-ref` says the same, `show-ref` tells them apart.
+        Ok(o) if quiet_exit(&o, 1) => match exists(top, git, "refs/remotes/origin/HEAD", d) {
+            Err(w) => return Err(NoHead::Unread(w)),
+            Ok(false) => "refs/heads/main".to_string(),
+            Ok(true) => return Err(NoHead::Unread(REFUSAL.into())),
+        },
+        Ok(_) => return Err(NoHead::Unread("git symbolic-ref: failed".into())),
+    };
+    // The ref by exact name: `rev-parse <name>` would also take `refs/tags/<name>` when the ref is missing.
+    match exists(top, git, &full_ref, d) {
+        Err(w) => return Err(NoHead::Unread(w)),
+        Ok(false) => return Err(NoHead::Absent(full_ref)),
+        Ok(true) => {}
+    }
+    let oid = match git.git(top, &["show-ref", "--verify", "--hash", &full_ref], d) {
+        Err(w) => return Err(NoHead::Unread(format!("git show-ref: {w}"))),
+        Ok(o) if o.status.success() => match std::str::from_utf8(&o.stdout).map(str::trim) {
+            Ok(c) if is_oid(c) => c.to_string(),
+            _ => return Err(NoHead::Unread("git show-ref: failed".into())),
+        },
+        Ok(_) => return Err(NoHead::Unread("git show-ref: failed".into())),
+    };
+    let commit = match git.git(top, &["rev-parse", "--verify", "--quiet", &format!("{oid}^{{commit}}")], d) {
+        Err(w) => return Err(NoHead::Unread(format!("git rev-parse: {w}"))),
+        Ok(o) if quiet_exit(&o, 1) => return Err(NoHead::Absent(full_ref)),
+        Ok(o) if o.status.success() => match std::str::from_utf8(&o.stdout).map(str::trim) {
+            Ok(c) if is_oid(c) => c.to_string(),
+            _ => return Err(NoHead::Unread("git rev-parse: failed".into())),
+        },
+        Ok(_) => return Err(NoHead::Unread("git rev-parse: failed".into())),
+    };
+    Ok((full_ref, commit))
 }
 
 /// R§7.4: R§6.1 steps 3-5 at the saved commit, with no default-branch lookup.
@@ -173,7 +189,7 @@ fn exists(top: &Path, git: &dyn GitRunner, full_ref: &str, d: Instant) -> Result
 }
 
 /// 40 or 64 lower-case hex digits.
-fn is_oid(s: &str) -> bool {
+pub(super) fn is_oid(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -183,19 +199,19 @@ fn quiet_exit(o: &Output, code: i32) -> bool {
 }
 
 /// One `ls-tree --long` entry; `size` is 0 for a tree or a gitlink (`-`).
-struct Ent {
+pub(super) struct Ent {
     mode: String,
     kind: String,
-    oid: String,
-    size: u64,
+    pub(super) oid: String,
+    pub(super) size: u64,
     path: Vec<u8>,
 }
 
 impl Ent {
-    fn regular(&self) -> bool {
+    pub(super) fn regular(&self) -> bool {
         (self.mode == "100644" || self.mode == "100755") && self.kind == "blob"
     }
-    fn tree(&self) -> bool {
+    pub(super) fn tree(&self) -> bool {
         self.mode == "040000" && self.kind == "tree"
     }
     fn name(&self) -> String {
@@ -204,8 +220,8 @@ impl Ent {
 }
 
 /// A failed git call of steps 3-5: its reason and the tree or blob it named, when known from a listing.
-struct Fail {
-    why: String,
+pub(super) struct Fail {
+    pub(super) why: String,
     oid: Option<String>,
 }
 
@@ -273,6 +289,8 @@ fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &st
             b"workspace.toml" => workspace = Some(e),
             b"profiles" => dir = Some(e),
             b"filters.toml" => filters = Some(e),
+            // The verification policy has its own read and approval (VG§6.1): not ignored, not in this digest.
+            b"verification.toml" => {}
             _ => ignored.push(e.name()),
         }
     }
@@ -351,7 +369,7 @@ fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &st
 }
 
 /// Why a listing gave no entries: a failed call, or a listing past a limit of R§6.1 step 4 (the invalid reason).
-enum ListFail {
+pub(super) enum ListFail {
     Fail(Fail),
     Invalid(String),
 }
@@ -366,7 +384,15 @@ impl From<Fail> for ListFail {
 /// name (with an empty `prefix`, any path without `/`). `oid`: the tree listed, for the gone check. R§6.1 step 4: a
 /// listing above [`LISTING_BYTES_MAX`] bytes or [`LISTING_ENTRIES_MAX`] entries is invalid, named by `spec` without
 /// its trailing `/`.
-fn list(top: &Path, git: &dyn GitRunner, commit: &str, spec: &str, oid: Option<&str>, prefix: &[u8], d: Instant) -> Result<Vec<Ent>, ListFail> {
+pub(super) fn list(
+    top: &Path,
+    git: &dyn GitRunner,
+    commit: &str,
+    spec: &str,
+    oid: Option<&str>,
+    prefix: &[u8],
+    d: Instant,
+) -> Result<Vec<Ent>, ListFail> {
     let fail = |w: &str| Fail { why: format!("git ls-tree: {w}"), oid: oid.map(str::to_owned) };
     let dir = spec.trim_end_matches('/');
     let o = match git.git(top, &["ls-tree", "-z", "--long", "--full-tree", commit, "--", spec], d) {
