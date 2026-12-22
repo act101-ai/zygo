@@ -72,6 +72,13 @@ const READ_WORDS: &str = r"\b(check_default|check_pinned|read_default|read_at)\b
 /// `up`/`up_all` (p3: only `up`/`up_all` reach the read).
 const VERB_ALLOWED: [&str; 3] = ["zygo_launch::serve_client::", "zygo_workspace::up::{find_checkout, GIT_BOUND}", "zygo_workspace::up::GIT_BOUND"];
 
+/// The two lines that name `repo_def` and read no definition: the guard `verification` of `work_verdict` reads the
+/// verification policy (verification gate design VG§8), which R-C8 permits. Each line in its file only.
+const POLICY_IMPORTS: [(&str, &str); 2] = [
+    ("crates/zygo-mcp/src/tools/work.rs", "use zygo_config::repo_def::SystemGit;"),
+    ("crates/zygo-work/src/verification.rs", "use zygo_config::repo_def::{policy_in_force, read_default_policy, DefaultPolicy, GitRunner, InForce};"),
+];
+
 /// The files of the slash verbs that `zygo hook prompt` runs in the hook process (`cmd/mod.rs` `slash` → `run_verb`
 /// → `VERBS`): `cmd/verbs.rs`, the module of each `VERBS` handler, and `zygo-launch/src/serve_client.rs`, the one
 /// `zygo-launch` module they name.
@@ -139,6 +146,9 @@ fn p2_no_hook_verb_or_mcp_source_names_the_definition_read() {
     for f in &files {
         let text = read(f);
         for (i, line) in text.lines().enumerate() {
+            if POLICY_IMPORTS.iter().any(|(file, import)| line == *import && f.ends_with(file)) {
+                continue;
+            }
             let l = VERB_ALLOWED.iter().fold(line.to_string(), |l, a| l.replace(a, ""));
             for n in FORBIDDEN {
                 assert!(!l.contains(n), "{}:{}: names {n}", f.display(), i + 1);
@@ -289,6 +299,30 @@ mod unix {
     const CANARY_LINE: &str = "# zygo-wd19-canary-5d2e9b4f0a71c386: text of the WD-19 test fixture\n";
     /// The stored result that the result tools read (review F6): JSON, so `result_tree` has an outline.
     const RESULT: &str = "{\"alpha\": 1,\n\"beta\": [1, 2]}\n";
+
+    /// The tripwire lines of the two policy reads (VG§6), and the line of the git calls that they make.
+    const POLICY_READS: [&str; 2] = ["repo_def:policy_in_force", "repo_def:read_default_policy"];
+    const POLICY_GIT: &str = "repo_def:SystemGit::git";
+    /// The `bin/git` lines of one policy read that [`reads_definition`] also matches: the default-branch lookup, the
+    /// listing of `.zygo`, its output (the entry `.zygo`) and the listing of the policy file. No blob of `.zygo/` is
+    /// read.
+    const POLICY_LINES: [&str; 4] = [
+        "-C <root>/app symbolic-ref --quiet refs/remotes/origin/HEAD",
+        "-C <root>/app ls-tree -z --long --full-tree <head> -- .zygo",
+        "output: -C <root>/app ls-tree -z --long --full-tree <head> -- .zygo",
+        "-C <root>/app ls-tree -z --long --full-tree <head> -- .zygo/verification.toml",
+    ];
+
+    /// `log` with each line of [`POLICY_LINES`] taken out one time, for the run that holds the one `work_verdict` keep.
+    /// A second read of these lines stays in `log`, and [`compare`] refuses it.
+    fn without_policy_read(mut log: Vec<String>) -> Vec<String> {
+        for line in POLICY_LINES {
+            if let Some(i) = log.iter().position(|l| l == line) {
+                log.remove(i);
+            }
+        }
+        log
+    }
 
     /// Holds `.zygo` once each `.zygo.toml` is taken out (`./.zygo/…`, `-C …/.zygo`, `HEAD:.zygo/…`).
     fn names_zygo(s: &str) -> bool {
@@ -742,10 +776,18 @@ mod unix {
     /// lines, which show each read of a definition blob). It also asserts no working-tree event. A message names the
     /// run as `label`, else as its arguments. Returns stdout and the run's `bin/git` lines.
     fn run_as(fx: &Fx, sd: &SessionDir, label: Option<&str>, args: &[&str], stdin: &[u8]) -> (String, Vec<String>) {
+        run_checked(fx, sd, label, args, stdin, false)
+    }
+
+    /// [`run_as`]; with `policy`, the run may also read the verification policy: the tripwire lines of [`POLICY_READS`],
+    /// and [`POLICY_GIT`] only in a run that has one of them.
+    fn run_checked(fx: &Fx, sd: &SessionDir, label: Option<&str>, args: &[&str], stdin: &[u8], policy: bool) -> (String, Vec<String>) {
         let o = run_raw(fx, sd, args, stdin);
+        let read = policy && o.trap.iter().any(|l| POLICY_READS.contains(&l.as_str()));
+        let other: Vec<&String> = o.trap.iter().filter(|l| !(read && (POLICY_READS.contains(&l.as_str()) || *l == POLICY_GIT))).collect();
         let what = label.map_or_else(|| args.join(" "), str::to_string);
         assert_eq!(o.code, Some(0), "zygo {what}: {}", o.stderr);
-        assert!(o.trap.is_empty(), "zygo {what}: the definition read ran: {:?}", o.trap);
+        assert!(other.is_empty(), "zygo {what}: the definition read ran: {:?}", o.trap);
         assert!(o.events.is_empty(), "zygo {what}: the working-tree .zygo/ was opened or read by a run that measures nothing: {:?}", o.events);
         (o.stdout, o.git)
     }
@@ -1471,7 +1513,10 @@ mod unix {
                         "params": {"name": t, "arguments": tool_args(fx, t, &stored.id)}});
                     calls.push_str(&format!("{c}\n"));
                 }
-                let (stdout, log) = run(fx, &sd, &args, calls.as_bytes());
+                // The calls hold one `work_verdict` keep, whose guard `verification` reads the policy.
+                let (stdout, log) = run_checked(fx, &sd, None, &args, calls.as_bytes(), true);
+                assert!(log.iter().any(|l| l == POLICY_LINES[1]), "the policy read ran: {log:?}");
+                let log = without_policy_read(log);
                 assert_eq!(stdout.lines().count(), tools.len() + 1, "{stdout}");
                 // Control (review F6): each call passed its argument checks and the named tools ran their main path.
                 let replies: Vec<Value> = stdout.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
