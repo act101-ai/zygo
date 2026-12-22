@@ -1,1 +1,3 @@
 - `crates/zygo-config/src/check.rs:1069`: `p.profile.as_ref().is_some_and(|name| !cfg.profile.contains_key(name))` emits an `"unknown profile"` warning even when `profile = "none"`, though `"none"` means no profile (`crates/zygo-config/src/profile.rs:55`).
+- `crates/zygo-proxy/src/forward.rs:438`: `genai_client::request` runs once before candidate fallback using the first non-Claude candidate's `Target`, while `Encoder` uses the actually served candidate's `Target::of(c)`; on fallback, incoming `thoughtSignature` values bound to candidate 1 would be dropped.
+- `crates/zygo-proxy/src/translate/genai_client.rs:50`: `temperature` and `top_p` are forwarded even when `thinking` is enabled; Anthropic Messages API rejects non-default values with extended thinking.
