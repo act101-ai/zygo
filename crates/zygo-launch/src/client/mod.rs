@@ -54,7 +54,16 @@ pub fn delivered_runtime(sd: &SessionDir) -> Option<PathBuf> {
         .or_else(|| folders(&bundle_plugins(sd)).into_iter().find_map(|p| renamed(p.join("skills"))))
 }
 
-/// `bin/act-lite-mcp` of the delivered act-lite plugin, in the same three deliveries.
+/// The file name of the act-lite server in `bin/`.
+fn act_lite_mcp(windows: bool) -> &'static str {
+    if windows {
+        "act-lite-mcp.cmd"
+    } else {
+        "act-lite-mcp"
+    }
+}
+
+/// `bin/act-lite-mcp` (Windows: `bin/act-lite-mcp.cmd`) of the delivered act-lite plugin, in the same three deliveries.
 pub fn delivered_act_lite(sd: &SessionDir) -> Option<PathBuf> {
     let (marketplace, name) = NAV_PLUGINS.0;
     [
@@ -63,7 +72,7 @@ pub fn delivered_act_lite(sd: &SessionDir) -> Option<PathBuf> {
         bundle_plugins(sd).join(format!("zygo-plugin-{marketplace}-{name}")),
     ]
     .into_iter()
-    .map(|d| d.join("bin").join("act-lite-mcp"))
+    .map(|d| d.join("bin").join(act_lite_mcp(cfg!(windows))))
     .find(|p| p.is_file())
 }
 
@@ -200,5 +209,21 @@ mod tests {
         let mut rows = ids();
         rows.push("no-such-client");
         assert_eq!(table_faults(&WORDS, &ids(), &rows), ["adapter row no-such-client: no client of Agent::ALL has this id".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod act_lite_tests {
+    use super::*;
+
+    #[test]
+    fn the_server_file_of_windows_is_the_cmd_script() {
+        assert_eq!(act_lite_mcp(true), "act-lite-mcp.cmd");
+        let t = tempfile::tempdir().unwrap();
+        let sd = SessionDir::new(t.path().to_path_buf());
+        let bin = sd.root.join("plugins").join(NAV_PLUGINS.0 .1).join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(act_lite_mcp(cfg!(windows))), "").unwrap();
+        assert_eq!(delivered_act_lite(&sd), Some(bin.join(act_lite_mcp(cfg!(windows)))));
     }
 }
