@@ -53,6 +53,7 @@ pub mod up;
 pub mod update;
 pub mod usage;
 pub mod verbs;
+pub mod verify;
 pub mod work;
 pub mod work_size;
 pub mod workspace;
@@ -457,6 +458,8 @@ enum Cmd {
         #[command(subcommand)]
         sub: ConfigCmd,
     },
+    /// Run the verification of this commit and record the result
+    Verify,
     /// Replace the binary from the latest release
     Update {
         #[arg(long)]
@@ -884,6 +887,7 @@ pub fn run() -> i32 {
         Cmd::Completions(a) => return completions::run(a),
         Cmd::Models(a) => return models::run(a),
         Cmd::Gc(a) => return gc::run(a),
+        Cmd::Verify => return verify::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
         Cmd::Auth { .. } => return auth::run(),
         Cmd::Config { .. } => return config::run(),

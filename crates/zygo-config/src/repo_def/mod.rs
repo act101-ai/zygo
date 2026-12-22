@@ -17,7 +17,8 @@ pub use check::{check_default, check_pinned, Pin, PinnedUse, Use};
 pub use digest::{digest, short};
 pub use loadout::{repository_loadout, REPOSITORY_LOADOUT};
 pub use policy::{
-    approve_policy_in, approved_policy_in, policy_in_force, read_default_policy, DefaultPolicy, InForce, Policy, PolicyRow, POLICY_MAX, POLICY_PATH,
+    approve_policy_in, approved_policy_in, default_branch_commit, policy_in_force, read_default_policy, DefaultPolicy, InForce, Policy, PolicyRow,
+    POLICY_MAX, POLICY_PATH,
 };
 pub use read::{
     read_at, read_default, Files, GitRunner, Read, SystemGit, FILTERS_MAX, LISTING_BYTES_MAX, LISTING_ENTRIES_MAX, PROFILES_MAX, PROFILE_MAX,

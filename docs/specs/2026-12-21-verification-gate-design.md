@@ -293,6 +293,26 @@ These are requests to the act-lite program, whose nodes "Load trusted topology a
 5. A policy with no `gate_provider` is valid, and act-lite is its default. No field needs act101.
 6. The selection of VG§7.3.
 
+The interface that `zygo verify` uses (version 1). It is the form of items 1 to 4:
+
+```text
+<python> <runtime> verify --repo <top> --policy-ref <commit> --base-ref <commit> --candidate <commit> --log-dir <folder> [--act-lite <path>]
+```
+
+stdout is one JSON object of at most 1 MiB, and nothing else:
+
+```json
+{"schema":1,"policy_digest":"<64 hex>","tree":"<object id of the candidate tree>","result":"passed|failed|unknown",
+ "selection":"mapped|full","reason":"<text>","failed":["<test name>"],"logs":[{"runner":"<id>","file":"<name in the log folder>"}]}
+```
+
+- Each field is required. `policy_digest` is the SHA-256 of the policy at `--policy-ref`.
+- The exit code is 0 only with `passed`. A difference between the exit code and `result`, another digest, tree or `schema`, or a text that is not this object makes the result `unknown`.
+- A log is a regular file directly in the log folder, not a link, of at most 16 MiB. zygo stores at most 64 logs, redacted.
+- zygo keeps at most 1000 bytes of `reason`, 50 names of `failed` and 200 bytes of each name. It does not read stderr.
+- zygo starts Python with `-I`, with the folder of the runtime first on the import path. No `PYTHON*` variable has an effect. The current folder is `<top>`, and it is not on the import path.
+- zygo sets no time limit. The runtime limits its own test runs.
+
 ### 12.2 Files
 
 | Part | Files |

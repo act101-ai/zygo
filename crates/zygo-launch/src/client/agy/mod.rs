@@ -17,7 +17,7 @@ use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, PluginDelivery, PluginR
 pub use zygo_hooks::agy_style::{clear_session_style, pre_invocation_style_reply, style_marker, write_session_style, ID};
 
 const ROOT_VAR: &str = "${CLAUDE_PLUGIN_ROOT}";
-const BUNDLE_SUBDIR: &str = "agy";
+pub(crate) const BUNDLE_SUBDIR: &str = "agy";
 
 type Files = Vec<(String, Vec<u8>, bool)>;
 
