@@ -242,3 +242,83 @@ fn serve_token_check_refuses_a_repeated_builtin_subscription_entry() {
     assert_eq!(served_check(&format!("{serve}{entry}")), [("provider.claude".to_string(), "subscription providers are local only".to_string())]);
     assert_eq!(served_check(serve), Vec::new());
 }
+
+#[test] // AP§6.2: agy pane refuses server, and refuses transport = "proxy" without a profile
+fn agy_loadout_pane_checks() {
+    let run = |text: &str| -> Vec<(Severity, String)> {
+        check(&cfg(text)).into_iter().filter(|v| v.path.starts_with("loadout.")).map(|v| (v.severity, v.path)).collect()
+    };
+
+    // agy pane with server is an error.
+    let with_server = r#"
+[[loadout.dev.window]]
+[[loadout.dev.window.pane]]
+kind = "agy"
+server = "team"
+"#;
+    assert_eq!(run(with_server), [(Severity::Error, "loadout.dev.window[0].pane[0].server".to_string())]);
+
+    // agy pane with transport = "proxy" and no profile is an error.
+    let proxy_no_profile = r#"
+[[loadout.dev.window]]
+[[loadout.dev.window.pane]]
+kind = "agy"
+transport = "proxy"
+"#;
+    assert_eq!(run(proxy_no_profile), [(Severity::Error, "loadout.dev.window[0].pane[0].transport".to_string())]);
+
+    // agy pane with transport = "proxy" and profile = "none" is also an error.
+    let proxy_none_profile = r#"
+[[loadout.dev.window]]
+[[loadout.dev.window.pane]]
+kind = "agy"
+transport = "proxy"
+profile = "none"
+"#;
+    let found = run(proxy_none_profile);
+    assert!(found.contains(&(Severity::Error, "loadout.dev.window[0].pane[0].transport".to_string())), "{found:?}");
+
+    // agy pane with valid profile and transport = "proxy" or unset passes.
+    let proxy_with_profile = r#"
+[profile.dev]
+[[loadout.dev.window]]
+[[loadout.dev.window.pane]]
+kind = "agy"
+profile = "dev"
+transport = "proxy"
+"#;
+    assert_eq!(run(proxy_with_profile), Vec::new());
+
+    let unset_with_profile = r#"
+[profile.dev]
+[[loadout.dev.window]]
+[[loadout.dev.window.pane]]
+kind = "agy"
+profile = "dev"
+"#;
+    assert_eq!(run(unset_with_profile), Vec::new());
+
+    // Plain agy pane with no server and no proxy transport passes.
+    let plain_agy = r#"
+[[loadout.dev.window]]
+[[loadout.dev.window.pane]]
+kind = "agy"
+"#;
+    assert_eq!(run(plain_agy), Vec::new());
+
+    // agy pane with server AND transport = "proxy" without profile reports both errors.
+    let both = r#"
+[[loadout.dev.window]]
+[[loadout.dev.window.pane]]
+kind = "agy"
+server = "team"
+transport = "proxy"
+"#;
+    assert_eq!(
+        run(both),
+        [
+            (Severity::Error, "loadout.dev.window[0].pane[0].server".to_string()),
+            (Severity::Error, "loadout.dev.window[0].pane[0].transport".to_string()),
+        ]
+    );
+}

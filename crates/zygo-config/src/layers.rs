@@ -1173,6 +1173,39 @@ pub fn resolve_transport(
     flag: Option<zygo_core::Transport>,
     session: Option<zygo_core::Transport>,
 ) -> (zygo_core::Transport, Vec<String>) {
+    resolve_transport_layers(merged, client_default, profile, pane, flag, session, true)
+}
+
+/// Resolve transport for a specific client from local team and user tables, never repository data.
+///
+/// For `agy` (AP§6.2), `[user]` and team `transport` are not read, `[profile.<name>]` `transport`
+/// is read only when `explicit_profile` is set, and the built-in default is `proxy` with an
+/// explicit profile or `local-only` without one. For any other client, this returns the exact
+/// result of [`resolve_transport`] with the client default `proxy`.
+pub fn resolve_client_transport(
+    merged: &Merged,
+    client: &zygo_core::ClientSpec,
+    explicit_profile: Option<&str>,
+    pane: Option<zygo_core::Transport>,
+    flag: Option<zygo_core::Transport>,
+    session: Option<zygo_core::Transport>,
+) -> (zygo_core::Transport, Vec<String>) {
+    if client.id != "agy" {
+        return resolve_transport(merged, zygo_core::Transport::Proxy, explicit_profile, pane, flag, session);
+    }
+    let default = if explicit_profile.is_some() { zygo_core::Transport::Proxy } else { zygo_core::Transport::LocalOnly };
+    resolve_transport_layers(merged, default, explicit_profile, pane, flag, session, false)
+}
+
+fn resolve_transport_layers(
+    merged: &Merged,
+    client_default: zygo_core::Transport,
+    profile: Option<&str>,
+    pane: Option<zygo_core::Transport>,
+    flag: Option<zygo_core::Transport>,
+    session: Option<zygo_core::Transport>,
+    read_user_transport: bool,
+) -> (zygo_core::Transport, Vec<String>) {
     if let Some(t) = session.or(flag).or(pane) {
         return (t, Vec::new());
     }
@@ -1188,12 +1221,14 @@ pub fn resolve_transport(
             }
         }
     }
-    for (table, layer) in tables {
-        if let Some(v) = value_at(table, &["user", "transport"]) {
-            if let Some(t) = transport_value(v) {
-                return (t, warnings);
+    if read_user_transport {
+        for (table, layer) in tables {
+            if let Some(v) = value_at(table, &["user", "transport"]) {
+                if let Some(t) = transport_value(v) {
+                    return (t, warnings);
+                }
+                warnings.push(format!("zygo: {layer} transport ignored: must be proxy or local-only"));
             }
-            warnings.push(format!("zygo: {layer} transport ignored: must be proxy or local-only"));
         }
     }
     (client_default, warnings)
