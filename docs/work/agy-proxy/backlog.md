@@ -7,3 +7,10 @@
 - `crates/zygo-launch/src/launcher.rs:1035`: launch-time `bind_agy_identity` only inspects `--conversation` / `--conversation=`, not `-r` / `--resume` / `--resume=`.
 - `crates/zygo-launch/src/launcher.rs:1320`: `native_resume` for `agy` only inspects `--conversation` / `--conversation=` / `--continue` / `-c`, not `-r` / `--resume` / `--resume=`.
 - `crates/zygo/tests/transport_resume.rs`: `transport_next_start_override` does not clear `ZYGO_AGENT` when running `zygo transport` against a minimal session dir without `view.json`.
+- `crates/zygo/src/cmd/transport.rs:10`: `zygo transport` silently bypasses refusal when `view.json` is absent or unreadable instead of falling back to `ZYGO_AGENT`.
+- `crates/zygo-proxy/src/translate/genai_client.rs:342`: `attempt_body` skips `facts::apply` on `ModelRoute::Genai` for same-dialect `anthropic` upstreams, forwarding `temperature`/`top_p` even when `facts.sampling == false`.
+- `docs/conformance/agy.toml:359`: `A-14.1` reason says `"SessionText is Unavailable on agy"`, contradicting `antigravity::SPEC.session_text = SessionText::StartHook`.
+- `crates/zygo/src/cmd/hook.rs:430`: `record_agy_proxy_mode` does not resolve relative `HOME` against `cwd` when normalizing `Key.store`.
+- `crates/zygo-launch/src/launcher.rs:1030`: `bind_agy_identity` scans past `--`, does not skip value-taking flags, ignores `-r`/`--resume`, and binds earlier `--conversation` flags before the last one.
+- `crates/zygo-core/src/client/antigravity.rs:78`: `ARG_FLAGS` does not list `--hub-port`, `-i`, or `--prompt-interactive` from `fixtures/agy/help.txt`.
+- `crates/zygo-proxy/src/translate/genai_client.rs:116`: `convert_contents` checks unanswered `functionCall` parts on transition to a new `model` turn, not if `contents` ends on an unanswered `functionCall`.
