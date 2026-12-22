@@ -31,7 +31,7 @@
 | N3 | One function resolves the mode of an agy launch; the config check refuses bad panes (5 🥟) | — | DONE | implementation | 9879efb10; acceptance pass |
 | N4 | The proxy serves the role list with limits on the genai route (5 🥟) | — | DONE | implementation | 76e354af1; acceptance pass |
 | N5 | Text and tool calls pass the genai route to a provider and back (13 🥟) | N4 | DONE | judgment | c4fd0b70d; acceptance pass |
-| N6 | `zygo agy --profile <name>` starts agy on the proxy after the proof (20 🥟) | N1, N2, N3, N5 | TODO | judgment | — |
+| N6 | `zygo agy --profile <name>` starts agy on the proxy after the proof (20 🥟) | N1, N2, N3, N5 | IN-PROGRESS | judgment | wt .worktrees/agy-proxy/N6; attempts=0 |
 | N7 | Thinking passes the genai route and returns through the thought signature (8 🥟) | N5 | TODO | judgment | — |
 | N8 | Titles and small requests are answered; web search is refused clearly (5 🥟) | N7 | TODO | implementation | — |
 | N9 | A conversation continues only in the mode that made it (13 🥟) | N6, N8 | TODO | judgment | — |
