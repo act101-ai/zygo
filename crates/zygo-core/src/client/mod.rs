@@ -352,6 +352,9 @@ pub struct ClientSpec {
     /// Whether `zygo compact` changes the window of a live session of the client (§10.2.4), or the text it refuses with
     /// instead (a usage error, exit 2; concern 10).
     pub live_window: LiveWindow,
+    /// Native by default; proxy mode requires an explicit profile, uses only the local proxy,
+    /// and conversations keep the mode that made them (agy proxy design AP§6.2, AP§8.5, AP§9.1).
+    pub explicit_profile_proxy: bool,
 }
 
 /// How zygo learns the session id of a member start (K§6.1.2 concern 8).

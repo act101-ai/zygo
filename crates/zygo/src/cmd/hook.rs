@@ -424,7 +424,7 @@ fn record_agy_proxy_mode(sd: &SessionDir, paths: &Paths, bytes: &[u8], statuslin
     let Some(id) = agy_main_conversation_id(bytes, statusline) else { return };
     let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from) else { return };
     let Some(store_path) = zygo_core::resume_transport::normalize_store_path(home.join(".gemini/antigravity-cli")) else { return };
-    let Ok(key) = zygo_core::resume_transport::Key::new("agy", &store_path, &id) else { return };
+    let Ok(key) = zygo_core::resume_transport::Key::new(view.agent.as_str(), &store_path, &id) else { return };
     let _ = zygo_core::resume_transport::ResumeTransportStore::at(paths).record_proxy_mode(&key, view.profile);
 }
 

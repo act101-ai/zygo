@@ -1190,7 +1190,7 @@ pub fn resolve_client_transport(
     flag: Option<zygo_core::Transport>,
     session: Option<zygo_core::Transport>,
 ) -> (zygo_core::Transport, Vec<String>) {
-    if client.id != "agy" {
+    if !client.explicit_profile_proxy {
         return resolve_transport(merged, zygo_core::Transport::Proxy, explicit_profile, pane, flag, session);
     }
     let default = if explicit_profile.is_some() { zygo_core::Transport::Proxy } else { zygo_core::Transport::LocalOnly };

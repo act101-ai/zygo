@@ -431,9 +431,10 @@ async fn check_genai_admission(s: &SessionState, body: &Value) -> Result<(), Zyg
     let admitted = match s.check_genai_admission_memory(root_id, has_model) {
         Ok(ok) => ok,
         Err((store_dir, history_store, key_id)) => {
+            let agent_id = s.agent.as_str();
             let found = tokio::task::spawn_blocking(move || {
                 let store = zygo_core::resume_transport::ResumeTransportStore::new(store_dir);
-                let Ok(key) = zygo_core::resume_transport::Key::new("agy", &history_store, &key_id) else {
+                let Ok(key) = zygo_core::resume_transport::Key::new(agent_id, &history_store, &key_id) else {
                     return false;
                 };
                 matches!(store.get(&key), Ok(Some(zygo_core::Transport::Proxy)))

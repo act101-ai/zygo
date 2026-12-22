@@ -72,6 +72,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     env_markers: &[],
     env_set: &[],
     live_window: LiveWindow::Refused("Antigravity does not support changing the live window"),
+    explicit_profile_proxy: true,
 };
 
 /// `fixtures/agy/help.txt` (Antigravity 1.6.1): flags that take a value or are session/print arguments.

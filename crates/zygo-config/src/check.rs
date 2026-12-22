@@ -1051,7 +1051,7 @@ fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Sever
                 if p.pool && p.config_dir.is_some() {
                     v.push((Severity::Error, format!("{pp}.pool"), "not with config_dir".into()));
                 }
-                if p.kind == "agy" {
+                if p.kind.parse::<zygo_core::Agent>().ok().is_some_and(|a| a.spec().explicit_profile_proxy) {
                     if p.server.is_some() {
                         v.push((Severity::Error, format!("{pp}.server"), "not with kind = \"agy\"; agy uses the local proxy only".into()));
                     }
