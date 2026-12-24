@@ -20,7 +20,7 @@ use zygo_core::session_dir::live;
 use zygo_proxy::client::transport_allowed;
 pub use zygo_proxy::client::ClientError;
 use zygo_proxy::session::{SessionGrant, SessionRequest};
-use zygo_proxy::team::{PluginsReply, TeamConfigReply, TEAM_SECTIONS};
+use zygo_proxy::team::{team_workspace, PluginsReply, TeamConfigReply, TEAM_SECTIONS};
 use zygo_proxy::Url;
 use zygo_usage::{PluginSetRow, RequestRow, Store};
 
@@ -267,10 +267,15 @@ impl ServeClient {
 }
 
 /// The config reply as a table, its `marketplace` list replaced by the plugin reply's (none when that is empty). Only the
-/// team sections and the catalog are kept (§7.2): a server cannot set `[user]`, `[work]` or `[server]` on the client.
+/// team sections, `[workspace] auto_tmux` and the catalog are kept (§7.2): a server cannot set `[user]`, `[work]`,
+/// `[server]` or another `[workspace]` key on the client.
 pub fn team_table(config: &TeamConfigReply, plugins: &PluginsReply) -> Result<toml::Table, toml::ser::Error> {
     let mut t = toml::Table::try_from(config)?;
+    let workspace = team_workspace(&t);
     t.retain(|k, _| k == "model" || TEAM_SECTIONS.contains(&k));
+    if let Some(w) = workspace {
+        t.insert("workspace".into(), w);
+    }
     if !plugins.marketplace.is_empty() {
         t.insert("marketplace".into(), toml::Value::try_from(&plugins.marketplace)?);
     }

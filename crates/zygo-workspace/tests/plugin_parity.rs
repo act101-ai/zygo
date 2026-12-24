@@ -66,13 +66,15 @@ fn grouped_session_operations_are_in_both_workspace_crates() {
             ("down.rs", r##""#{session_name}|#{session_group}""##),
             ("down.rs", "fn owned_views"),
             ("down.rs", "kill_session_group(&ws.tmux_session)"),
+            ("repair.rs", "kill_session_group(&ws.tmux_session)"),
+            ("repair.rs", "fn views_hold"),
             ("admin.rs", "#{session_group_attached}"),
             ("mux/tmux.rs", r#""detach-on-destroy", "on""#),
             ("mux/tmux.rs", r#""show-hooks""#),
             ("state.rs", "fn set_aside"),
             ("state.rs", "fn restore_aside"),
             ("up.rs", "fn add_aside"),
-            ("enlist.rs", "fn derived_names"),
+            ("enlist.rs", "fn name_candidates"),
         ] {
             let rel = format!("{root}/{file}");
             assert!(read_repo_file(&rel).contains(needle), "{rel} is missing `{needle}`");

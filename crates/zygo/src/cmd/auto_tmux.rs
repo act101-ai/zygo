@@ -694,7 +694,7 @@ mod run {
                 if c.name.is_some() {
                     return None;
                 }
-                let names = enlist::derived_names(&name, &target.id, &folder);
+                let names = enlist::name_candidates(&name, &target.id);
                 names.into_iter().find(|n| !enlist::name_held(&store, ws, n) && !taken.contains(n))
             };
             let title = |member: &Option<String>| c.name.map(str::to_string).or_else(|| member.clone()).unwrap_or_else(|| member_slug(&folder));

@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use zygo_config::{Config, Loadout};
 use zygo_core::paths::Paths;
+use zygo_core::Agent;
 use zygo_workspace::down::{self, DownOpts, DownTarget, ProcIdentity};
+use zygo_workspace::identity::workspace_id;
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 use zygo_workspace::mux::{self, grouped_view_name, Multiplexer, MuxError};
-use zygo_workspace::state::{Phase, Store, Workspace};
-use zygo_workspace::up::{self, AutoTmuxServer};
-use zygo_workspace::{admin, snapshot};
+use zygo_workspace::state::{MemberRecord, Phase, Store, Workspace};
+use zygo_workspace::up::{self, AutoTmuxServer, UpOpts};
+use zygo_workspace::{admin, repair, snapshot};
 
 const ID: &str = "0123456789abcdef";
 const S5: Duration = Duration::from_secs(5);
@@ -531,4 +533,179 @@ fn install_workspace_hooks_sets_up_the_session() {
     up::install_window_hooks(&m, "zygo-app", Path::new("/x/zygo"), ID, next).unwrap();
     let hooks = s.run(&["show-hooks", "-w", "-t", &format!("=zygo-app:{next}"), "pane-exited"]).unwrap();
     assert!(hooks.contains("ws snapshot"), "{hooks}");
+}
+
+// ---- repair of a dead phase (W§8.1 step 5) ----
+
+/// The phases that a dead `up` or `down` leaves.
+const DEAD: [Phase; 3] = [Phase::Stopping, Phase::Draining, Phase::Building];
+
+/// The base `zygo-app` of workspace `id` with one grouped view and a session of another name.
+fn base_and_view(s: &PrivateServer, id: &str) {
+    session(s, "zygo-app");
+    session(s, "other");
+    s.run(&["set-option", "-t", "=zygo-app:", "@zygo-ws", id]).unwrap();
+    view(s, "zygo-app", "zygo-view-a");
+    s.run(&["set-option", "-t", "=zygo-view-a:", "@zygo-ws", id]).unwrap();
+}
+
+fn set_phase(store: &Store, phase: Phase) {
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = phase;
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// [`base_and_view`] of workspace `ID` and a state in `dead`.
+fn dead(t: &Path, s: &PrivateServer, dead: Phase) -> Store {
+    base_and_view(s, ID);
+    let store = state(&paths(t), t, s.socket());
+    set_phase(&store, dead);
+    store
+}
+
+/// A member of the state whose launcher is live while the returned lock is held.
+fn live_member(t: &Path, store: &Store) -> fs::File {
+    let dir = paths(t).sessions_dir.join("01LIVE");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("token"), "t").unwrap();
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("pid")).unwrap();
+    fs4::FileExt::try_lock(&lock).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
+            m.zygo_session = Some("01LIVE".into());
+            m.clean_stop = true;
+            ws.members.insert("kaaaaaaaa".into(), m);
+            Ok(())
+        })
+        .unwrap();
+    lock
+}
+
+fn repair_dead(store: &Store, s: &PrivateServer) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    repair::repair(store, &s.tmux(), Path::new("/x/zygo"), &mut out, &mut err).unwrap();
+}
+
+#[test] // a view keeps the windows of the base alive, so the whole group goes
+fn repair_of_stopping_kills_the_grouped_views_with_the_base() {
+    let Some(s) = srv() else { return };
+    let t = TempDir::new().unwrap();
+    let store = dead(t.path(), &s, Phase::Stopping);
+    repair_dead(&store, &s);
+    assert_eq!(sessions(&s), ["other"]);
+    assert_eq!(phase(&store), Phase::Down);
+}
+
+#[test] // the base is gone, an owned view still holds the panes and no agent is live
+fn repair_of_a_dead_phase_kills_the_owned_views_of_a_gone_base() {
+    for from in DEAD {
+        let Some(s) = srv() else { return };
+        let t = TempDir::new().unwrap();
+        let store = dead(t.path(), &s, from);
+        s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+        repair_dead(&store, &s);
+        assert_eq!(sessions(&s), ["other"], "{from:?}");
+        assert_eq!(phase(&store), Phase::Down, "{from:?}");
+    }
+}
+
+#[test] // an agent that still runs in a view is not killed and not recorded as down; `down` then handles the views
+fn repair_of_a_dead_phase_keeps_a_live_member_of_a_gone_base() {
+    for from in DEAD {
+        let Some(s) = srv() else { return };
+        let t = TempDir::new().unwrap();
+        let store = dead(t.path(), &s, from);
+        s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+        let _live = live_member(t.path(), &store);
+        repair_dead(&store, &s);
+        assert_eq!(sessions(&s), ["other", "zygo-view-a"], "{from:?}");
+        assert_eq!(phase(&store), Phase::Up, "{from:?}");
+        assert!(!store.read().unwrap().unwrap().members["kaaaaaaaa"].clean_stop, "{from:?}");
+    }
+}
+
+#[test] // `down --now` stops the live agent of a gone base, after an earlier repair or with its own
+fn down_now_stops_the_views_after_a_repair_of_a_gone_base() {
+    for from in DEAD {
+        for repaired_before in [true, false] {
+            let Some(s) = srv() else { return };
+            let t = TempDir::new().unwrap();
+            let store = dead(t.path(), &s, from);
+            s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+            let _live = live_member(t.path(), &store);
+            if repaired_before {
+                repair_dead(&store, &s);
+                assert_eq!(phase(&store), Phase::Up);
+            }
+            let mut o = down_opts(t.path(), &s);
+            o.now = true;
+            let (code, out, err) = run_down(&o);
+            assert_eq!((code, out.as_str()), (0, "zygo: app is down (0 agents saved)\n"), "{from:?} {repaired_before}: {err}");
+            assert_eq!(sessions(&s), ["other"], "{from:?} {repaired_before}");
+            assert_eq!(phase(&store), Phase::Down, "{from:?} {repaired_before}");
+        }
+    }
+}
+
+#[test] // `up` with the base gone and a live agent in a view: one line, no new session, the agent's pane stays
+fn up_after_a_repair_of_a_gone_base_refuses_and_keeps_the_live_agent() {
+    for from in DEAD.into_iter().chain([Phase::Up]) {
+        let Some(s) = srv() else { return };
+        let t = TempDir::new().unwrap();
+        let repo = t.path().canonicalize().unwrap().join("app");
+        fs::create_dir(&repo).unwrap();
+        let git = Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").status();
+        assert!(git.unwrap().success());
+        let id = workspace_id(&repo.join(".git"));
+        base_and_view(&s, &id);
+        let store = Store::open(&paths(t.path()), &id);
+        store
+            .update(S5, &mut |ws| {
+                ws.name = "app".into();
+                ws.tmux_session = "zygo-app".into();
+                ws.common_dir = repo.join(".git");
+                ws.main_root = repo.clone();
+                ws.loadout = "solo".into();
+                ws.tmux_socket = Some(s.socket().to_path_buf());
+                ws.phase = from;
+                Ok(())
+            })
+            .unwrap();
+        s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+        let _live = live_member(t.path(), &store);
+        let pane = || s.run(&["list-panes", "-t", "=zygo-view-a:", "-F", "#{pane_pid}|#{pane_dead}"]).unwrap();
+        let before = pane();
+        let o = UpOpts {
+            name: None,
+            loadout: None,
+            reset: false,
+            no_attach: true,
+            cwd: repo.clone(),
+            zygo: script(&t.path().join("zygo"), "exit 0"),
+            tmux: s.wrapper().to_path_buf(),
+            tmux_env: None,
+            zygo_session: None,
+            vars: [("PATH".into(), std::env::var_os("PATH").unwrap_or_default())].into(),
+            paths: paths(t.path()),
+            config: Config::default(),
+            default_loadout_set: false,
+            git: None,
+            runtime_dir: None,
+            systemd_run: None,
+            proc_dir: None,
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = up::testing::run_with(&o, &mut out, &mut err);
+        let err = String::from_utf8(err).unwrap();
+        let line = format!("zygo: app has live agents (pane kaaaaaaaa) but its tmux session cannot be reached at {}\n", s.socket().display());
+        assert_eq!((code, err), (1, line), "{from:?}");
+        assert_eq!(sessions(&s), ["other", "zygo-view-a"], "{from:?}");
+        assert_eq!(pane(), before, "{from:?}");
+        let ws = store.read().unwrap().unwrap();
+        assert_eq!((ws.phase, ws.members.len()), (Phase::Up, 1), "{from:?}");
+    }
 }

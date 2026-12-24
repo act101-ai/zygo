@@ -10,19 +10,19 @@
 //! the pane-key form that is on no pane (E AU4), so the mailbox, the hooks and the mail tools use it as they use every
 //! member key.
 //!
-//! No tmux call is made here. Nothing here reads a file of the repository: a derived member name comes from the name
-//! of the worktree folder (M-C6, E§7.1).
+//! No tmux call is made here. Nothing here reads a file of the repository: a derived member name is the workspace name
+//! and a word of the theme of the workspace id (`names`; M-C6, E§7.1).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail};
-use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
 use crate::identity::{new_pane_key, slug, unique_name, workspace_id};
 use crate::mail::{mail_dir, remove_maildir_held, store as mail_store, with_exclusive};
+use crate::names::words;
 use crate::state::{list_all, valid_session_id, MemberRecord, MemberState, Pending, Store, Workspace};
 use crate::up::find_checkout;
 
@@ -44,7 +44,7 @@ pub struct Enlisted {
     pub ws_id: String,
     /// The member key: of the pane-key form, on no pane.
     pub key: String,
-    /// None only when the derived name and its 98 numbered forms are all held (E AU5).
+    /// None only when each derived name ([`name_candidates`]) is held (E AU5).
     pub name: Option<String>,
     /// The write made the state (E§5.2), so the sync notice of E§7.2 applies.
     pub created: bool,
@@ -97,7 +97,7 @@ pub enum JoinError {
     Failed(String),
 }
 
-/// The member slug of a folder name (E§5.3): lower case; each character outside `[a-z0-9-]` as `-`; runs of `-` as
+/// The member slug of a name (E§5.3): lower case; each character outside `[a-z0-9-]` as `-`; runs of `-` as
 /// one; no `-` at either end; `w-` before a first character that is not a letter; `session` when nothing is left; at
 /// most 32 characters with no `-` at the end.
 pub fn member_slug(folder: &str) -> String {
@@ -119,24 +119,25 @@ pub fn member_slug(folder: &str) -> String {
     s.trim_end_matches('-').to_string()
 }
 
-/// The candidates of a derived name (E§5.3), in order: the member slug of `folder`, then `<slug>-2` to `<slug>-99`,
-/// with the slug cut so that each has at most 32 characters. A caller passes over one that fails
-/// `valid_member_name` (a reserved word) or that is held.
-pub fn name_candidates(folder: &str) -> Vec<String> {
-    let base = member_slug(folder);
-    let mut out = vec![base.clone()];
-    for n in 2..=99u32 {
-        let suffix = format!("-{n}");
-        let cut: String = base.chars().take(NAME_MAX - suffix.len()).collect();
-        out.push(format!("{}{suffix}", cut.trim_end_matches('-')));
+/// The candidates of a derived name (E§5.3) of the workspace `ws_name` with the id `ws_id`, in order:
+/// `<workspace>-<word>` for each word of the theme of `ws_id` in its order ([`words`]), then `<workspace>-<word>-2` to
+/// `<workspace>-<word>-99` in the same order. `<workspace>` is the member slug of `ws_name`, cut so that the whole has
+/// at most 32 characters, with no `-` at its end; the word is never cut. No candidate is `ws_name`, and each is a valid
+/// member name. A caller passes over one that is held.
+pub fn name_candidates(ws_name: &str, ws_id: &str) -> Vec<String> {
+    let base = member_slug(ws_name);
+    let (_, words) = words(ws_id);
+    let mut out = Vec::with_capacity(words.len() * 99);
+    for n in 1..=99u32 {
+        let round = if n == 1 { String::new() } else { format!("-{n}") };
+        for word in &words {
+            let suffix = format!("-{word}{round}");
+            let cut: String = base.chars().take(NAME_MAX - suffix.len()).collect();
+            out.push(format!("{}{suffix}", cut.trim_end_matches('-')));
+        }
     }
+    out.retain(|c| c != ws_name);
     out
-}
-
-/// The derived names of a member of the workspace `ws_name` (`ws_id`), in the order of preference (E§5.3): the one
-/// call of [`name_candidates`], for a direct start and for a wrapped launch.
-pub fn derived_names(_ws_name: &str, _ws_id: &str, folder: &str) -> Vec<String> {
-    name_candidates(folder).into_iter().filter(|c| valid_member_name(c)).collect()
 }
 
 /// True when a record or a saved pane of `ws` has the name `n`. A wrapped launch passes over each held name: a pane
@@ -247,8 +248,8 @@ fn sweep_with(store: &Store, keep: Duration, now: u64, bound: Duration, closed: 
 ///   than `keep` (`[mail] keep`, by the ULID time of the file name) are deleted; then a record with no unread mail is
 ///   removed, and its maildir after the write, and one with unread mail is set to `ended`. With `mail/lock` not taken
 ///   there is no sweep, and no stale record gives its key to this session;
-/// - the name (E§5.3): `name`, else the first candidate of [`name_candidates`] for the folder of `top` that is a valid
-///   member name and is not held. A name that a stale record has is taken with the key of that record, so its mailbox
+/// - the name (E§5.3): `name`, else the first candidate of [`name_candidates`] for the workspace name and id that is
+///   not held. A name that a stale record has is taken with the key of that record, so its mailbox
 ///   goes to this session;
 /// - the record: new, with `direct`, state `running`, `zygo_session`, the name and `name_derived`. It holds no
 ///   argument of the launch (E AU12).
@@ -327,7 +328,7 @@ fn session_holder(store: &Store, ws: &Workspace, own: &str) -> Option<String> {
 /// - the sweep (E§5.6) as in [`join`];
 /// - W-C9 (E§5.4): the own session argument of `start.args` held by another record ([`session_holder`]) gives the
 ///   reason `agent session <id> belongs to pane <key>` (the caller escapes it) and writes nothing;
-/// - the name (E§5.3) as in [`join`], from the folder of `found.top`;
+/// - the name (E§5.3) as in [`join`], from the name of the state;
 /// - the record (E§5.5): new, with `direct`, state `running`, `launch = { kind, events_off }`, `pending` (this zygo
 ///   session, the own session argument, the start time), the committed `zygo_session`, `config_dir`, `program`, the
 ///   name and `name_derived`. It holds no argument of the launch (E AU12).
@@ -356,7 +357,6 @@ pub fn join_at(
         unique_name(&slug(&folder), &|n| taken.iter().any(|t| t == n))
     });
     let gone_line = format!("no workspace state for {id}");
-    let folder = found.top.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let own = own_session(start.kind, &start.args);
     with_exclusive(&store, mail_wait, |mail_held| {
         let mut out = None;
@@ -403,7 +403,7 @@ pub fn join_at(
                         bail!("the name is held");
                     }
                 },
-                None => derived_names(&ws.name, &id, &folder)
+                None => name_candidates(&ws.name, &id)
                     .into_iter()
                     .find_map(|c| match holder(&store, ws, &c, mail_held) {
                         None => Some((None, Some(c))),
@@ -658,7 +658,10 @@ mod tests {
         let m = &ws.members[&e.key];
         assert_eq!(m, &e.written);
         assert_eq!(m.launch, Launch { events_off: true, ..Launch::new(agent()) }); // no argument (E AU12)
-        assert_eq!((m.state, m.direct, m.name_derived, m.name.as_deref()), (MemberState::Running, true, true, Some("app")));
+        assert_eq!(
+            (m.state, m.direct, m.name_derived, m.name.as_deref()),
+            (MemberState::Running, true, true, Some(name_candidates("app", &e.ws_id)[0].as_str()))
+        );
         assert_eq!((m.zygo_session.as_deref(), m.agent_session.as_deref()), (Some(SID), None));
         let pd = m.pending.clone().unwrap();
         assert_eq!((pd.zygo_session.as_str(), pd.agent_session.as_deref(), pd.own_session), (SID, Some(OWN), true));
@@ -731,7 +734,7 @@ mod tests {
         let p = paths(t.path());
         let f = found(t.path(), true);
         let mut stale = rec(true, MemberState::Ended, Some(DEAD), Some("c-1"));
-        stale.name = Some("app".into());
+        stale.name = Some(name_candidates("app", &workspace_id(&f.common_dir)).remove(0));
         stale.name_derived = true;
         let store = seed(&p, &f, &[("kaaaaaaaa", stale.clone())]);
         unread_mail(&p, &workspace_id(&f.common_dir), "kaaaaaaaa");
