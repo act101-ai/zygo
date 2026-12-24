@@ -1,0 +1,6 @@
+# Decisions
+
+| ID | Date | Decision | By | Reason | State |
+|----|------|----------|----|--------|-------|
+| D1 | 2026-12-23 | The design and the graph as pushed | author | — | proposed |
+| D2 | 2026-12-23 | Interactive zygo claude, zygo agy, and zygo opencode launches outside tmux auto-wrap into tmux by default on Unix so sessions survive terminal closes and crashes, reversing W§14 and E AU3. | operator | Session survival across terminal closes and compositor crashes is the primary goal of auto-enlistment. | approved 2026-12-23 "auto-enlistment in tmux was exactly my request on 11-30. workspace membership without tmux meant nothing until we added mail. this needs a fix. the whole point was so that my sessions would be safe. that was literally the #1 reason for this tool" |
