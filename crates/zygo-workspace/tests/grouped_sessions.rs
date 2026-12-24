@@ -14,12 +14,13 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use zygo_config::{Config, Loadout};
 use zygo_core::paths::Paths;
+use zygo_core::Agent;
 use zygo_workspace::down::{self, DownOpts, DownTarget, ProcIdentity};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
 use zygo_workspace::mux::{self, grouped_view_name, Multiplexer, MuxError};
-use zygo_workspace::state::{Phase, Store, Workspace};
+use zygo_workspace::state::{MemberRecord, Phase, Store, Workspace};
 use zygo_workspace::up::{self, AutoTmuxServer};
-use zygo_workspace::{admin, snapshot};
+use zygo_workspace::{admin, repair, snapshot};
 
 const ID: &str = "0123456789abcdef";
 const S5: Duration = Duration::from_secs(5);
@@ -518,4 +519,75 @@ fn install_workspace_hooks_sets_up_the_session() {
     up::install_window_hooks(&m, "zygo-app", Path::new("/x/zygo"), ID, next).unwrap();
     let hooks = s.run(&["show-hooks", "-w", "-t", &format!("=zygo-app:{next}"), "pane-exited"]).unwrap();
     assert!(hooks.contains("ws snapshot"), "{hooks}");
+}
+
+// ---- repair of a dead `stopping` phase (W§8.1 step 5) ----
+
+/// The base `zygo-app` of workspace `ID` with one grouped view, a session of another name, and a state in `stopping`.
+fn stopping(t: &Path, s: &PrivateServer) -> Store {
+    session(s, "zygo-app");
+    session(s, "other");
+    s.run(&["set-option", "-t", "=zygo-app:", "@zygo-ws", ID]).unwrap();
+    view(s, "zygo-app", "zygo-view-a");
+    s.run(&["set-option", "-t", "=zygo-view-a:", "@zygo-ws", ID]).unwrap();
+    let store = state(&paths(t), t, s.socket());
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Stopping;
+            Ok(())
+        })
+        .unwrap();
+    store
+}
+
+fn repair_stopping(store: &Store, s: &PrivateServer) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    repair::repair(store, &s.tmux(), Path::new("/x/zygo"), &mut out, &mut err).unwrap();
+}
+
+#[test] // a view keeps the windows of the base alive, so the whole group goes
+fn repair_of_stopping_kills_the_grouped_views_with_the_base() {
+    let Some(s) = srv() else { return };
+    let t = TempDir::new().unwrap();
+    let store = stopping(t.path(), &s);
+    repair_stopping(&store, &s);
+    assert_eq!(sessions(&s), ["other"]);
+    assert_eq!(phase(&store), Phase::Down);
+}
+
+#[test] // the base is gone and an owned view still holds the panes
+fn repair_of_stopping_kills_the_owned_views_of_a_gone_base() {
+    let Some(s) = srv() else { return };
+    let t = TempDir::new().unwrap();
+    let store = stopping(t.path(), &s);
+    s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+    repair_stopping(&store, &s);
+    assert_eq!(sessions(&s), ["other"]);
+    assert_eq!(phase(&store), Phase::Down);
+}
+
+#[test] // an agent that still runs in a view is not killed and not recorded as down; `down` then handles the views
+fn repair_of_stopping_keeps_a_live_member_of_a_gone_base() {
+    let Some(s) = srv() else { return };
+    let t = TempDir::new().unwrap();
+    let store = stopping(t.path(), &s);
+    s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+    let dir = paths(t.path()).sessions_dir.join("01LIVE");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("token"), "t").unwrap();
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("pid")).unwrap();
+    fs4::FileExt::try_lock(&lock).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
+            m.zygo_session = Some("01LIVE".into());
+            m.clean_stop = true;
+            ws.members.insert("kaaaaaaaa".into(), m);
+            Ok(())
+        })
+        .unwrap();
+    repair_stopping(&store, &s);
+    assert_eq!(sessions(&s), ["other", "zygo-view-a"]);
+    assert_eq!(phase(&store), Phase::Up);
+    assert!(!store.read().unwrap().unwrap().members["kaaaaaaaa"].clean_stop);
 }

@@ -52,6 +52,17 @@ fn owned(mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<()> {
     }
 }
 
+/// Whether a grouped view of workspace `ws` holds the windows of its gone session, as `down` finds it: only
+/// `attach_grouped` names a view `zygo-view-*` and marks it with the `@zygo-ws` of its base.
+fn views_hold(mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<bool> {
+    for view in mux.group_views(&ws.tmux_session).map_err(tmux)?.iter().filter(|v| v.starts_with("zygo-view-")) {
+        if mux.show_session_option(view, WS_OPTION).map_err(tmux)?.as_deref() == Some(ws.id.as_str()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// "Gone" needs no live launcher (AU87): a gone session with a live launcher is unreachable.
 fn gone(store: &Store, mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<()> {
     match store.live_launcher(ws) {
@@ -114,7 +125,10 @@ fn repair_phase(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: Workspace
         bail!("tmux: {message}");
     }
     let exists = answer == SessionAnswer::Exists;
-    if !exists {
+    // A stop whose base session is gone while owned grouped views still run its panes: the server is reached, so the
+    // live launchers are in the views.
+    let views = !exists && ws.phase == Phase::Stopping && views_hold(mux, &ws)?;
+    if !exists && !views {
         gone(store, mux, &ws)?;
     }
     match ws.phase {
@@ -126,12 +140,15 @@ fn repair_phase(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: Workspace
             write(store, &ws.name, &mut set_up)?;
             Ok(())
         }
-        Phase::Stopping if exists => {
-            owned(mux, &ws)?;
+        Phase::Stopping if exists || views => {
+            if exists {
+                owned(mux, &ws)?;
+            }
             // A member with no pane does not hold the session: its launcher runs outside tmux.
             let live: BTreeSet<String> = ws.members.iter().filter(|(k, m)| !m.direct && member_live(store, &ws, k)).map(|(k, _)| k.clone()).collect();
             if live.is_empty() {
-                mux.kill_session(&ws.tmux_session).map_err(tmux)?;
+                // A grouped view keeps the windows of the base alive (auto-tmux design §4.3).
+                mux.kill_session_group(&ws.tmux_session).or_else(|e| if e.is_gone() { Ok(()) } else { Err(tmux(e)) })?;
                 write(store, &ws.name, &mut |c| c.phase = Phase::Down)?;
             } else {
                 write(store, &ws.name, &mut |c| {
