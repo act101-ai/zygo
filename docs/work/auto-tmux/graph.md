@@ -35,7 +35,7 @@
 | N2 | Grouped-session multiplexer operations, D4 server selection, and group-aware `down`, `ls`, and `snapshot` in core and plugin (8 🥟) | — | DONE | judgment | 40b98a9fe; acceptance pass |
 | N3 | Group-aware `hand_start` and auto-wrapped window exit lifecycle (`ws wrap`) (5 🥟) | N2 | DONE | judgment | b9ce245d8; acceptance pass |
 | N4 | Launch eligibility, `--no-tmux`/`--tmux` flags, and end-to-end auto-tmux wrapping for repo and non-repo launches (13 🥟) | N1, N2, N3 | DONE | judgment | 29b62e731; acceptance pass |
-| N5 | Update specifications (W§14, E OP1/AU1/AU3/§5.1, base §18.1/§18.3) and bump workspace version to `1.5.1` (2 🥟) | N4 | TODO | mechanical | — |
+| N5 | Update specifications (W§14, E OP1/AU1/AU3/§5.1, base §18.1/§18.3) and bump workspace version to `1.5.1` (2 🥟) | N4 | IN-PROGRESS | mechanical | wt .worktrees/auto-tmux/N5; attempts=0 |
 
 ## Log
 
