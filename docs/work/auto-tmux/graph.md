@@ -43,3 +43,4 @@
 |------|-------|
 | 2026-12-23 | Graph created from design.md (with D11 v1.5.1 release scope). |
 | 2026-12-23 | N1 finding for the completion fix pass: team [workspace] auto_tmux does not reach zygo serve clients (TEAM_SECTIONS, crates/zygo-proxy/src/team.rs:155; serve_client.rs:273) |
+| 2026-12-23 | N2 finding for the completion fix pass: stuck-build repair kills only the base session, attached views keep its panes alive (crates/zygo-workspace/src/repair.rs:134) |
