@@ -440,6 +440,31 @@ pub trait Multiplexer {
     fn display(&self, target: &str, format: &str) -> Result<String, MuxError>;
     /// `kill-session -t =<s>:`.
     fn kill_session(&self, session: &str) -> Result<(), MuxError>;
+    /// Stops `session` and every other session of its tmux session group, so that a grouped view cannot keep its
+    /// windows alive (auto-tmux design §4.3). The other sessions go first and `session` last: a caller in one of its
+    /// panes lives until the last kill. A group that has the name of `session` counts also when `session` is gone.
+    /// Each kill is tried; the first error that is not `Gone` is returned. Nothing to kill gives `Gone`.
+    ///
+    /// The default is for a multiplexer with no session groups: `kill_session`.
+    fn kill_session_group(&self, session: &str) -> Result<(), MuxError> {
+        self.kill_session(session)
+    }
+    /// The names of the other sessions of the session group of `session`, as [`Multiplexer::kill_session_group`]
+    /// finds them. A server that is gone gives none. The default is for a multiplexer with no session groups.
+    fn group_views(&self, _session: &str) -> Result<Vec<String>, MuxError> {
+        Ok(Vec::new())
+    }
+    /// Attaches the terminal to a new session `view` in the group of `base`, at `window`, as one tmux command
+    /// sequence: `has-session -t =<base>: ; new-session -t =<base> -s <view> ; set-option -t =<view>: --
+    /// destroy-unattached on ; set-option -t =<view>: -- @zygo-ws <id of base, when it has one> ; select-window -t
+    /// =<view>:<window>`. tmux destroys `view` when the terminal leaves; `base` keeps its windows. It has no bound and
+    /// returns tmux's exit code, as `attach` does. A missing `base` gives `Gone`. A `base` outside a group that still
+    /// exists under its name gives `Failed`, because tmux would give the view the windows of that old group.
+    ///
+    /// The default is for a multiplexer with no session groups: it refuses.
+    fn attach_grouped(&self, _base: &str, _view: &str, _window: u32) -> Result<i32, MuxError> {
+        Err(MuxError::Failed { message: "this multiplexer has no grouped sessions".into() })
+    }
     /// `attach-session -t =<s>:`, with the terminal and the caller's environment and no bound; returns tmux's exit
     /// code.
     fn attach(&self, session: &str) -> Result<i32, MuxError>;
@@ -456,6 +481,11 @@ pub trait Multiplexer {
     /// `send-keys -t <pane> Enter` (M§7.3 step 2). A pane that is not `%<digits>` gives `Failed` before any spawn. A
     /// missing pane: `NoTarget`. See [`Multiplexer::send_keys_literal`] for the state after a failed Enter.
     fn send_enter(&self, pane: &str) -> Result<(), MuxError>;
+}
+
+/// A new name for a grouped view session: `zygo-view-<8 random characters>`.
+pub fn grouped_view_name() -> String {
+    format!("zygo-view-{}", crate::identity::new_pane_key())
 }
 
 /// The oldest tmux that workspaces support (AU7).

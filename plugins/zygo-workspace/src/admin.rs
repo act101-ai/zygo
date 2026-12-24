@@ -241,6 +241,9 @@ enum Seen {
     Foreign,
 }
 
+/// The clients that see a workspace: those of the whole session group (the grouped views), else of the session.
+const ATTACHED_FORMAT: &str = "#{?session_grouped,#{session_group_attached},#{session_attached}}";
+
 /// The reason of a failed call (D11).
 fn reason_of(e: &MuxError) -> &'static str {
     if matches!(e, MuxError::TimedOut(_)) {
@@ -365,7 +368,7 @@ fn ask(
     if !may_call() {
         return Seen::Ours(None);
     }
-    match mux.display(&session_target(&ws.tmux_session), "#{session_attached}") {
+    match mux.display(&session_target(&ws.tmux_session), ATTACHED_FORMAT) {
         Ok(s) => Seen::Ours(s.trim().parse().ok()),
         Err(e) => {
             failed.insert(sock.to_path_buf(), reason_of(&e));

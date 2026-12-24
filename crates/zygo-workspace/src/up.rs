@@ -717,6 +717,58 @@ fn pane_argv(zygo: &Path, id: &str, key: &str, shell: bool) -> Vec<OsString> {
     v
 }
 
+fn hook(zygo: &Path, id: &str, event: &str) -> Result<String, MuxError> {
+    hook_command(zygo, id, event).map_err(|e: UnsafePath| MuxError::Failed { message: e.to_string() })
+}
+
+/// The window hooks of W§7.4 on one window.
+fn window_hooks(mux: &dyn Multiplexer, session: &str, zygo: &Path, id: &str, window: u32) -> Result<(), MuxError> {
+    for event in WINDOW_HOOKS {
+        mux.set_hook(session, HookScope::Window(window), event, &hook(zygo, id, event)?)?;
+    }
+    Ok(())
+}
+
+/// The session part of W§8.1 step 10, as [`Builder::session_setup`] states it.
+fn session_settings(mux: &dyn Multiplexer, session: &str, zygo: &Path, id: &str, hide_inside_agent: bool) -> Result<(), MuxError> {
+    for name in REMOVE_ALWAYS {
+        mux.hide_env(session, name)?;
+    }
+    if hide_inside_agent {
+        for name in REMOVE_INSIDE_AGENT {
+            mux.hide_env(session, name)?;
+        }
+    }
+    mux.set_env(session, "ZYGO_WORKSPACE", id)?;
+    mux.set_session_option(session, "destroy-unattached", "off")?;
+    for event in SESSION_HOOKS {
+        mux.set_hook(session, HookScope::Session, event, &hook(zygo, id, event)?)?;
+    }
+    Ok(())
+}
+
+/// The setup of one window that no build holds: `remain-on-exit off`, so the window closes when its command ends (also
+/// after `new_session` with an owner, which sets it `on`), and the window hooks of W§7.4.
+pub fn install_window_hooks(mux: &dyn Multiplexer, session: &str, zygo: &Path, id: &str, window: u32) -> Result<(), MuxError> {
+    mux.set_window_option(&window_target(session, window), "remain-on-exit", "off")?;
+    window_hooks(mux, session, zygo, id, window)
+}
+
+/// The setup of a new workspace session: its environment (`ZYGO_WORKSPACE`, the hidden names; `hide_inside_agent` also
+/// hides the names of an agent's session), `destroy-unattached off`, the session hooks, then
+/// [`install_window_hooks`] on its first `window`.
+pub fn install_workspace_hooks(
+    mux: &dyn Multiplexer,
+    session: &str,
+    zygo: &Path,
+    id: &str,
+    window: u32,
+    hide_inside_agent: bool,
+) -> Result<(), MuxError> {
+    session_settings(mux, session, zygo, id, hide_inside_agent)?;
+    install_window_hooks(mux, session, zygo, id, window)
+}
+
 /// One pane to build (crate-private, for `repair`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuildPane {
@@ -757,38 +809,18 @@ impl Builder<'_> {
         pane_argv(self.zygo, self.id, key, shell)
     }
 
-    fn hook(&self, event: &str) -> Result<String, MuxError> {
-        hook_command(self.zygo, self.id, event).map_err(|e: UnsafePath| MuxError::Failed { message: e.to_string() })
-    }
-
     /// The build hold (`on`, FIX-29) or `remain-on-exit off` (AU68), and the window hooks of W§7.4 on one window
     /// (fixtures 6.22n, 6.42).
     pub fn window_setup(&self, window: u32) -> Result<(), MuxError> {
         let remain = if self.hold { "on" } else { "off" };
         self.mux.set_window_option(&window_target(self.session, window), "remain-on-exit", remain)?;
-        for event in WINDOW_HOOKS {
-            self.mux.set_hook(self.session, HookScope::Window(window), event, &self.hook(event)?)?;
-        }
-        Ok(())
+        window_hooks(self.mux, self.session, self.zygo, self.id, window)
     }
 
     /// W§8.1 step 10 on the session: the hidden names (D9), `ZYGO_WORKSPACE`, `destroy-unattached off` and the session
     /// hooks. `@zygo-ws` is set at creation (D27).
     pub fn session_setup(&self, hide_inside_agent: bool) -> Result<(), MuxError> {
-        for name in REMOVE_ALWAYS {
-            self.mux.hide_env(self.session, name)?;
-        }
-        if hide_inside_agent {
-            for name in REMOVE_INSIDE_AGENT {
-                self.mux.hide_env(self.session, name)?;
-            }
-        }
-        self.mux.set_env(self.session, "ZYGO_WORKSPACE", self.id)?;
-        self.mux.set_session_option(self.session, "destroy-unattached", "off")?;
-        for event in SESSION_HOOKS {
-            self.mux.set_hook(self.session, HookScope::Session, event, &self.hook(event)?)?;
-        }
-        Ok(())
+        session_settings(self.mux, self.session, self.zygo, self.id, hide_inside_agent)
     }
 
     /// FIX-29, W§8.1 step 12: ends the build hold: `remain-on-exit off` on each window, best effort. A window that is
@@ -1422,15 +1454,26 @@ fn slice_checks(opts: &UpOpts, name: &str, id: &str, plan: &Plan) -> Result<Opti
     let Some(slice) = &plan.slice else {
         return Ok(None);
     };
+    let systemd_run = slice_program(name, &plan.loadout, slice, opts.systemd_run.as_deref())?;
+    let socket = slice_socket(name, slice, id, opts.runtime_dir.as_deref())?;
+    Ok(Some(Slice { name: slice.clone(), wrapper: start_wrapper(systemd_run, slice), socket }))
+}
+
+/// The value and `systemd-run` checks of [`slice_checks`] (exit 2 each); gives the program.
+fn slice_program<'a>(name: &str, loadout: &str, slice: &str, systemd_run: Option<&'a Path>) -> Result<&'a Path, Exit> {
     if !valid_slice(slice) {
-        return Err(Exit { code: 2, message: format!("zygo: loadout {}: slice {}: {SLICE_RULE}; nothing started", esc(&plan.loadout), esc(slice)) });
+        return Err(Exit { code: 2, message: format!("zygo: loadout {}: slice {}: {SLICE_RULE}; nothing started", esc(loadout), esc(slice)) });
     }
     let (n, s) = (esc(name), esc(slice));
-    let Some(systemd_run) = &opts.systemd_run else {
-        return Err(Exit { code: 2, message: format!("zygo: {n}: slice {s} needs systemd-run, which is not found; nothing started") });
-    };
+    systemd_run.ok_or_else(|| Exit { code: 2, message: format!("zygo: {n}: slice {s} needs systemd-run, which is not found; nothing started") })
+}
+
+/// The own socket of a workspace with a slice, after the runtime folder, length, AU54 and AU62 checks of
+/// [`slice_checks`]; it makes the folder `zygo`.
+fn slice_socket(name: &str, slice: &str, id: &str, runtime_dir: Option<&Path>) -> Result<PathBuf, Exit> {
+    let (n, s) = (esc(name), esc(slice));
     let no_runtime = || fail(format!("zygo: {n}: slice {s} needs a runtime folder (XDG_RUNTIME_DIR) for the tmux socket; nothing started"));
-    let Some(rt) = opts.runtime_dir.as_deref().filter(|r| r.is_absolute() && fs::metadata(r).is_ok_and(|m| m.is_dir())) else {
+    let Some(rt) = runtime_dir.filter(|r| r.is_absolute() && fs::metadata(r).is_ok_and(|m| m.is_dir())) else {
         return Err(no_runtime());
     };
     let socket = own_socket(rt, id);
@@ -1439,7 +1482,63 @@ fn slice_checks(opts: &UpOpts, name: &str, id: &str, plan: &Plan) -> Result<Opti
     }
     check_path(&socket).map_err(|e| Exit { code: 2, message: e.to_string() })?;
     socket_is_private(&socket, true).map_err(|t| fail(format!("zygo: {t}")))?;
-    Ok(Some(Slice { name: slice.clone(), wrapper: start_wrapper(systemd_run, slice), socket }))
+    Ok(socket)
+}
+
+/// The tmux server of an auto-wrapped launch in a repository (auto-tmux design §4.2, D4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoTmuxServer {
+    /// The socket for `-S` and `tmux_socket`; `None`: tmux's default server.
+    pub socket: Option<PathBuf>,
+    /// The systemd slice of the server.
+    pub slice: Option<String>,
+    /// The argument list before the tmux program when a new session starts the server in `slice`; else empty.
+    pub start_wrapper: Vec<OsString>,
+}
+
+impl AutoTmuxServer {
+    /// The multiplexer of this server, with its start wrapper.
+    pub fn open(&self, tmux: &Path) -> Mux {
+        mux::open(tmux.to_path_buf(), self.socket.clone()).with_start_wrapper(self.start_wrapper.clone())
+    }
+}
+
+/// Server selection of D4: the saved `tmux_socket` of `ws`; else the own socket of the workspace `id` when a slice is
+/// configured for it; else tmux's default server. The slice is the stored one of `ws`; a workspace that no `up` built
+/// (no state, or no loadout and no saved socket) takes the slice of the default loadout. A socket passes AU54 and AU62
+/// before it is returned, and its folder is made when it is missing, as `up` does. It runs no tmux.
+pub fn select_auto_tmux_server(
+    ws: Option<&Workspace>,
+    config: &Config,
+    id: &str,
+    runtime_dir: Option<&Path>,
+    systemd_run: Option<&Path>,
+) -> Result<AutoTmuxServer, Exit> {
+    let name = ws.map_or(id, |w| w.name.as_str());
+    let saved = ws.and_then(|w| w.tmux_socket.clone());
+    let built = ws.filter(|w| !w.loadout.is_empty() || w.tmux_socket.is_some() || w.slice.is_some());
+    let (loadout, slice) = match built {
+        Some(w) => (w.loadout.clone(), w.slice.clone()),
+        None => {
+            let loadout = config.workspace.default_loadout.clone();
+            let slice = config.loadout.get(&loadout).and_then(|l| l.slice.clone());
+            (loadout, slice)
+        }
+    };
+    let start_wrapper = match &slice {
+        Some(s) => start_wrapper(slice_program(name, &loadout, s, systemd_run)?, s),
+        None => Vec::new(),
+    };
+    let socket = match (saved, &slice) {
+        (Some(s), _) => {
+            check_path(&s).map_err(|e| Exit { code: 2, message: e.to_string() })?;
+            socket_is_private(&s, true).map_err(|t| fail(format!("zygo: {t}")))?;
+            Some(s)
+        }
+        (None, Some(s)) => Some(slice_socket(name, s, id, runtime_dir)?),
+        (None, None) => None,
+    };
+    Ok(AutoTmuxServer { socket, slice, start_wrapper })
 }
 
 /// The largest cgroup file that the cgroup check reads (WS§6.3 item 7, D65 c).

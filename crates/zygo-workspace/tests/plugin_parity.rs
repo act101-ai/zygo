@@ -52,3 +52,24 @@ fn learn_capture_field_is_present_in_both_workspace_crates() {
         assert!(text.contains("learn_capture"), "{rel} is missing `learn_capture` parity");
     }
 }
+
+#[test]
+fn grouped_session_operations_are_in_both_workspace_crates() {
+    for root in ["crates/zygo-workspace/src", "plugins/zygo-workspace/src"] {
+        for (file, needle) in [
+            ("mux/mod.rs", "fn kill_session_group"),
+            ("mux/mod.rs", "fn group_views"),
+            ("mux/mod.rs", "fn attach_grouped"),
+            ("mux/mod.rs", "pub fn grouped_view_name"),
+            ("mux/tmux.rs", "fn group_of"),
+            ("mux/tmux.rs", r#""destroy-unattached", "on""#),
+            ("down.rs", r##""#{session_name}|#{session_group}""##),
+            ("down.rs", "fn owned_views"),
+            ("down.rs", "kill_session_group(&ws.tmux_session)"),
+            ("admin.rs", "#{session_group_attached}"),
+        ] {
+            let rel = format!("{root}/{file}");
+            assert!(read_repo_file(&rel).contains(needle), "{rel} is missing `{needle}`");
+        }
+    }
+}
