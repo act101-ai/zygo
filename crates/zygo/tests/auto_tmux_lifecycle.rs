@@ -16,6 +16,7 @@ use zygo::cmd::member::workspace_session_of;
 use zygo::cmd::ws::is_clean_exit;
 use zygo_core::Agent;
 use zygo_launch::launcher::LaunchOutcome;
+use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::PrivateServer;
 use zygo_workspace::mux::Multiplexer;
 use zygo_workspace::state::{MemberRecord, MemberState, Phase};
@@ -472,4 +473,33 @@ fn a_folder_session_window_follows_the_same_rule() {
         }
         assert!(!h.paths.data_dir.join("state/workspaces").join(WS_ID).exists());
     }
+}
+
+#[test] // a resume by hand in another pane gets the session's earlier name, and its unread mail moves to the pane
+fn a_hand_resume_gets_the_listed_name_and_mail() {
+    let Some(h) = Harness::new() else { return };
+    let session_id = "22222222-2222-4222-8222-222222222222";
+    let md = mail_dir(&h.paths, WS_ID);
+    h.seed(WS_ID, &mut |ws| {
+        let mut m = MemberRecord::new(claude());
+        m.state = MemberState::Ended;
+        m.name = Some("elena".into());
+        m.agent_session = Some(session_id.into());
+        ws.members.insert("kaaaaaaab".into(), m);
+    });
+    zygo_workspace::mail::ensure_mail_root(&md).unwrap();
+    let msg = Message::new("cli", "elena", "s", "the body", std::time::SystemTime::now()).unwrap();
+    mail_store::deliver(&md, "kaaaaaaab", "elena", &msg, 8).unwrap();
+    session(&h, "zygo-app", true);
+    tmux(&h, &["set-environment", "-t", "=zygo-app:", "ZYGO_WORKSPACE", WS_ID]);
+    let (out, env) = h.stub(claude(), "a");
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    window(&h, "zygo-app", "hand", &h.repo(), &["claude", "--", "--resume", session_id], &extra);
+    go(&h, "hand");
+    assert!(until(BOUND, || out.join("argv.json").exists()), "{}", err_of(&h, "hand"));
+    let named = || h.store(WS_ID).read().unwrap().unwrap().members.into_iter().find(|(_, m)| m.name.as_deref() == Some("elena"));
+    assert!(until(BOUND, || named().is_some_and(|(k, _)| k != "kaaaaaaab")), "{}", err_of(&h, "hand"));
+    let (key, _) = named().unwrap();
+    assert!(until(BOUND, || mail_store::unread(&md, &key).unwrap() == 1), "{}", err_of(&h, "hand"));
+    assert_eq!(mail_store::unread(&md, "kaaaaaaab").unwrap(), 0);
 }

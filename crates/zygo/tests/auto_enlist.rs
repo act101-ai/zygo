@@ -253,12 +253,12 @@ fn enlist_outside_a_repository_there_is_no_marker_and_a_stale_record_goes() {
     }
     drop(a);
     assert!(h.store(&id).read().unwrap().unwrap().members.contains_key(&key_a));
-    // The next launch succeeds, removes the stale record and takes the free name.
+    // The next launch succeeds, removes the stale record and takes the next name, not the freed one.
     let (mut b, out_b, ctl_b) = start(&h, agent, "claude", "b", &root);
     let key_b = json_file(&out_b.join("env.json"))["ZYGO_PANE"].as_str().unwrap().to_string();
     let ws = h.store(&id).read().unwrap().unwrap();
     assert_eq!(ws.members.keys().collect::<Vec<_>>(), [&key_b]);
-    assert_eq!(ws.members[&key_b].name.as_ref(), Some(&derived(&id)[0]));
+    assert_eq!(ws.members[&key_b].name.as_ref(), Some(&derived(&id)[1]));
     common::stub_control(&ctl_b, "exit 0").unwrap();
     assert_eq!(b.wait("zygo claude").code(), Some(0));
 }

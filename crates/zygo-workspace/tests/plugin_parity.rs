@@ -75,6 +75,8 @@ fn grouped_session_operations_are_in_both_workspace_crates() {
             ("state.rs", "fn restore_aside"),
             ("up.rs", "fn add_aside"),
             ("enlist.rs", "fn name_candidates"),
+            ("enlist.rs", "fn next_name"),
+            ("state.rs", "name_next"),
         ] {
             let rel = format!("{root}/{file}");
             assert!(read_repo_file(&rel).contains(needle), "{rel} is missing `{needle}`");

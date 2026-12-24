@@ -1987,7 +1987,8 @@ fn rename_member_reports_an_invalid_state() {
             .unwrap();
         state_bytes(&p, ID).len()
     };
-    // The state is 20 bytes under the limit; `old` to a 32-byte name adds 29 bytes to the record and to its pane.
+    // The state is 20 bytes under the limit; `old` to a 32-byte name adds 29 bytes to the record, to its pane and to
+    // its entry in the identity list.
     let size = pad(1000);
     assert_eq!(pad(1000 + max - 20 - size), max - 20);
     let before = state_bytes(&p, ID);
@@ -2001,7 +2002,7 @@ fn rename_member_reports_an_invalid_state() {
             format!(
                 "zygo: {}: the new state is {} bytes, more than the {max} bytes that every reader accepts (AU84); not written\n",
                 file.display(),
-                max - 20 + 58
+                max - 20 + 87
             )
         )
     );

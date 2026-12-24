@@ -15,12 +15,12 @@ use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_work::repo::checkout;
 use zygo_workspace::admin;
-use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, JoinError};
+use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, Found, JoinError, JoinStart};
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
 use zygo_workspace::names::{words, THEMES};
 mod mail_send;
 use zygo_workspace::mail::{mail_dir, store as mail_store};
-use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store};
+use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store, Workspace};
 
 const S5: Duration = Duration::from_secs(5);
 const SID: &str = "01M8AAAAAAAAAAAAAAAAAAAAK1";
@@ -179,14 +179,13 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members[&a.key].state, MemberState::Ended);
     assert_eq!(mail_store::unread(&md, &a.key).unwrap(), 1);
-    // E§5.3: the next session in that worktree takes the name and the key, so it gets the mail.
+    // E§5.3: the next session in that worktree is a new identity; the mail stays with the record of `a`.
     drop(_l1);
     let _l3 = live_session(&p, SID3);
     let c = join(&p, &side, SID3);
-    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some(names[0].as_str())));
-    let ws = store.read().unwrap().unwrap();
-    assert_eq!((ws.members[&c.key].state, ws.members[&c.key].zygo_session.as_deref()), (MemberState::Running, Some(SID3)));
-    assert_eq!(mail_store::unread(&md, &c.key).unwrap(), 1);
+    assert_ne!(c.key, a.key);
+    assert_eq!(c.name.as_deref(), Some(names[2].as_str()));
+    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &c.key).unwrap()), (1, 0));
 }
 
 #[test] // E§5.3: two sessions in one folder have two names: the second gets the next word
@@ -235,7 +234,7 @@ fn enlist_sweep_removes_a_stale_record_with_no_unread_mail() {
     // The next launch, in another worktree, succeeds and sweeps the stale record with its maildir.
     let _live = live_session(&p, SID2);
     let b = join(&p, &root.join("side"), SID2);
-    assert_eq!(b.name.as_ref(), Some(&app_names(&root)[0])); // the name of the removed record is free
+    assert_eq!(b.name.as_ref(), Some(&app_names(&root)[1])); // the name of the removed record is not given again
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.len(), 2);
     assert!(ws.members.contains_key(PANE) && ws.members.contains_key(&b.key) && !ws.members.contains_key(&a.key));
@@ -323,6 +322,7 @@ fn enlist_join_keeps_an_existing_state() {
     let e = join(&p, &root, SID);
     let mut after = store.read().unwrap().unwrap();
     assert!(after.members.remove(&e.key).is_some_and(|m| m.direct));
+    assert_eq!(std::mem::take(&mut after.name_next), 1);
     assert_eq!(after, before);
     assert!(!after.auto_enlisted);
 }
@@ -409,13 +409,13 @@ fn enlist_candidates_are_workspace_dash_word() {
     assert!(!name_candidates(&same, id).contains(&same));
 }
 
-#[test] // E§5.3: the workspace `zygo` gives `zygo-<word>`, the same word to each first session
-fn enlist_choose_derives_the_same_name_each_time() {
+#[test] // E§5.3: the workspace `zygo` gives `zygo-<word>`, the next word to each later session
+fn enlist_choose_derives_the_next_name_each_time() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "zygo");
-    let want = name_candidates("zygo", &workspace_id(&root.join(".git"))).remove(0);
-    for sid in [SID, SID2] {
+    let names = name_candidates("zygo", &workspace_id(&root.join(".git")));
+    for (sid, want) in [SID, SID2].into_iter().zip(&names) {
         let _live = live_session(&p, sid);
         let e = join(&p, &root, sid);
         assert_eq!(e.name.as_deref(), Some(want.as_str()));
@@ -461,13 +461,12 @@ fn enlist_choose_passes_over_a_pane_member_name() {
 }
 
 /// A stale direct record with one unread message (so the sweep keeps it) and a field of its old session; then a new
-/// session with the same name. `name`: the `--name` of both launches.
-fn takes_a_stale_record(name: Option<&str>, derived: bool) {
+/// session with the same `--name`.
+fn takes_a_stale_record(name: &str) {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
-    let expect = name.map_or_else(|| app_names(&root).remove(0), str::to_string);
-    let expect = expect.as_str();
+    let (expect, name) = (name, Some(name));
     let a = try_join(&p, &root, SID, name).unwrap(); // no session folder: the launcher is not live
     let store = Store::open(&p, &a.ws_id);
     send(&p, &store, None, expect, "kept");
@@ -485,19 +484,14 @@ fn takes_a_stale_record(name: Option<&str>, derived: bool) {
     let m = &ws.members[&b.key];
     // The record is new: no field of the old session stays.
     assert_eq!((m.state, m.zygo_session.as_deref(), m.agent_session.as_deref()), (MemberState::Running, Some(SID2), None));
-    assert_eq!((m.direct, m.name_derived, m.name.as_deref()), (true, derived, Some(expect)));
+    assert_eq!((m.direct, m.name_derived, m.name.as_deref()), (true, false, Some(expect)));
     // The mailbox goes with the key.
     assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 1);
 }
 
-#[test] // E§5.3: a candidate that a stale record has: the name and the key of that record
-fn enlist_choose_takes_the_key_of_a_stale_record() {
-    takes_a_stale_record(None, true);
-}
-
 #[test] // E§5.3: `--name` with a name that a stale record has is not held
 fn enlist_choose_explicit_name_takes_a_stale_record() {
-    takes_a_stale_record(Some("elena"), false);
+    takes_a_stale_record("elena");
 }
 
 #[test] // E§5.3: each word is held: the second form `<workspace>-<word>-2`
@@ -563,9 +557,9 @@ fn enlist_old_mail_of_a_stale_record_is_not_handed_over() {
     let md = mail_dir(&p, &a.ws_id);
     // The sweep at the join of `b` already deleted the old message of `a`.
     assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 1));
-    // A new session in the main checkout takes the key of `a` and sees only the new message.
+    // A session with the `--name` of `a` takes the key of `a` and sees only the new message.
     let _live = live_session(&p, SID3);
-    let c = join(&p, &root, SID3);
+    let c = try_join(&p, &root, SID3, Some(&names[0])).unwrap();
     assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some(names[0].as_str())));
     let got = mail_store::list(&md, &c.key).unwrap();
     assert_eq!(got.iter().map(|s| s.subject.as_str()).collect::<Vec<_>>(), ["new"]);
@@ -630,8 +624,8 @@ fn enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held() {
         Err(JoinError::NameHeld(_))
     ));
     drop(lock);
-    // With `mail/lock` free, the next join takes the key and the name of the stale record.
-    let c = join(&p, &root, SID3);
+    // With `mail/lock` free, `--name` takes the key and the name of the stale record.
+    let c = try_join(&p, &root, SID3, Some(&names[0])).unwrap();
     assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some(names[0].as_str())));
 }
 
@@ -762,4 +756,230 @@ fn enlist_sweep_removes_ended_pane_records_that_no_layout_holds() {
     assert_eq!(enlist::sweep_closed(&store, KEEP, T0, S5), ["kaaaaaaaa"]);
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaab", "kaaaaaaac", "kaaaaaaad"]);
+}
+
+/// Ends the launch of `e`: its record loses the live launcher and stays only for unread mail.
+fn end(p: &Paths, e: &Enlisted, session: &str) {
+    enlist::leave(p, e, session).unwrap();
+}
+
+#[test] // a new session is a new identity: another name, another key and an empty mailbox; the old mail stays
+fn enlist_a_later_session_never_takes_an_earlier_name_or_mail() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(t.path(), "app");
+    let names = app_names(&root);
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    send(&p, &store, None, &names[0], "old");
+    end(&p, &a, SID);
+    let md = mail_dir(&p, &a.ws_id);
+    let b = join(&p, &root, SID2);
+    assert_eq!((b.name.as_deref(), b.previous.as_ref()), (Some(names[1].as_str()), None));
+    assert_ne!(b.key, a.key);
+    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 0));
+    assert_eq!(store.read().unwrap().unwrap().members[&a.key].name.as_deref(), Some(names[0].as_str()));
+    // With no unread mail the record goes, and its name is still not given again.
+    end(&p, &b, SID2);
+    assert!(!store.read().unwrap().unwrap().members.contains_key(&b.key));
+    assert_eq!(join(&p, &root, SID3).name.as_deref(), Some(names[2].as_str()));
+}
+
+#[test] // the counter goes round at the end of the list and still passes over held names
+fn enlist_next_name_goes_round_and_passes_over_held_names() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let mut held = MemberRecord::new(agent());
+    held.name = Some("a".into());
+    let store = state(&p, &[("kaaaaaaaa", held)]);
+    let mut ws = store.read().unwrap().unwrap();
+    ws.panes.push(Pane { key: "kaaaaaaab".into(), name: Some("b".into()), ..Pane::default() });
+    ws.aside_panes.push(Pane { key: "kaaaaaaac".into(), name: Some("c".into()), ..Pane::default() });
+    let names: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).into();
+    let got: Vec<_> = (0..3).map(|_| enlist::next_name(&mut ws, &names)).collect();
+    assert_eq!(got, ["d", "e", "d"].map(|n| Some(n.to_string())));
+    assert_eq!(ws.name_next, 4);
+    assert_eq!(enlist::next_name(&mut ws, &names[..3]), None);
+    assert_eq!(enlist::next_name(&mut ws, &[]), None);
+}
+
+#[test] // a state file with no counter loads, and a zero counter is not written
+fn enlist_the_name_counter_is_optional_in_the_state_file() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let store = state(&p, &[]);
+    let text = fs::read_to_string(store.dir().join("workspace.json")).unwrap();
+    assert!(!text.contains("name_next"), "{text}");
+    assert_eq!(store.read().unwrap().unwrap().name_next, 0);
+}
+
+#[test] // the resume of an ended session's own agent session keeps its name, key and mailbox, and takes no new word
+fn enlist_a_resume_of_the_same_agent_session_keeps_its_identity() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(t.path(), "app");
+    let names = app_names(&root);
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(&a.key).unwrap().agent_session = Some("sess-1".into());
+            Ok(())
+        })
+        .unwrap();
+    send(&p, &store, None, &names[0], "kept");
+    end(&p, &a, SID);
+    let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
+    let start = JoinStart { args: vec!["--resume".into(), "sess-1".into()], ..JoinStart::of(agent()) };
+    let found = Found { top: co.top.clone(), common_dir: co.common_dir, main_root: co.top, state_seen: true };
+    let b = enlist::join_at(&p, &found, SID2, &start, None, KEEP, S5).unwrap();
+    assert_eq!((b.key.as_str(), b.name.as_deref()), (a.key.as_str(), Some(names[0].as_str())));
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 1);
+    assert_eq!(store.read().unwrap().unwrap().name_next, 1);
+}
+
+/// `join_at` of a repository that has a state, with the launch arguments `args` of client `kind`.
+fn join_with(p: &Paths, root: &Path, session: &str, kind: Agent, args: &[&str], name: Option<&str>) -> Enlisted {
+    let co = checkout(root, std::time::Instant::now() + S5).unwrap();
+    let start = JoinStart { args: args.iter().map(|a| a.to_string()).collect(), ..JoinStart::of(kind) };
+    let found = Found { top: co.top.clone(), common_dir: co.common_dir, main_root: co.top, state_seen: false };
+    enlist::join_at(p, &found, session, &start, name, KEEP, S5).unwrap()
+}
+
+/// Gives the record of `key` the agent session `id`, as a hook does.
+fn hooked(store: &Store, key: &str, id: &str) {
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(key).unwrap().agent_session = Some(id.into());
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test] // a resume gets the earlier name and key back also when the record is swept, for each client's argument
+fn enlist_a_resume_gets_the_listed_identity_back_after_the_record_is_gone() {
+    for (kind, args) in [
+        ("claude-code", vec!["--resume", "s-1"]),
+        ("claude-code", vec!["-r", "s-1"]),
+        ("opencode", vec!["--session=s-1"]),
+        ("agy", vec!["--conversation", "s-1"]),
+    ] {
+        let kind: Agent = kind.parse().unwrap();
+        let t = TempDir::new().unwrap();
+        let p = paths(t.path());
+        let root = repo(t.path(), "app");
+        let names = app_names(&root);
+        let a = join_with(&p, &root, SID, kind, &[], None);
+        let store = Store::open(&p, &a.ws_id);
+        hooked(&store, &a.key, "s-1");
+        end(&p, &a, SID);
+        assert!(store.read().unwrap().unwrap().members.is_empty());
+        let other = join(&p, &root, SID2);
+        assert_eq!(other.name.as_ref(), Some(&names[1]));
+        let b = join_with(&p, &root, SID3, kind, &args, None);
+        assert_eq!((b.key.as_str(), b.name.as_deref(), b.note.as_deref()), (a.key.as_str(), Some(names[0].as_str()), None), "{args:?}");
+        let ws = store.read().unwrap().unwrap();
+        assert!(ws.members[&b.key].name_derived && ws.name_next == 2, "{args:?}");
+    }
+}
+
+#[test] // a fork and `--continue` are new identities; an explicit name wins over the list
+fn enlist_a_fork_a_continue_and_an_explicit_name_do_not_take_the_listed_name() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(t.path(), "app");
+    let names = app_names(&root);
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "s-1");
+    end(&p, &a, SID);
+    let fork = join_with(&p, &root, SID, agent(), &["--resume", "s-1", "--fork-session"], None);
+    assert_eq!((fork.name.as_ref(), fork.note.as_ref()), (Some(&names[1]), None));
+    end(&p, &fork, SID);
+    let go_on = join_with(&p, &root, SID, agent(), &["--continue"], None);
+    assert_eq!(go_on.name.as_ref(), Some(&names[2]));
+    end(&p, &go_on, SID);
+    let named = join_with(&p, &root, SID, agent(), &["--resume", "s-1"], Some("elena"));
+    assert_eq!(named.name.as_deref(), Some("elena"));
+    // `elena` is the name of the session from here on.
+    hooked(&store, &named.key, "s-1");
+    end(&p, &named, SID);
+    assert_eq!(join_with(&p, &root, SID, agent(), &["--resume", "s-1"], None).name.as_deref(), Some("elena"));
+}
+
+#[test] // the earlier key is on a saved pane of another session: the name stays, with a new key, and the mail moves
+fn enlist_a_resume_with_a_taken_key_moves_the_unread_mail() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(t.path(), "app");
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "s-1");
+    send(&p, &store, None, a.name.as_deref().unwrap(), "kept");
+    end(&p, &a, SID);
+    store
+        .update(S5, &mut |ws| {
+            ws.panes.push(Pane { key: a.key.clone(), ..Pane::default() });
+            Ok(())
+        })
+        .unwrap();
+    let b = join_with(&p, &root, SID2, agent(), &["--resume", "s-1"], None);
+    assert_ne!(b.key, a.key);
+    assert_eq!(b.name, a.name);
+    let md = mail_dir(&p, &a.ws_id);
+    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (0, 1));
+    assert_eq!(store.read().unwrap().unwrap().members[&a.key].name, None);
+    // The start is undone: the moved mail stays with the new record.
+    enlist::undo(&p, &b).unwrap();
+    assert_eq!(store.read().unwrap().unwrap().members[&b.key].state, MemberState::Ended);
+    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 1);
+}
+
+#[test] // another member has the name now: a new derived name and one line
+fn enlist_a_resume_whose_name_is_in_use_gets_a_new_name_and_says_so() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(t.path(), "app");
+    let names = app_names(&root);
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "s-1");
+    end(&p, &a, SID);
+    let _live = live_session(&p, SID2);
+    try_join(&p, &root, SID2, Some(&names[0])).unwrap();
+    let b = join_with(&p, &root, SID3, agent(), &["--resume", "s-1"], None);
+    assert_eq!(b.name.as_ref(), Some(&names[1]));
+    assert_eq!(b.note, Some(format!("zygo: the name {} of this session is in use; it gets a new name", names[0])));
+    // The list keeps the earlier name for the next resume.
+    hooked(&store, &b.key, "s-1");
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.identities.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), [names[0].as_str()]);
+}
+
+#[test] // the list: a listed name is not derived again, a new name by `zygo name` replaces it, and it is bounded
+fn enlist_the_identity_list_holds_names_and_is_bounded() {
+    let mut ws = Workspace::new(WS);
+    let record = |name: &str, session: &str, derived: bool| {
+        let mut m = MemberRecord::new(agent());
+        m.name = Some(name.into());
+        m.name_derived = derived;
+        m.agent_session = Some(session.into());
+        m
+    };
+    ws.members.insert("kaaaaaaaa".into(), record("a", "s-1", true));
+    ws.remember();
+    ws.members.clear();
+    let names: Vec<String> = ["a", "b"].map(String::from).into();
+    assert_eq!(enlist::next_name(&mut ws, &names).as_deref(), Some("b"));
+    ws.members.insert("kaaaaaaab".into(), record("renamed", "s-1", false));
+    ws.remember();
+    assert_eq!(ws.identities.iter().map(|i| (i.name.as_str(), i.key.as_str())).collect::<Vec<_>>(), [("renamed", "kaaaaaaab")]);
+    for n in 0..510 {
+        ws.members.clear();
+        ws.members.insert("kaaaaaaab".into(), record("x", &format!("t-{n}"), true));
+        ws.remember();
+    }
+    assert_eq!(ws.identities.len(), 500);
+    assert_eq!(ws.identities.last().unwrap().agent_session, "t-509");
+    assert!(!ws.identities.iter().any(|i| i.agent_session == "s-1"));
 }

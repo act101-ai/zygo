@@ -20,11 +20,12 @@ use anyhow::{anyhow, bail};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
-use crate::identity::{new_pane_key, slug, unique_name, workspace_id};
-use crate::mail::{mail_dir, remove_maildir_held, store as mail_store, with_exclusive};
+use crate::identity::{new_pane_key, slug, unique_name, valid_pane_key, workspace_id};
+use crate::mail::{mail_dir, remove_maildir_held, store as mail_store, store::make_maildir, with_exclusive};
 use crate::names::words;
 use crate::state::{list_all, valid_session_id, MemberRecord, MemberState, Pending, Store, Workspace};
 use crate::up::find_checkout;
+use zygo_core::ids::valid_member_name;
 
 /// The longest member name (M§6).
 const NAME_MAX: usize = 32;
@@ -55,6 +56,8 @@ pub struct Enlisted {
     /// The record that `key` had before the write (a stale record whose name and key this session took), else none:
     /// [`undo`] puts it back (E§5.5).
     pub previous: Option<MemberRecord>,
+    /// A line for the user ([`name_gone_line`]).
+    pub note: Option<String>,
 }
 
 /// The checkout of a direct start (E§5.1 step 3, E AU2), as `direct_start` found it with one `find_checkout`: the top
@@ -140,17 +143,108 @@ pub fn name_candidates(ws_name: &str, ws_id: &str) -> Vec<String> {
     out
 }
 
-/// True when a record or a saved pane of `ws` has the name `n`. A wrapped launch passes over each held name: a pane
-/// member takes no key of a stale record.
-pub fn name_held(store: &Store, ws: &Workspace, n: &str) -> bool {
-    holder(store, ws, n, false).is_some()
+/// The derived name of a new session with no `--name`: the first of `names` ([`name_candidates`]), from the counter
+/// `name_next` of the state on and round to the start, that no record, saved pane, set-aside pane or listed identity
+/// holds. The counter moves past it, so a later session of the workspace gets another name until the list ends. The
+/// caller writes `ws` in the locked write that makes the record or reserves the name for a pane.
+pub fn next_name(ws: &mut Workspace, names: &[String]) -> Option<String> {
+    let start = (ws.name_next % names.len().max(1) as u64) as usize;
+    let held = |n: &str| {
+        ws.members.values().any(|m| m.valid_name() == Some(n))
+            || ws.saved_panes().any(|p| p.valid_name() == Some(n))
+            || ws.identities.iter().any(|i| i.name == n)
+    };
+    let at = (0..names.len()).map(|o| (start + o) % names.len()).find(|&i| !held(&names[i]))?;
+    ws.name_next = at as u64 + 1;
+    Some(names[at].clone())
+}
+
+/// The agent session that a launch with the arguments `args` resumes: the value of its own session argument. A fork is
+/// a new identity.
+pub fn resume_of(kind: Agent, args: &[String]) -> Option<String> {
+    let fork = args.iter().take_while(|a| *a != "--").any(|a| a == "--fork-session" || a == "--fork");
+    own_session(kind, args).filter(|_| !fork)
+}
+
+/// What a resume of a listed agent session gets back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resumed {
+    pub name: String,
+    pub name_derived: bool,
+    /// The key that had the name ([`key_free`]).
+    pub key: String,
+    /// A record of another session, or a saved pane of one, has the name now.
+    pub held: bool,
+}
+
+/// A record of the agent session `own` of client `kind`.
+fn of_session(m: &MemberRecord, kind: Agent, own: &str) -> bool {
+    m.launch.kind == kind && m.agent_session.as_deref() == Some(own)
+}
+
+/// The listed identity of the agent session `own`.
+pub fn resumed(ws: &Workspace, kind: Agent, own: &str) -> Option<Resumed> {
+    let i = ws.identities.iter().find(|i| i.kind == kind && i.agent_session == own)?;
+    if !valid_member_name(&i.name) || !valid_pane_key(&i.key) {
+        return None;
+    }
+    let own_key = |k: &str| k == i.key || ws.members.get(k).is_some_and(|m| of_session(m, kind, own));
+    let held = ws.members.values().any(|m| m.valid_name() == Some(i.name.as_str()) && !of_session(m, kind, own))
+        || ws.saved_panes().any(|p| p.valid_name() == Some(i.name.as_str()) && !own_key(&p.key));
+    Some(Resumed { name: i.name.clone(), name_derived: i.name_derived, key: i.key.clone(), held })
+}
+
+/// True when the resume of `own` can have the key `key` again: no open pane (`on_pane`), no saved or set-aside pane and
+/// no record of another session has it, and a record of `own` there is `ended` or stale direct and not live.
+pub fn key_free(store: &Store, ws: &Workspace, kind: Agent, own: &str, key: &str, on_pane: &[String]) -> bool {
+    !on_pane.iter().any(|k| k == key)
+        && !ws.saved_panes().any(|p| p.key == key)
+        && !ws.fresh_members.iter().any(|k| k == key)
+        && ws
+            .members
+            .get(key)
+            .is_none_or(|m| of_session(m, kind, own) && (m.state == MemberState::Ended || m.direct) && store.live_session(m).is_none())
+}
+
+/// Takes the name from each record of the session `own` under another key than `key` that is `ended` or stale direct
+/// and not `live`, and returns their keys: their unread mail goes to `key` with [`move_mail`], after the write.
+pub fn take_from_old(ws: &mut Workspace, kind: Agent, own: &str, key: &str, live: &dyn Fn(&MemberRecord) -> bool) -> Vec<String> {
+    let mut from = Vec::new();
+    for (k, m) in ws.members.iter_mut() {
+        if k != key && of_session(m, kind, own) && (m.state == MemberState::Ended || m.direct) && !live(m) {
+            m.name = None;
+            m.name_derived = false;
+            from.push(k.clone());
+        }
+    }
+    from
+}
+
+/// Moves the unread messages of each key of `from` to `to`, for a caller that holds `mail/lock` exclusive. One rename
+/// for each message, so none is lost or doubled: one that does not move stays with its old record.
+pub fn move_mail(store: &Store, from: &[String], to: &str) {
+    let mail = store.dir().join("mail");
+    for key in from.iter().filter(|k| valid_pane_key(k)) {
+        let Ok(entries) = std::fs::read_dir(mail.join(key).join("new")) else { continue };
+        if make_maildir(&mail, to).is_err() {
+            return;
+        }
+        for e in entries.flatten() {
+            let _ = std::fs::rename(e.path(), mail.join(to).join("new").join(e.file_name()));
+        }
+    }
+}
+
+/// The line of a resume whose earlier name another session has now.
+pub fn name_gone_line(name: &str) -> String {
+    format!("zygo: the name {name} of this session is in use; it gets a new name")
 }
 
 fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The key of the record or the pane that has the name `n`, and whether a new session may take it over: only the
+/// The key of the record or the pane that has the `--name` value `n`, and whether a new session may take it over: only the
 /// record of a direct member whose launcher is not live (E§5.3 "Held"), and only when the sweep ran (`swept`), so the
 /// mailbox that goes with the key holds no mail older than `[mail] keep`.
 fn holder(store: &Store, ws: &Workspace, n: &str, swept: bool) -> Option<(String, bool)> {
@@ -358,11 +452,14 @@ pub fn join_at(
     });
     let gone_line = format!("no workspace state for {id}");
     let own = own_session(start.kind, &start.args);
+    let resume = resume_of(start.kind, &start.args);
     with_exclusive(&store, mail_wait, |mail_held| {
         let mut out = None;
         let mut held_line = None;
         let mut reason = None;
         let mut gone: Vec<String> = Vec::new();
+        let mut moved: Vec<String> = Vec::new();
+        let mut note = None;
         let mut write = |ws: &mut Workspace| {
             gone.clear();
             let mut created = false;
@@ -389,6 +486,7 @@ pub fn join_at(
                 bail!("W-C9");
             }
             // The key of the stale record whose name this session takes, or none for a new key.
+            let mut back: Option<Resumed> = None;
             let (taken_key, member_name) = match name {
                 Some(n) => match holder(&store, ws, n, mail_held) {
                     None => (None, Some(n.to_string())),
@@ -403,14 +501,21 @@ pub fn join_at(
                         bail!("the name is held");
                     }
                 },
-                None => name_candidates(&ws.name, &id)
-                    .into_iter()
-                    .find_map(|c| match holder(&store, ws, &c, mail_held) {
-                        None => Some((None, Some(c))),
-                        Some((k, true)) => Some((Some(k), Some(c))),
-                        Some((_, false)) => None,
-                    })
-                    .unwrap_or((None, None)),
+                None => {
+                    let listed = resume.as_deref().and_then(|o| resumed(ws, start.kind, o));
+                    match listed {
+                        Some(r) if !r.held => {
+                            let free = key_free(&store, ws, start.kind, resume.as_deref().unwrap_or_default(), &r.key, &[]);
+                            let name = r.name.clone();
+                            back = Some(r);
+                            (free.then(|| back.as_ref().map(|r| r.key.clone())).flatten(), Some(name))
+                        }
+                        r => {
+                            note = r.map(|r| name_gone_line(&r.name));
+                            (None, next_name(ws, &name_candidates(&ws.name, &id)))
+                        }
+                    }
+                }
             };
             let key = taken_key.unwrap_or_else(|| loop {
                 let k = new_pane_key();
@@ -433,11 +538,25 @@ pub fn join_at(
             rec.config_dir = start.config_dir.clone();
             rec.program = start.program.clone();
             rec.state = MemberState::Running;
-            rec.name_derived = name.is_none() && member_name.is_some();
+            rec.name_derived = back.as_ref().map_or(name.is_none() && member_name.is_some(), |r| r.name_derived);
+            // A listed session is known before a hook commits it.
+            rec.agent_session = back.as_ref().and_then(|_| resume.clone());
             rec.name = member_name.clone();
             rec.direct = true;
+            if let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
+                moved = take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
+            }
             let previous = ws.members.insert(key.clone(), rec.clone());
-            out = Some(Enlisted { ws_id: id.clone(), key, name: member_name, created, ws_name: ws.name.clone(), written: rec, previous });
+            out = Some(Enlisted {
+                ws_id: id.clone(),
+                key,
+                name: member_name,
+                created,
+                ws_name: ws.name.clone(),
+                written: rec,
+                previous,
+                note: note.clone(),
+            });
             Ok(())
         };
         // A state seen before is written only while it exists: one that went away is not made again (E§8).
@@ -458,6 +577,9 @@ pub fn join_at(
         written.map_err(|e| failed(format!("could not write the member record: {e}")))?;
         for k in &gone {
             let _ = remove_maildir_held(&store, k);
+        }
+        if mail_held && let Some(e) = &out {
+            move_mail(&store, &moved, &e.key);
         }
         out.ok_or_else(|| failed("could not write the member record".into()))
     })
@@ -496,8 +618,13 @@ pub fn undo(paths: &Paths, e: &Enlisted) -> anyhow::Result<()> {
             Some(r) => {
                 ws.members.insert(e.key.clone(), r.clone());
             }
-            None => {
+            None if no_unread(paths, &e.ws_id, &e.key) => {
                 ws.members.remove(&e.key);
+            }
+            None => {
+                if let Some(m) = ws.members.get_mut(&e.key) {
+                    m.state = MemberState::Ended;
+                }
             }
         }
         Ok(())

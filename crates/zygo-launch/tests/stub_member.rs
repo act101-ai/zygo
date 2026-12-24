@@ -659,13 +659,18 @@ mod enlisted {
     #[test] // E§5.2: a state that reads is used as it is, in each phase
     fn enlist_start_keeps_an_existing_state_and_its_phase() {
         let rig = harness::rig();
-        for phase in [Phase::Up, Phase::Down] {
-            let before = seed(&rig, phase, &[]);
+        for (phase, next) in [(Phase::Up, 1), (Phase::Down, 2)] {
+            let mut before = seed(&rig, phase, &[]);
             let r = launch(&rig, |_| {});
             assert_eq!(r.code, 0, "{}", r.stderr);
             assert_eq!(r.cap.env.get("ZYGO_WORKSPACE"), Some(&ws_id(&rig)), "{phase:?}");
-            assert_eq!(view(&r)["workspace"]["member"]["name"], json!(derived(&rig, "app")));
-            let after = store(&rig).read().unwrap().unwrap();
+            let name = name_candidates("app", &ws_id(&rig)).remove(next - 1);
+            assert_eq!(view(&r)["workspace"]["member"]["name"], json!(name));
+            let mut after = store(&rig).read().unwrap().unwrap();
+            // Only the name counter moved.
+            assert_eq!(after.name_next, next as u64);
+            before.name_next = next as u64;
+            after.name_next = next as u64;
             assert_eq!(after, before, "{phase:?}");
             assert!(!after.auto_enlisted);
         }
@@ -747,18 +752,20 @@ mod enlisted {
         assert_eq!(snapshot_files(store(&rig).dir()), Vec::<String>::new());
     }
 
-    #[test] // E§5.3: a stale record with the derived name gives its name and its key, so the mail goes to this session
-    fn enlist_start_takes_the_mailbox_of_a_stale_record_with_the_name() {
+    #[test] // E§5.3: a new session is a new identity: a stale record keeps its name, its key and its mail
+    fn enlist_start_takes_no_mailbox_of_a_stale_record() {
         let rig = harness::rig();
         seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
         mail_to(&rig, &derived(&rig, "app"));
         let (r, ws) = running(&rig, "a", |_| {}, || store(&rig).read().unwrap().unwrap());
         assert_eq!(r.code, 0, "{}", r.stderr);
-        assert_eq!(r.cap.env.get("ZYGO_PANE").map(String::as_str), Some(KEY));
-        let m = &ws.members[KEY];
-        // A new record: no field of the old session stays.
-        assert_eq!((m.agent_session.clone(), m.state, m.name.as_deref()), (None, MemberState::Running, Some(derived(&rig, "app").as_str())));
+        let key = r.cap.env.get("ZYGO_PANE").cloned().unwrap();
+        assert_ne!(key, KEY);
+        let m = &ws.members[&key];
+        let second = name_candidates("app", &ws_id(&rig)).remove(1);
+        assert_eq!((m.agent_session.clone(), m.state, m.name.as_deref()), (None, MemberState::Running, Some(second.as_str())));
         assert_eq!(m.zygo_session.as_deref(), r.cap.env.get("ZYGO_SESSION").map(String::as_str));
+        assert_eq!(ws.members[KEY].state, MemberState::Ended);
         assert_eq!(unread(&rig, KEY), 1);
     }
 
@@ -802,7 +809,7 @@ mod enlisted {
         let rig = harness::rig();
         seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
         mail_to(&rig, &derived(&rig, "app"));
-        let r = launch(&rig, |_| {});
+        let r = launch(&rig, |o| o.enlist_name = Some(derived(&rig, "app")));
         assert_eq!(r.code, 0, "{}", r.stderr);
         let m = store(&rig).read().unwrap().unwrap().members[KEY].clone();
         assert_eq!((m.state, m.pending.clone()), (MemberState::Ended, None));
@@ -818,7 +825,7 @@ mod enlisted {
         mail_to(&rig, &derived(&rig, "app"));
         // The managed settings turn hooks off: the preflight stops the launch before the spawn (exit 2).
         std::fs::write(rig.root.join("managed-settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
-        let r = launch(&rig, |_| {});
+        let r = launch(&rig, |o| o.enlist_name = Some(derived(&rig, "app")));
         assert_eq!(r.code, 2, "{}", r.stderr);
         assert!(!r.outcome.spawned);
         assert_eq!(store(&rig).read().unwrap().unwrap().members[KEY], old);

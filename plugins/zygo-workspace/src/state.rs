@@ -12,6 +12,7 @@ use crate::zcore::file_lock::{FileLock, Mode};
 use crate::zcore::file_lock::{NotLocked, TryLockError};
 use crate::zcore::paths::Paths;
 use crate::zcore::session_dir::{self, write_atomic, SessionDir};
+use crate::zcore::Agent;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{valid_name, valid_pane_key, valid_tmux_session, valid_ws_id};
@@ -76,6 +77,14 @@ pub struct Workspace {
     /// (E AU13, `sync_for_workspace` of the plugin `zygo-mail`). Absent means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_enlisted: bool,
+    /// The index in `enlist::name_candidates` from which the next derived member name is taken: a name is not given to
+    /// a second session before the list ends. Absent means 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub name_next: u64,
+    /// The name of each agent session that had one, the last used at the end, so that a resume gets the name and the
+    /// mailbox back also when its record is gone. [`Workspace::remember`] writes it, at most [`IDENTITIES_MAX`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identities: Vec<Identity>,
     /// A token that `Workspace::new` writes once and no update changes (ML-1): a `ws forget` and a new workspace of the
     /// same repository give the same id and name, and this token tells them apart. Absent in a file of an older zygo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,7 +93,72 @@ pub struct Workspace {
     pub extra: Extra,
 }
 
+/// The most entries of [`Workspace::identities`]; the oldest goes first.
+pub const IDENTITIES_MAX: usize = 500;
+
+/// The longest agent session id that [`Workspace::identities`] keeps.
+const SESSION_ID_MAX: usize = 200;
+
+/// The name that an agent session had.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Identity {
+    pub kind: Agent,
+    pub agent_session: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_derived: bool,
+    /// The member key that had the name.
+    pub key: String,
+    #[serde(default)]
+    pub last_used: u64,
+}
+
 impl Workspace {
+    /// Puts the name of each named record whose agent session is known into `identities`: the committed
+    /// `agent_session`, else the one that zygo itself assigned to a `pending` start (the user's own session argument is
+    /// not proof). A record that is not `ended` wins over an ended one. A derived name never replaces the name that a
+    /// session had; a `--name` or `zygo name` does.
+    pub fn remember(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut records: Vec<_> = self.members.iter().collect();
+        records.sort_by_key(|(_, m)| m.state != MemberState::Ended);
+        let mut seen: std::collections::BTreeMap<(&str, &str), (&str, &MemberRecord, &str)> = Default::default();
+        for (key, m) in records {
+            let session = m.agent_session.as_deref().or_else(|| m.pending.as_ref().filter(|p| !p.own_session)?.agent_session.as_deref());
+            let (Some(name), Some(session)) = (m.valid_name(), session) else { continue };
+            if session.len() <= SESSION_ID_MAX {
+                seen.insert((m.launch.kind.spec().verb, session), (name, m, key));
+            }
+        }
+        for ((_, session), (name, m, key)) in seen {
+            let kind = m.launch.kind;
+            let at = self.identities.iter().position(|i| i.kind == kind && i.agent_session == session);
+            let started = m.pending.as_ref().map_or(0, |p| p.started_at);
+            if let Some(old) = at.map(|at| &self.identities[at]) {
+                let same_name = old.name == name;
+                if !same_name && m.name_derived {
+                    continue;
+                }
+                if same_name && old.key == key && old.name_derived == m.name_derived && started <= old.last_used {
+                    continue;
+                }
+            }
+            if let Some(at) = at {
+                self.identities.remove(at);
+            }
+            self.identities.push(Identity {
+                kind,
+                agent_session: session.to_string(),
+                name: name.to_string(),
+                name_derived: m.name_derived,
+                key: key.to_string(),
+                last_used: now,
+            });
+        }
+        let over = self.identities.len().saturating_sub(IDENTITIES_MAX);
+        self.identities.drain(..over);
+    }
+
     /// Auto-tmux D12: moves `windows[]` and `panes[]` aside. A moved pane replaces the aside pane with its key.
     pub fn set_aside(&mut self) {
         let (windows, panes) = (std::mem::take(&mut self.windows), std::mem::take(&mut self.panes));
@@ -461,6 +535,8 @@ impl Workspace {
             panes: Vec::new(),
             members: BTreeMap::new(),
             auto_enlisted: false,
+            name_next: 0,
+            identities: Vec::new(),
             created: Some(format!("{:016x}", rand::random::<u64>())),
             extra: Extra::new(),
         }
@@ -755,7 +831,10 @@ impl Store {
     /// a result larger than `STATE_FILE_MAX` and replaces the file in one rename (W-C4).
     fn apply_and_write(&self, mut ws: Workspace, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>) -> Result<Workspace, StateError> {
         let created = ws.created.clone();
+        // Before `f` too: it can remove a record whose identity an older zygo did not list.
+        ws.remember();
         f(&mut ws).map_err(StateError::Refused)?;
+        ws.remember();
         ws.created = created;
         let path = self.state_file();
         if let Err(reason) = validate(&ws, &self.id) {
