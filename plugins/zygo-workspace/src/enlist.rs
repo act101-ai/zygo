@@ -865,7 +865,7 @@ mod tests {
         stale.name_derived = true;
         let store = seed(&p, &f, &[("kaaaaaaaa", stale.clone())]);
         unread_mail(&p, &workspace_id(&f.common_dir), "kaaaaaaaa");
-        let e = join(&p, &f, &start(&[])).unwrap();
+        let e = join(&p, &f, &start(&["--resume", "c-1"])).unwrap();
         assert_eq!((e.key.as_str(), e.previous.clone()), ("kaaaaaaaa", Some(stale.clone())));
         assert_ne!(store.read().unwrap().unwrap().members["kaaaaaaaa"], stale);
         undo(&p, &e).unwrap();

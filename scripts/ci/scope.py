@@ -200,6 +200,8 @@ ALONE_READS = (
     ("README.md", ("zygo-proxy",)),
     ("fixtures/agy", ("zygo-launch",)),
     ("fixtures/agy/gateway", ("zygo-proxy",)),
+    # crates/zygo/tests/auto_tmux.rs checks the agy subcommand list against this file.
+    ("fixtures/agy/help.txt", ("zygo",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
