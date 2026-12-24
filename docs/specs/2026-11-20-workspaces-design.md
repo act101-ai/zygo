@@ -599,7 +599,7 @@ Exit codes follow §8.2: `0`, `1` failure or busy, `2` usage or platform. `zygo 
 | Fresh restart by default | **(operator, OP4)**. The operator wants each agent to continue its conversation. A fresh restart loses the lead's plan and context. |
 | A Windows Terminal backend | Windows Terminal has no scriptable layout query or session hooks to snapshot from. OP5 keeps the trait, so a later backend is possible. |
 | A one-agent Windows mode | It gives a second, smaller feature set to keep in step. WSL gives the full feature. |
-| Auto-tmux on `zygo claude` | Breaks OP9: a plain launch must stay a v1 launch. Only `zygo up` creates a workspace. |
+| ~~Auto-tmux on `zygo claude`~~ | Reversed 2026-12-23 (operator): an interactive `zygo claude`, `zygo agy` or `zygo opencode` outside tmux starts in tmux by default on unix (auto-tmux design, `docs/work/auto-tmux/design.md`). `--no-tmux` or `auto_tmux = false` gives the direct launch. |
 | An adopt verb (`zygo ws adopt <session>`) for a tmux session that zygo did not make | **(operator, 2026-12-01; WS-D5)**. A workspace has one session `zygo-<name>`; windows that a person makes in it are pane members already (AU9); automatic enlistment covers an agent in such a session. |
 | Resource limit keys in a loadout (for example a memory maximum) | systemd owns the limits and their names; a slice unit gives all of them (workspace slice design WS-D6). |
 | Loadouts in `.zygo.toml` | Still rejected for `.zygo.toml`: it is applied with no approval (§13.5), and a loadout starts programs with arguments (W-C5, A5). A repository loadout comes from `.zygo/workspace.toml`, behind the approval of workspace definition design R§7 (operator). |
@@ -1134,3 +1134,4 @@ None. The operator decided OP11 (slash commands), OP12 (saved overrides) and OP1
 | 2026-12-02 | W§13 (dated note) | feature modules design FM§6.11.5, FM-D14, FM§12 row W§13 (P5-26); node FM-22 | `mux::open` is the one construction site of the multiplexer; `Mux` is an alias of the tmux type. |
 | 2026-12-04 | W§15 row §12.3 (dated note) | operator (auth providers design A-D16), built by AP-16 | `--passthrough` is removed; the `CLAUDE_CODE_SIMPLE` refusal stays in login mode with a new text. |
 | 2026-12-07 | W§18 #89 (dated note) | phase-8 decision D2, node H2 (SL-8 L4) | `SessionView::load` refuses a `view.json` that is a link (`O_NOFOLLOW`) or larger than 1 MiB; this reverses the FIX-22 rule. |
+| 2026-12-23 | W§14 | operator | *Auto-tmux on `zygo claude`* is no longer a rejected alternative: it is the default on unix, so that a session survives a closed terminal or a compositor crash (auto-tmux design, `docs/work/auto-tmux/design.md`, D2). |
