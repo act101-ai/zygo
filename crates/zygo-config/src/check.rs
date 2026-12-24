@@ -456,9 +456,15 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         if p.learn_capture.as_ref().is_some_and(|val| !val.is_bool()) {
             v.push(error(format!("{}.learn_capture", join(&["profile", pname.as_str()])), "must be true or false".into()));
         }
+        if p.auto_tmux.as_ref().is_some_and(|val| !val.is_bool()) {
+            v.push(error(format!("{}.auto_tmux", join(&["profile", pname.as_str()])), BOOL_RULE.into()));
+        }
     }
     v.extend(restore_terminal(cfg));
     v.extend(learn_capture_violations(cfg));
+    if cfg.workspace.auto_tmux.as_ref().is_some_and(|val| !val.is_bool()) {
+        v.push(error("workspace.auto_tmux".into(), BOOL_RULE.into()));
+    }
     v.extend(transport_violations(cfg));
     v.extend(role_effort_violations(cfg));
     v
@@ -597,6 +603,32 @@ pub fn transport_layer_violations(merged: &crate::layers::Merged) -> Vec<Violati
                         }
                     }
                 }
+            }
+        }
+    }
+    out
+}
+
+const BOOL_RULE: &str = "must be true or false";
+
+/// True when `v` is a syntax violation for `auto_tmux` (replaced by `auto_tmux_layer_violations` in `zygo config check`).
+pub fn is_auto_tmux_violation(v: &Violation) -> bool {
+    v.path.ends_with(".auto_tmux") && v.message == BOOL_RULE
+}
+
+/// Each layer's own `auto_tmux` values, which a higher layer can hide in the merged config.
+pub fn auto_tmux_layer_violations(merged: &crate::layers::Merged) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (layer, table) in merged.output_style_layers() {
+        let mut record = |path: String, value: Option<&toml::Value>| {
+            if value.is_some_and(|v| !v.is_bool()) {
+                out.push(error(path, format!("{BOOL_RULE} ({} config)", layer.name())));
+            }
+        };
+        record("workspace.auto_tmux".into(), table.get("workspace").and_then(|v| v.get("auto_tmux")));
+        if let Some(profiles) = table.get("profile").and_then(toml::Value::as_table) {
+            for (name, profile) in profiles {
+                record(format!("profile.{}.auto_tmux", seg(name)), profile.get("auto_tmux"));
             }
         }
     }

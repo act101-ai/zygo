@@ -44,6 +44,9 @@ pub struct Profile {
     /// `[profile.<name>] learn_capture` (D12); checked by `config check` and skipped at launch if invalid.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learn_capture: Option<toml::Value>,
+    /// `[profile.<name>] auto_tmux` (auto-tmux design §4.6); checked by `config check` and skipped at launch if invalid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_tmux: Option<toml::Value>,
     /// `[profile.<name>.role_effort]` (D15, D17); checked by `config check` and skipped per role at launch if invalid.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role_effort: Option<toml::Value>,
@@ -75,6 +78,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         program: c.program.clone(),
         plugins_exact: c.plugins_exact,
         learn_capture: c.learn_capture.clone(),
+        auto_tmux: c.auto_tmux.clone(),
         role_effort: c.role_effort.clone(),
     })
 }
@@ -126,6 +130,7 @@ pub fn validate(
         || p.compact.is_some()
         || p.program.is_some()
         || p.learn_capture.is_some()
+        || p.auto_tmux.is_some()
         || p.role_effort.as_ref().is_some_and(|v| v.as_table().is_none_or(|t| !t.is_empty()))
         || p.plugins_exact;
     if !any {

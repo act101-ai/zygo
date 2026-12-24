@@ -356,12 +356,14 @@ fn run_in(
                     && !zygo_config::check::is_role_effort_violation(v)
                     && !zygo_config::check::is_output_style_syntax_violation(v)
                     && !zygo_config::check::is_work_size_syntax_violation(v)
+                    && !zygo_config::check::is_auto_tmux_violation(v)
             });
             violations.extend(zygo_plugins::select::repository_plugin_violations(&merged, &ctx.paths));
             violations.extend(zygo_config::check::transport_layer_violations(&merged));
             violations.extend(zygo_config::check::output_style_layer_violations(&merged));
             violations.extend(zygo_config::check::work_size_layer_violations(&merged));
             violations.extend(zygo_config::check::role_effort_layer_violations(&merged));
+            violations.extend(zygo_config::check::auto_tmux_layer_violations(&merged));
             violations.extend(shadowed_program_check(&merged));
             violations.extend(zygo_config::check::check_filters_file(&ctx.paths.config_file));
             // K§6.2.7: the loadout check of the release gate reads the config with the repository loadout of approved
@@ -545,6 +547,17 @@ key = "keychain:acme"
             )),
             ExitCode::ConfigInvalid as i32
         );
+    }
+
+    /// `config check` runs the `auto_tmux` layer check: the user's good value hides the bad team value from the merged
+    /// config, so only that check finds it. One run only: each run loads the plugins.
+    #[test]
+    fn check_refuses_a_hidden_bad_auto_tmux() {
+        let (_d, paths, _) = merged_fixture();
+        std::fs::write(&paths.config_file, format!("{CFG}[workspace]\nauto_tmux = false\n")).unwrap();
+        let ctx = LoadContext { paths, repo: None, team: None };
+        let team = || Ok(Some("[workspace]\nauto_tmux = 1\n".parse().unwrap()));
+        assert_eq!(run_in(&["check".to_string()], &ctx, &MemStore::new(), &|_| None, &team), ExitCode::ConfigInvalid as i32);
     }
 
     struct Failing;

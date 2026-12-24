@@ -427,6 +427,21 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
             if !selected.is_empty() {
                 table.insert(k, Value::Table(selected));
             }
+        } else if k == "workspace" {
+            // The one key of `[workspace]` that a repository may set is `auto_tmux` (auto-tmux design §4.6). Without
+            // it, or when the value is not a table, `workspace` is an ignored name; each other key next to it is the
+            // ignored name `workspace.<key>`.
+            let Value::Table(mut ws) = v else {
+                ignored.push(k);
+                continue;
+            };
+            match ws.remove_entry("auto_tmux") {
+                Some(kept) => {
+                    ignored.extend(ws.keys().map(|other| format!("{k}.{other}")));
+                    table.insert(k, Value::Table(Table::from_iter([kept])));
+                }
+                None => ignored.push(k),
+            }
         } else if k == "statusline" {
             // The one key of `[statusline]` that a repository may set is `program` (status line design SL§6.6). A value
             // that is not a table, or a table with no `program`, makes `statusline` an ignored name; each other key

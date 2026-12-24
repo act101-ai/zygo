@@ -201,7 +201,7 @@ pub fn takes_pool(spec: &ClientSpec) -> bool {
 }
 
 /// `[workspace]` (W§11, AU10).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceConfig {
     pub default_loadout: String,
@@ -209,11 +209,19 @@ pub struct WorkspaceConfig {
     pub drain_timeout: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_tmux: Option<toml::Value>,
 }
 
 impl Default for WorkspaceConfig {
     fn default() -> Self {
-        WorkspaceConfig { default_loadout: BUILTIN_LOADOUT.into(), drain_block_dispatch: true, drain_timeout: "10m".into(), pool: None }
+        WorkspaceConfig {
+            default_loadout: BUILTIN_LOADOUT.into(),
+            drain_block_dispatch: true,
+            drain_timeout: "10m".into(),
+            pool: None,
+            auto_tmux: None,
+        }
     }
 }
 

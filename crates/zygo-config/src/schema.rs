@@ -572,6 +572,9 @@ pub struct ProfileConfig {
     /// value loads, fails `config check`, and is skipped with a warning at launch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learn_capture: Option<toml::Value>,
+    /// `[profile.<name>] auto_tmux` (auto-tmux design §4.6); a non-boolean value is handled as `learn_capture`'s.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_tmux: Option<toml::Value>,
     /// `[profile.<name>.role_effort]` (D15, D17): a table mapping built-in role names to `low`, `medium`, or `high`.
     /// Stored as `Option<toml::Value>` so malformed types or values load, fail `config check`, and warn/skip at launch.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1125,8 +1128,9 @@ pub const JOBS: [&str; 2] = ["orchestrator", "worker"];
 /// `[limits] max_members` when no layer sets it (R§9.4).
 pub const MAX_MEMBERS_DEFAULT: u32 = 8;
 
-/// `[workspace]` (workspaces design W§11, AU10). User config only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `[workspace]` (workspaces design W§11, AU10). User config only, but `auto_tmux`, which team config and
+/// `.zygo.toml` may set too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceConfig {
     /// The loadout of `zygo up` with no name: [`BUILTIN_LOADOUT`] or a key of `[loadout]`.
@@ -1138,11 +1142,21 @@ pub struct WorkspaceConfig {
     /// The config-directory pool (R§9.5); `~` expanded as `--config-dir` does; absolute after that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
+    /// Auto-tmux design §4.6, D5: `true` (the default) or `false`; read with `resolve_auto_tmux`. Stored as
+    /// `Option<toml::Value>` so a non-boolean value loads, fails `config check`, and is skipped with a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_tmux: Option<toml::Value>,
 }
 
 impl Default for WorkspaceConfig {
     fn default() -> Self {
-        WorkspaceConfig { default_loadout: BUILTIN_LOADOUT.into(), drain_block_dispatch: true, drain_timeout: "10m".into(), pool: None }
+        WorkspaceConfig {
+            default_loadout: BUILTIN_LOADOUT.into(),
+            drain_block_dispatch: true,
+            drain_timeout: "10m".into(),
+            pool: None,
+            auto_tmux: None,
+        }
     }
 }
 
