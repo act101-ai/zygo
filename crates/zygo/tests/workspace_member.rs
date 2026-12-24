@@ -649,7 +649,7 @@ fn a_hand_start_whose_agent_sends_no_member_events_is_saved_with_events_off() {
 
 #[test]
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
-fn w18_32_a_resumable_key_refuses_with_its_resume_command_and_an_ended_key_joins() {
+fn w18_32_a_resumable_key_refuses_with_its_resume_command_and_an_ended_key_gives_a_new_one() {
     let Some(h) = Harness::new() else { return };
     let first = workspace_session(&h, Some(KEY), Some(WS_ID));
     up_state(&h, &[(KEY, record("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
@@ -671,14 +671,18 @@ fn w18_32_a_resumable_key_refuses_with_its_resume_command_and_an_ended_key_joins
             Ok(())
         })
         .unwrap();
+    let ended = raw_member(&h, KEY);
     let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "b");
     let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let id = json_file(&out.join("session-arg.json"))["id"].as_str().unwrap().to_string();
     let zs = stub_env(&out)["ZYGO_SESSION"].as_str().unwrap().to_string();
-    let m = member(&h, KEY).unwrap();
+    // D15: a new session is a new identity; the ended record stays as it was.
+    let key = pane_key(&h, &first);
+    assert_ne!(key, KEY);
+    let m = member(&h, &key).unwrap();
     assert_eq!((m.zygo_session, m.agent_session, m.state, m.overrides), (Some(zs), Some(id), MemberState::Ended, None));
-    // replaced
+    assert_eq!(raw_member(&h, KEY), ended);
 }
 
 #[test]

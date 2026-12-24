@@ -487,7 +487,7 @@ Check: `sh scripts/check-premises.sh` and `sh scripts/premises/live-mail.sh`
 5. The send to a direct member reports that zygo cannot wake it. No tmux call is made.
 6. `zygo down` in a workspace with pane members and one live direct member stops the pane members, and the direct member runs on with no signal and no change of its record. `zygo up` after it resumes the pane members and makes no pane for the direct member.
 7. `zygo up` in an enlisted workspace builds the loadout, and the direct member stays a member.
-8. At the exit of a direct member with no unread mail, its record and its maildir are gone. With unread mail, the next session with that name reads it.
+8. At the exit of a direct member with no unread mail, its record and its maildir are gone. With unread mail, a resume of that session reads it; a new session does not.
 9. A session that starts outside a git repository has no marker, and no state is made.
 10. With `[mail.workspace.<name>] sync` set and an enlisted state, no sync runs until `zygo mail sync` or `zygo up` by a person. After it, the hooks of a direct member start the sync child.
 11. No workspace file of a repository is read by enlistment, and a state holds no argument of a direct member.

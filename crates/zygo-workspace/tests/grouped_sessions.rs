@@ -767,3 +767,37 @@ fn up_after_leftover_views_leaves_a_base_that_takes_a_view() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(sessions(&s), ["other", "zygo-app"], "{err}");
 }
+
+#[test] // D15: a new key for a pane is one write; a write that fails leaves the pane with its earlier key
+fn a_new_identity_key_that_cannot_be_written_leaves_the_earlier_key() {
+    let Some(s) = srv() else { return };
+    let t = TempDir::new().unwrap();
+    session(&s, "zygo-app");
+    let store = state(&paths(t.path()), t.path(), s.socket());
+    let pane = s.run(&["list-panes", "-t", "=zygo-app:", "-F", "#{pane_id}"]).unwrap().trim().to_string();
+    s.run(&["set-option", "-p", "-t", &pane, "@zygo-pane", "kaaaaaaaa"]).unwrap();
+    let on_pane = || s.run(&["display-message", "-p", "-t", &pane, "#{@zygo-pane}"]).unwrap().trim().to_string();
+    // A state that the new records take over the 1 MiB limit.
+    let pad = |n: usize| {
+        store
+            .update(S5, &mut |ws| {
+                let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
+                m.extra.insert("pad".into(), serde_json::Value::from("x".repeat(n)));
+                ws.members.insert("kaaaaaaaa".into(), m);
+                Ok(())
+            })
+            .unwrap();
+        fs::metadata(store.dir().join("workspace.json")).unwrap().len() as usize
+    };
+    let base = pad(0);
+    pad(1024 * 1024 - 20 - base);
+    let before = fs::read(store.dir().join("workspace.json")).unwrap();
+    let kind: Agent = "claude-code".parse().unwrap();
+    assert!(snapshot::new_identity_key(&store, &s.tmux(), &pane, "kaaaaaaaa", kind, Some("elena")).is_err());
+    assert_eq!((on_pane().as_str(), fs::read(store.dir().join("workspace.json")).unwrap() == before), ("kaaaaaaaa", true));
+    pad(0);
+    let key = snapshot::new_identity_key(&store, &s.tmux(), &pane, "kaaaaaaaa", kind, Some("elena")).unwrap();
+    assert_eq!(on_pane(), key);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!((ws.members[&key].name.as_deref(), ws.members.len()), (Some("elena"), 2));
+}

@@ -734,6 +734,9 @@ mod run {
                 }
                 SessionAnswer::Gone => {
                     if let Some(key) = store.live_launcher(ws) {
+                        if !repair::owned_views(&mux, &session, &target.id)?.is_empty() {
+                            anyhow::bail!(repair::gone_views_line(&name, &session));
+                        }
                         anyhow::bail!("workspace {name} runs on another tmux server (pane {key} is live)");
                     }
                     // Views that the gone session left would keep a grouped attach to the new one out.
