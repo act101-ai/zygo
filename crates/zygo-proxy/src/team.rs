@@ -154,6 +154,13 @@ pub struct TeamModel {
 /// The config sections the team layer can set (§7.2); `marketplace` comes from `file_marketplaces`.
 pub const TEAM_SECTIONS: [&str; 9] = ["main_role", "role", "profile", "redaction", "guards", "limits", "features", "results", "navigation"];
 
+/// `[workspace] auto_tmux` of `table`, as a `[workspace]` table that holds that key alone (auto-tmux design §4.6): it
+/// is the one key of `[workspace]` that goes from a server to a client. The others are the server owner's own values.
+pub fn team_workspace(table: &toml::Table) -> Option<toml::Value> {
+    let v = table.get("workspace")?.get("auto_tmux")?;
+    Some(toml::Value::Table(toml::Table::from_iter([("auto_tmux".to_string(), v.clone())])))
+}
+
 /// The role fields that go out (§7.2).
 const ROLE_FIELDS: [&str; 4] = ["model", "description", "prompt", "writes"];
 
@@ -168,6 +175,14 @@ impl TeamConfigReply {
             {
                 team.insert(k.into(), v);
             }
+        }
+        // A bad value goes out as a fixed bad value: its content stays here, and a `nan` would become a JSON `null` that
+        // no client can read. The client's resolver skips it with one warning.
+        if let Some(mut w) = team_workspace(&m.user_table) {
+            if !w["auto_tmux"].is_bool() {
+                w["auto_tmux"] = "not a boolean".into();
+            }
+            team.insert("workspace".into(), w);
         }
         let markets = file_marketplaces(m);
         if !markets.is_empty()
@@ -266,5 +281,49 @@ pub struct PluginsReply {
 impl PluginsReply {
     pub fn from_merged(m: &Merged) -> Self {
         PluginsReply { marketplace: file_marketplaces(m) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zygo_config::{load, LoadContext};
+    use zygo_core::paths::Paths;
+
+    /// The `GET /v1/zygo/config` JSON of a server whose config file is `text`, as a client reads it.
+    fn reply(text: &str) -> TeamConfigReply {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let paths = Paths {
+            config_file: p.join("config.toml"),
+            cache_dir: p.join("cache"),
+            data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"),
+            marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"),
+            approvals_file: p.join("data/approvals.toml"),
+            usage_db: p.join("data/usage.db"),
+        };
+        std::fs::write(&paths.config_file, text).unwrap();
+        let m = load(&LoadContext { paths, repo: None, team: None }).unwrap();
+        serde_json::from_str(&serde_json::to_string(&TeamConfigReply::from_merged(&m)).unwrap()).unwrap()
+    }
+
+    #[test] // auto-tmux design §4.6: only `auto_tmux` of `[workspace]` leaves the server
+    fn team_reply_sends_only_auto_tmux_of_the_workspace_table() {
+        let r = reply(
+            "[workspace]\nauto_tmux = false\npool = \"/srv/pool\"\ndefault_loadout = \"solo\"\ndrain_block_dispatch = false\ndrain_timeout = \"3m\"\n",
+        );
+        assert_eq!(r.team["workspace"], toml::Value::Table(toml::toml! { auto_tmux = false }));
+        assert!(!reply("[workspace]\npool = \"/srv/pool\"\n").team.contains_key("workspace"));
+        assert!(!reply("").team.contains_key("workspace"));
+    }
+
+    #[test] // a bad value goes out as a bad value, with none of its content, and the reply stays readable
+    fn team_reply_sends_a_non_boolean_auto_tmux_as_a_bad_value() {
+        for bad in ["\"yes\"", "1", "nan", "{ path = \"/srv/pool\" }"] {
+            let r = reply(&format!("[workspace]\nauto_tmux = {bad}\n"));
+            assert_eq!(r.team["workspace"]["auto_tmux"].as_str(), Some("not a boolean"), "{bad}");
+        }
     }
 }

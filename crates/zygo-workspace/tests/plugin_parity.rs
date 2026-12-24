@@ -66,6 +66,8 @@ fn grouped_session_operations_are_in_both_workspace_crates() {
             ("down.rs", r##""#{session_name}|#{session_group}""##),
             ("down.rs", "fn owned_views"),
             ("down.rs", "kill_session_group(&ws.tmux_session)"),
+            ("repair.rs", "kill_session_group(&ws.tmux_session)"),
+            ("repair.rs", "fn views_hold"),
             ("admin.rs", "#{session_group_attached}"),
         ] {
             let rel = format!("{root}/{file}");

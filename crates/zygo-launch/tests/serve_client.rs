@@ -1748,3 +1748,42 @@ fn files_with_skips_each_named_folder() {
     assert!(files_with(t.path(), b"needle", &[&out, &bin]).is_empty());
     assert_eq!(files_with(t.path(), b"needle", &[&out]), vec![bin.join("f")]);
 }
+
+// ---- team `[workspace] auto_tmux` (auto-tmux design §4.6) ----
+
+/// A client config with no file of its own, loaded with the team layer `team`.
+fn client_load(team: toml::Table) -> Merged {
+    let fx = fx();
+    load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: Some(team) }, builtin()).unwrap()
+}
+
+#[test]
+fn team_table_keeps_only_auto_tmux_of_the_workspace_table() {
+    // an old or other server sends the whole table: the server owner's values are dropped with no warning
+    let none = PluginsReply { marketplace: vec![] };
+    let table = |text: &str| team_table(&TeamConfigReply { team: text.parse().unwrap(), model: vec![] }, &none).unwrap();
+    let t = table("[workspace]\nauto_tmux = false\npool = \"/srv/pool\"\ndefault_loadout = \"solo\"\ndrain_timeout = \"3m\"\n");
+    assert_eq!(t["workspace"], toml::Value::Table(toml::toml! { auto_tmux = false }));
+    assert!(!table("[workspace]\npool = \"/srv/pool\"\n").contains_key("workspace"));
+    assert!(!table("workspace = 5\n").contains_key("workspace"));
+    let m = client_load(t);
+    assert_eq!(m.warnings, client_load(toml::Table::new()).warnings);
+    assert_eq!(zygo_config::resolve_auto_tmux(&m, None, None), (false, vec![]));
+}
+
+#[test]
+fn team_auto_tmux_of_a_server_config_reaches_the_resolver() {
+    let resolve = |server_config: &str| {
+        let server = fx();
+        server.config(server_config);
+        let reply = serde_json::from_str(&serde_json::to_string(&TeamConfigReply::from_merged(&server.merged())).unwrap()).unwrap();
+        let t = team_table(&reply, &PluginsReply { marketplace: vec![] }).unwrap();
+        zygo_config::resolve_auto_tmux(&client_load(t), None, None)
+    };
+    assert_eq!(resolve("[workspace]\nauto_tmux = false\npool = \"/srv/pool\"\n"), (false, vec![]));
+    assert_eq!(resolve(""), (true, vec![]));
+    let ignored = "zygo: [workspace] auto_tmux in team config ignored: must be true or false".to_string();
+    for bad in ["\"off\"", "nan"] {
+        assert_eq!(resolve(&format!("[workspace]\nauto_tmux = {bad}\n")), (true, vec![ignored.clone()]), "{bad}");
+    }
+}
