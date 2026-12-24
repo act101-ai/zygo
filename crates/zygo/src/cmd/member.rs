@@ -67,7 +67,11 @@ pub struct HandJoin {
     /// The marker is the derived name of a wrapped launch (auto-tmux M4): a name that was taken meanwhile is left out,
     /// and stops nothing.
     pub derived: bool,
+    /// The launch resumes this listed agent session and takes its earlier name; the flag is its `name_derived`.
+    pub resume: Option<(String, bool)>,
 }
+
+use zygo_workspace::{enlist, mail};
 
 /// The pane option of an auto-wrapped window that holds the derived member name that its launcher chose.
 pub(crate) const NAME_OPTION: &str = "@zygo-name";
@@ -410,18 +414,38 @@ impl Callback {
         let live = |r: &MemberRecord| live_session(&sessions, r);
         let mut refused: Option<HandErr> = None;
         let mut previous: Option<MemberRecord> = None;
-        let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
-            previous = ws.members.get(&self.pane).cloned();
-            hand_join(ws, &self.pane, &self.launch, start, h, &live).map_err(|e| {
-                let (HandErr::Stop(line) | HandErr::NotSaved(line)) = &e;
-                let err = anyhow::anyhow!(line.clone());
-                refused = Some(e);
-                err
-            })?;
-            if let Some(r) = ws.members.get_mut(&self.pane) {
-                first_pin(r, pin);
+        let mut moved: Vec<String> = Vec::new();
+        let kind = self.launch.kind;
+        let fork = h.own_session.is_some() && enlist::resume_of(kind, &self.launch.args).is_none();
+        let written = mail::with_exclusive(&self.store, enlist::WAIT, |mail_held| {
+            let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
+                previous = ws.members.get(&self.pane).cloned();
+                if let Some((own, _)) = &h.resume {
+                    moved = enlist::take_from_old(ws, kind, own, &self.pane, &|r| live(r).is_some());
+                }
+                // A fork is a new identity, also in the pane of the session that it forks.
+                if fork && let Some(r) = ws.members.get_mut(&self.pane) {
+                    r.name = None;
+                }
+                hand_join(ws, &self.pane, &self.launch, start, h, &live).map_err(|e| {
+                    let (HandErr::Stop(line) | HandErr::NotSaved(line)) = &e;
+                    let err = anyhow::anyhow!(line.clone());
+                    refused = Some(e);
+                    err
+                })?;
+                if let Some(r) = ws.members.get_mut(&self.pane) {
+                    if let Some((own, name_derived)) = &h.resume {
+                        r.agent_session = Some(own.clone());
+                        r.name_derived = *name_derived && r.name.is_some();
+                    }
+                    first_pin(r, pin);
+                }
+                Ok(())
+            });
+            if mail_held && written.as_ref().is_ok_and(Option::is_some) {
+                enlist::move_mail(&self.store, &moved, &self.pane);
             }
-            Ok(())
+            written
         });
         if written.as_ref().is_ok_and(Option::is_some) {
             *self.previous.lock().unwrap_or_else(|e| e.into_inner()) = previous;
@@ -1163,12 +1187,36 @@ pub(crate) fn hand_start(
         return HandStart::Refused(name_taken_line(n, &holder));
     }
     // M§9a: the marker name is `--name`, else the name of the record that `join` keeps.
-    let marker = name.clone().or_else(|| kept(&ws, &key, launch.kind, own.as_deref()).and_then(|r| r.valid_name().map(String::from)));
-    // With none of the two, the name that the launcher of a wrapped window chose.
-    let wrapped = marker.is_none().then(|| mux.show_pane_option(pane, NAME_OPTION).ok().flatten()).flatten();
-    let wrapped = wrapped.filter(|n| valid_member_name(n) && name_holder(&ws, &key, n).is_none());
-    let derived = wrapped.is_some();
-    let marker = marker.or(wrapped);
+    let resume = enlist::resume_of(launch.kind, &launch.args);
+    let mut marker = name.clone().or_else(|| kept(&ws, &key, launch.kind, resume.as_deref()).and_then(|r| r.valid_name().map(String::from)));
+    let (mut derived, mut back, mut renew) = (false, None, false);
+    // Else the earlier name of a resumed session.
+    if marker.is_none()
+        && let Some(own) = &resume
+        && let Some(r) = enlist::resumed(&ws, launch.kind, own)
+    {
+        if r.held {
+            print_err(&format!("{}\n", enlist::name_gone_line(&r.name)));
+            renew = true;
+        } else {
+            (marker, derived, back) = (Some(r.name), true, Some((own.clone(), r.name_derived)));
+        }
+    }
+    // Else the name that the launcher of a wrapped window chose. A name that a record or a listed session has was
+    // chosen for an earlier session of this pane, so this one gets a new name.
+    if marker.is_none() {
+        let chosen = mux.show_pane_option(pane, NAME_OPTION).ok().flatten().filter(|n| valid_member_name(n));
+        let used = |n: &str| ws.members.values().any(|r| r.valid_name() == Some(n)) || ws.identities.iter().any(|i| i.name == n);
+        renew |= chosen.as_deref().is_some_and(used);
+        marker = chosen.filter(|n| !used(n));
+        if marker.is_none() && renew {
+            let _ = store.update_existing(WRAPPER_WAIT, &mut |ws| {
+                marker = enlist::next_name(ws, &enlist::name_candidates(&ws.name, id));
+                Ok(())
+            });
+        }
+        derived = marker.is_some();
+    }
     // R§7.4: a hand resume of a kept record uses its pin.
     launch.definition = kept_pin(&ws, &key, launch.kind, own.as_deref());
     HandStart::Member(Box::new(MemberCtx {
@@ -1176,7 +1224,7 @@ pub(crate) fn hand_start(
         pane: key,
         store,
         launch,
-        hand: Some(HandJoin { own_session: own, name, marker: marker.clone(), derived }),
+        hand: Some(HandJoin { own_session: own, name, marker: marker.clone(), derived, resume: back }),
         name: marker,
     }))
 }
@@ -1798,7 +1846,7 @@ mod tests {
     #[test]
     fn pane_line_is_none_for_a_hand_start() {
         // WS§13 item 4: a hand-started member has no step 8 (W§8.2)
-        let hand = HandJoin { own_session: None, name: None, marker: None, derived: false };
+        let hand = HandJoin { own_session: None, name: None, marker: None, derived: false, resume: None };
         let k = "claude-code".parse::<Agent>().unwrap();
         assert!(pane_line(k, None, Exit::Ended, "app", "zygo-app").is_some());
         for exit in [Exit::Ended, Exit::Resumable { failed_fast: false }, Exit::Resumable { failed_fast: true }, Exit::NotStarted] {
@@ -1957,6 +2005,7 @@ mod tests {
             name: name.map(String::from),
             marker: marker.map(String::from),
             derived: false,
+            resume: None,
         };
         // `kept` is none: `join` makes a new record, which gets the marker name.
         let mut w = ws_with(&[]);
@@ -1990,6 +2039,7 @@ mod tests {
             name: name.map(String::from),
             marker: Some(name.unwrap_or("old").into()),
             derived: false,
+            resume: None,
         };
         let mut w = ws_with(&[(k, kept_rec.clone())]);
         hand_join(&mut w, k, &l, &start(), &h(None), &none).unwrap();

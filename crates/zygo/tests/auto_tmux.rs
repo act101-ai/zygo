@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 use common::workspace::{ready_exe, Guarded, Harness};
 use zygo::cmd::auto_tmux::{decide_eligibility, forwarded, is_one_shot, Eligibility, Facts, AGY_COMMANDS, CLAUDE_COMMANDS};
 use zygo_core::Agent;
+use zygo_workspace::enlist::name_candidates;
 use zygo_workspace::identity::workspace_id;
+use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store, Window, Workspace};
 
 // ---- the eligibility decision ----
@@ -527,7 +529,7 @@ fn a_down_workspace_gets_only_the_launched_window() {
     rig.h.config("[workspace]\ndefault_loadout = \"two\"\n[loadout.two]\npanes = [{ agent = \"claude\" }, { agent = \"claude\" }]\n");
     let (t, a) = rig.launch(&dir, "a", &["claude"], &[]);
     assert!(a.started(), "{}", t.screen());
-    assert_eq!(rig.windows("zygo-repo"), ["repo"]);
+    assert_eq!(rig.windows("zygo-repo"), [name_candidates("repo", &id).remove(0)]);
     assert_eq!(state(&rig, &id).unwrap().loadout, "");
 }
 
@@ -620,7 +622,10 @@ fn a_down_workspace_uses_its_saved_socket() {
         .unwrap();
     let (t, a) = rig.launch(&dir, "a", &["claude"], &[]);
     assert!(a.started(), "{}", t.screen());
-    assert_eq!(rig.h.server.as_ref().unwrap().run(&["list-windows", "-t", "=zygo-repo:", "-F", "#{window_name}"]).unwrap(), "repo");
+    assert_eq!(
+        rig.h.server.as_ref().unwrap().run(&["list-windows", "-t", "=zygo-repo:", "-F", "#{window_name}"]).unwrap(),
+        name_candidates("repo", &id)[0]
+    );
     assert!(rig.run(&["list-sessions"]).is_err(), "nothing on the default server");
     assert_eq!(state(&rig, &id).unwrap().phase, Phase::Up);
 }
@@ -750,7 +755,9 @@ fn a_wrapped_launch_has_a_derived_name_and_leaves_one_ended_record() {
     let (t1, a1) = rig.launch(&dir, "a", &["claude"], &[]);
     let (t2, a2) = rig.launch(&dir, "b", &["claude"], &[]);
     assert!(a1.started() && a2.started(), "{}\n{}", t1.screen(), t2.screen());
-    assert!(until(|| names() == ["repo", "repo-2"]), "{:?}", names());
+    let mut want = name_candidates("repo", &id)[..2].to_vec();
+    want.sort();
+    assert!(until(|| names() == want), "{:?}", names());
     a1.exit(0);
     a2.exit(0);
     assert!(until(|| state(&rig, &id).unwrap().phase == Phase::Down));
@@ -905,4 +912,105 @@ fn forget_pane_and_reset_reach_the_panes_set_aside() {
     let ws = state(&rig, &id).unwrap();
     assert!(ws.aside_panes.is_empty() && ws.aside_windows.is_empty());
     assert!(!keys(&rig, "zygo-repo").iter().any(|k| k == SAVED));
+}
+
+/// An ended record `key` of workspace `id` that has the name `name` and one unread message, as a wrapped agent that
+/// ended with mail leaves it.
+fn ended_with_mail(rig: &Rig, id: &str, key: &str, name: &str) {
+    let store = Store::open(&rig.h.paths, id);
+    store
+        .update(BOUND, &mut |w| {
+            if w.name.is_empty() {
+                w.name = "repo".into();
+                w.tmux_session = "zygo-repo".into();
+            }
+            let mut m = MemberRecord::new(claude());
+            m.state = MemberState::Ended;
+            m.name = Some(name.into());
+            w.members.insert(key.into(), m);
+            Ok(())
+        })
+        .unwrap();
+    let md = mail_dir(&rig.h.paths, id);
+    let msg = Message::new("cli", name, "s", "the body", std::time::SystemTime::now()).unwrap();
+    zygo_workspace::mail::ensure_mail_root(&md).unwrap();
+    mail_store::deliver(&md, key, name, &msg, 8).unwrap();
+}
+
+#[test] // a new wrapped session is a new identity; the resume of an ended session's own agent session is not
+fn a_wrapped_launch_takes_no_earlier_name_or_mail_but_a_resume_keeps_them() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    let names = name_candidates("repo", &id);
+    let member = |key: &str| state(&rig, &id).unwrap().members.get(key).cloned();
+    let named =
+        |name: &str| until(|| state(&rig, &id).unwrap().members.values().any(|m| m.state == MemberState::Running && m.name.as_deref() == Some(name)));
+    let unread = |key: &str| mail_store::unread(&mail_dir(&rig.h.paths, &id), key).unwrap();
+    ended_with_mail(&rig, &id, "kaaaaaaab", &names[0]);
+    let (t1, a1) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a1.started(), "{}", t1.screen());
+    assert!(named(&names[1]), "{:?}", state(&rig, &id).unwrap().members);
+    let (t2, a2) = rig.launch(&dir, "b", &["claude"], &[]);
+    assert!(a2.started(), "{}", t2.screen());
+    assert!(named(&names[2]), "{:?}", state(&rig, &id).unwrap().members);
+    assert_eq!(unread("kaaaaaaab"), 1);
+    assert_eq!(member("kaaaaaaab").unwrap().state, MemberState::Ended);
+    assert!(!keys(&rig, "zygo-repo").iter().any(|k| k == "kaaaaaaab"));
+    let session = "22222222-2222-4222-8222-222222222222";
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.members.get_mut("kaaaaaaab").unwrap().agent_session = Some(session.into());
+            Ok(())
+        })
+        .unwrap();
+    let (t3, a3) = rig.launch(&dir, "c", &["claude", "--", "--resume", session], &[]);
+    assert!(a3.started(), "{}", t3.screen());
+    assert!(until(|| member("kaaaaaaab").is_some_and(|m| m.state == MemberState::Running)), "{:?}", state(&rig, &id).unwrap().members);
+    assert_eq!(member("kaaaaaaab").unwrap().name.as_ref(), Some(&names[0]));
+    assert!(keys(&rig, "zygo-repo").iter().any(|k| k == "kaaaaaaab"));
+    assert_eq!(unread("kaaaaaaab"), 1);
+    assert_eq!(state(&rig, &id).unwrap().name_next, 3);
+    // With the record gone, the list still gives the name and the key back.
+    a3.exit(0);
+    assert!(until(|| !keys(&rig, "zygo-repo").iter().any(|k| k == "kaaaaaaab")));
+    std::fs::remove_dir_all(mail_dir(&rig.h.paths, &id).join("kaaaaaaab")).unwrap();
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.members.remove("kaaaaaaab");
+            w.panes.retain(|p| p.key != "kaaaaaaab");
+            Ok(())
+        })
+        .unwrap();
+    let (t4, a4) = rig.launch(&dir, "d", &["claude", "--", "--resume", session], &[]);
+    assert!(a4.started(), "{}", t4.screen());
+    assert!(until(|| member("kaaaaaaab").is_some_and(|m| m.state == MemberState::Running)), "{:?}", state(&rig, &id).unwrap().members);
+    assert_eq!(member("kaaaaaaab").unwrap().name.as_ref(), Some(&names[0]));
+}
+
+#[test] // the base session is gone and no agent is live: the wrap kills the leftover views of this workspace only
+fn a_wrap_of_a_gone_base_kills_the_leftover_views_that_it_owns() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.name = "repo".into();
+            w.tmux_session = "zygo-repo".into();
+            w.common_dir = dir.join(".git");
+            w.main_root = dir.clone();
+            w.phase = Phase::Up;
+            w.tmux_socket = Some(rig.socket());
+            Ok(())
+        })
+        .unwrap();
+    rig.run(&["new-session", "-d", "-s", "zygo-repo", "sleep 30"]).unwrap();
+    for (view, owner) in [("zygo-view-mine", id.as_str()), ("zygo-view-other", "fedcba9876543210")] {
+        rig.run(&["new-session", "-d", "-t", "=zygo-repo", "-s", view]).unwrap();
+        rig.run(&["set-option", "-t", &format!("={view}:"), "@zygo-ws", owner]).unwrap();
+    }
+    rig.run(&["kill-session", "-t", "=zygo-repo:"]).unwrap();
+    let (t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    let sessions = rig.lines(&["list-sessions", "-F", "#{session_name}"]);
+    assert!(!sessions.iter().any(|s| s == "zygo-view-mine"), "{sessions:?}");
+    assert!(sessions.iter().any(|s| s == "zygo-view-other") && sessions.iter().any(|s| s == "zygo-repo"), "{sessions:?}");
 }

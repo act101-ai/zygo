@@ -352,12 +352,13 @@ mod run {
     use zygo_workspace::identity::{new_pane_key, slug};
     use zygo_workspace::mux::{self, Multiplexer, Mux, NewSession, NewWindow, SessionAnswer};
     use zygo_workspace::state::{MemberState, Phase, StateError, Store, Workspace};
-    use zygo_workspace::{snapshot, up};
+    use zygo_workspace::{repair, snapshot, up};
 
     use super::{forwarded, Adopted, Choice};
     use crate::cmd::member;
 
     const WS_OPTION: &str = "@zygo-ws";
+    const PANE_OPTION: &str = "@zygo-pane";
     /// How long a window waits for its environment file.
     const ENV_WAIT: Duration = Duration::from_secs(30);
     /// The age after which a file of an earlier launch is removed.
@@ -688,17 +689,24 @@ mod run {
                 anyhow::bail!("workspace {name} is {word}");
             }
             let session = if ws.tmux_session.is_empty() { format!("zygo-{name}") } else { ws.tmux_session.clone() };
-            // The mail name of a launch with no `--name` (auto-tmux M4), chosen under this lock and kept on the pane until
-            // the launch in it writes its record, so that two launches at one time get two names.
-            let derived = |ws: &Workspace, taken: &[String]| {
+            // The mail name of a launch with no `--name` (auto-tmux M4), chosen in this write and kept on the pane until the
+            // launch in it writes its record: a new name, or for the resume of a listed agent session its earlier name,
+            // with its key when that is free, so that the pane gets that key and with it the mail.
+            let resume = enlist::resume_of(c.agent, c.args);
+            let derived = |ws: &mut Workspace, on_pane: &[String]| {
                 if c.name.is_some() {
-                    return None;
+                    return (None, None);
                 }
-                let names = enlist::name_candidates(&name, &target.id);
-                names.into_iter().find(|n| !enlist::name_held(&store, ws, n) && !taken.contains(n))
+                if let Some(own) = resume.as_deref()
+                    && let Some(r) = enlist::resumed(ws, c.agent, own).filter(|r| !r.held)
+                {
+                    let free = enlist::key_free(&store, ws, c.agent, own, &r.key, on_pane);
+                    return (Some(r.name), free.then_some(r.key));
+                }
+                (enlist::next_name(ws, &enlist::name_candidates(&name, &target.id)), None)
             };
             let title = |member: &Option<String>| c.name.map(str::to_string).or_else(|| member.clone()).unwrap_or_else(|| member_slug(&folder));
-            let member_name;
+            let (member_name, taken_key);
             let (window, pane) = match mux.session_exists(&session) {
                 SessionAnswer::Exists => {
                     if mux.show_session_option(&session, WS_OPTION)?.as_deref() != Some(target.id.as_str()) {
@@ -706,23 +714,32 @@ mod run {
                     }
                     // `zygo restore` makes the session without them.
                     up::install_session_hooks(&mux, &session, &zygo, &target.id)?;
-                    let mut taken = Vec::new();
+                    let mut on_pane = Vec::new();
                     for line in mux.list_panes(&session)? {
-                        if let Ok(Some(n)) = mux.show_pane_option(&mux::parse_pane_line(&line)?.1.id, member::NAME_OPTION) {
-                            taken.push(n);
+                        let id = mux::parse_pane_line(&line)?.1.id;
+                        if let Ok(Some(k)) = mux.show_pane_option(&id, PANE_OPTION) {
+                            on_pane.push(k);
                         }
                     }
-                    member_name = derived(ws, &taken);
+                    (member_name, taken_key) = derived(ws, &on_pane);
                     let window_name = title(&member_name);
                     let w = mux.new_window(&NewWindow { session: &session, name: Some(&window_name), start_dir: cwd, argv: &argv, hold: false })?;
                     up::install_window_hooks(&mux, &session, &zygo, &target.id, w)?;
                     let pane = pane_of(&mux, &session, w).map_err(anyhow::Error::msg)?;
+                    // Before the launch in the window reads its key: it waits for the environment file.
+                    if let Some(k) = &taken_key {
+                        mux.set_pane_option(&pane, PANE_OPTION, k)?;
+                    }
                     (w, pane)
                 }
                 SessionAnswer::Gone => {
                     if let Some(key) = store.live_launcher(ws) {
                         anyhow::bail!("workspace {name} runs on another tmux server (pane {key} is live)");
                     }
+                    // Views that the gone session left would keep a grouped attach to the new one out.
+                    repair::kill_owned_views(&mux, &session, &target.id)?;
+                    (member_name, taken_key) = derived(ws, &[]);
+                    let key = taken_key.clone().unwrap_or_else(new_pane_key);
                     let spec = NewSession {
                         name: &session,
                         start_dir: cwd,
@@ -730,9 +747,8 @@ mod run {
                         height: SIZE.1,
                         env: &zygo_workspace::env::cleaned(std::env::vars_os().collect()),
                         argv: &argv,
-                        owner: Some((&target.id, &new_pane_key())),
+                        owner: Some((&target.id, &key)),
                     };
-                    member_name = derived(ws, &[]);
                     let window_name = title(&member_name);
                     let w = mux.new_session(&spec).inspect_err(|_| {
                         // The command list can fail after it made the session.
@@ -764,6 +780,11 @@ mod run {
             };
             if let Some(n) = &member_name {
                 mux.set_pane_option(&pane, member::NAME_OPTION, n)?;
+            }
+            // A resumed record is a pane member from this write on, so no direct start takes it before the launch in the
+            // window writes its own record.
+            if let Some(m) = taken_key.as_ref().and_then(|k| ws.members.get_mut(k)) {
+                m.direct = false;
             }
             let socket = private_socket(&mux, &session).map_err(anyhow::Error::msg)?;
             if ws.name.is_empty() {
