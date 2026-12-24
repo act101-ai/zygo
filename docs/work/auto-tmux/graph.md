@@ -31,7 +31,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| N1 | Scoped `auto_tmux` config resolution across all layers and `zygo config check` validation (3 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/auto-tmux/N1; attempts=0 |
+| N1 | Scoped `auto_tmux` config resolution across all layers and `zygo config check` validation (3 🥟) | — | DONE | implementation | ead7aa835; acceptance pass |
 | N2 | Grouped-session multiplexer operations, D4 server selection, and group-aware `down`, `ls`, and `snapshot` in core and plugin (8 🥟) | — | IN-PROGRESS | judgment | wt .worktrees/auto-tmux/N2; attempts=0 |
 | N3 | Group-aware `hand_start` and auto-wrapped window exit lifecycle (`ws wrap`) (5 🥟) | N2 | TODO | judgment | — |
 | N4 | Launch eligibility, `--no-tmux`/`--tmux` flags, and end-to-end auto-tmux wrapping for repo and non-repo launches (13 🥟) | N1, N2, N3 | TODO | judgment | — |
@@ -42,3 +42,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-23 | Graph created from design.md (with D11 v1.5.1 release scope). |
+| 2026-12-23 | N1 finding for the completion fix pass: team [workspace] auto_tmux does not reach zygo serve clients (TEAM_SECTIONS, crates/zygo-proxy/src/team.rs:155; serve_client.rs:273) |
