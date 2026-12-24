@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::workspace::{ready_exe, Guarded, Harness};
-use zygo::cmd::auto_tmux::{decide_eligibility, forwarded, is_one_shot, Eligibility, Facts, AGY_COMMANDS, CLAUDE_COMMANDS};
+use zygo::cmd::auto_tmux::{decide_eligibility, forwarded, is_one_shot, Eligibility, Facts};
+use zygo::cmd::client::{agy::AGY_COMMANDS, claude_code::CLAUDE_COMMANDS};
 use zygo_core::Agent;
 use zygo_workspace::enlist::name_candidates;
 use zygo_workspace::identity::workspace_id;

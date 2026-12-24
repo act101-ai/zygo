@@ -13,7 +13,7 @@ use zygo_workspace::state::MemberRecord;
 use super::super::auto_tmux;
 use super::super::compact::{parse_window, Change};
 use super::super::{bad_compact, member, print_err, terminal};
-use super::{connect_approval, member_role_effort_override, parse_learn_capture_flag, parse_role_effort_flags, ResumeFlags, Shim};
+use super::{connect_approval, member_role_effort_override, parse_learn_capture_flag, parse_role_effort_flags, OneShot, ResumeFlags, Shim};
 
 #[derive(Args)]
 pub(crate) struct Launch {
@@ -76,8 +76,37 @@ pub(crate) struct Launch {
     pub(crate) rest: Vec<String>,
 }
 
+/// Claude Code: the flags that print or act once (`fixtures/claude-code/help.txt`, and the "(b)" rows of its argument
+/// table), and the subcommands of its `Commands:` block. `attach` and `agents` are here too: the background daemon owns
+/// those sessions.
+const CLAUDE_ONCE: &[&str] = &["-h", "--help", "-v", "--version", "--init-only", "--bg", "--background", "--desktop", "--rewind-files"];
+pub const CLAUDE_COMMANDS: &[&str] = &[
+    "agents",
+    "attach",
+    "auth",
+    "auto-mode",
+    "doctor",
+    "gateway",
+    "import",
+    "install",
+    "logs",
+    "mcp",
+    "plugin",
+    "plugins",
+    "purge",
+    "respawn",
+    "rm",
+    "setup-token",
+    "stop",
+    "kill",
+    "ultrareview",
+    "update",
+    "upgrade",
+];
+const ONE_SHOT: OneShot = OneShot { flags: CLAUDE_ONCE, commands: CLAUDE_COMMANDS, values: &[], one_dash: false };
+
 /// The Claude Code row of the shim table (K§6.1.1).
-pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::claude_code::ID, member_launch_opts, resume_flags };
+pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::claude_code::ID, member_launch_opts, resume_flags, one_shot: ONE_SHOT };
 
 /// The client of this shim: the launch adapter's id read as a client of `Agent::ALL`.
 pub(crate) fn this_client() -> Agent {

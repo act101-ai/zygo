@@ -13,7 +13,7 @@ use zygo_workspace::state::MemberRecord;
 use super::super::auto_tmux;
 use super::super::compact::{parse_window, Change};
 use super::super::{bad_compact, member, print_err, terminal};
-use super::{connect_approval, member_role_effort_override, parse_learn_capture_flag, parse_role_effort_flags, ResumeFlags, Shim};
+use super::{connect_approval, member_role_effort_override, parse_learn_capture_flag, parse_role_effort_flags, OneShot, ResumeFlags, Shim};
 
 #[derive(Args)]
 pub(crate) struct LaunchAgy {
@@ -61,8 +61,34 @@ pub(crate) struct LaunchAgy {
     pub(crate) rest: Vec<String>,
 }
 
+const AGY_ONCE: &[&str] = &["-h", "-help", "--help", "-version", "--version"];
+/// The `Available subcommands:` of `fixtures/agy/help.txt` but `agentview`, which is an interactive view.
+pub const AGY_COMMANDS: &[&str] = &[
+    "acp",
+    "agent",
+    "agents",
+    "changelog",
+    "conversations",
+    "help",
+    "install",
+    "login",
+    "logout",
+    "mcp",
+    "mic-serve",
+    "models",
+    "plugin",
+    "plugins",
+    "remote-control",
+    "server",
+    "update",
+    "usage",
+];
+/// The agy flags with a value that its argument table does not hold.
+const AGY_VALUES: &[&str] = &["-i", "--prompt-interactive", "--hub-port"];
+const ONE_SHOT: OneShot = OneShot { flags: AGY_ONCE, commands: AGY_COMMANDS, values: AGY_VALUES, one_dash: true };
+
 /// The Antigravity row of the shim table (K§6.1.1).
-pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::agy::ID, member_launch_opts, resume_flags };
+pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::agy::ID, member_launch_opts, resume_flags, one_shot: ONE_SHOT };
 
 /// The client of this shim: the launch adapter's id read as a client of `Agent::ALL`.
 pub(crate) fn this_client() -> Agent {

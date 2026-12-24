@@ -12,6 +12,8 @@ use zygo_core::client::Arity;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
+use super::client::{shim_for, OneShot};
+
 /// What the eligibility of a launch depends on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
@@ -84,70 +86,11 @@ fn stopped(explicit: bool, why: &str) -> Eligibility {
     }
 }
 
-/// Claude Code: the flags that print or act once (`fixtures/claude-code/help.txt`, and the "(b)" rows of its argument
-/// table), and the subcommands of its `Commands:` block. `attach` and `agents` are here too: the background daemon owns
-/// those sessions.
-const CLAUDE_ONCE: &[&str] = &["-h", "--help", "-v", "--version", "--init-only", "--bg", "--background", "--desktop", "--rewind-files"];
-pub const CLAUDE_COMMANDS: &[&str] = &[
-    "agents",
-    "attach",
-    "auth",
-    "auto-mode",
-    "doctor",
-    "gateway",
-    "import",
-    "install",
-    "logs",
-    "mcp",
-    "plugin",
-    "plugins",
-    "purge",
-    "respawn",
-    "rm",
-    "setup-token",
-    "stop",
-    "kill",
-    "ultrareview",
-    "update",
-    "upgrade",
-];
-const AGY_ONCE: &[&str] = &["-h", "-help", "--help", "-version", "--version"];
-/// The `Available subcommands:` of `fixtures/agy/help.txt` but `agentview`, which is an interactive view.
-pub const AGY_COMMANDS: &[&str] = &[
-    "acp",
-    "agent",
-    "agents",
-    "changelog",
-    "conversations",
-    "help",
-    "install",
-    "login",
-    "logout",
-    "mcp",
-    "mic-serve",
-    "models",
-    "plugin",
-    "plugins",
-    "remote-control",
-    "server",
-    "update",
-    "usage",
-];
-/// The agy flags with a value that its argument table does not hold.
-const AGY_VALUES: &[&str] = &["-i", "--prompt-interactive", "--hub-port"];
-/// The global flags of `fixtures/opencode/help/opencode.txt` that print or act once. Its subcommands come from
-/// `ClientSpec::subcommand`; `mini` is the one that is an interactive session.
-const OPENCODE_ONCE: &[&str] = &["-h", "--help", "-v", "--version", "--completions", "--wizard"];
-
 /// Whether `args` make the client print or act once and end, so that a tmux window would take the output away. A flag
 /// value is never read as a flag or as a subcommand; nothing after `--` counts.
 pub fn is_one_shot(agent: Agent, args: &[String]) -> bool {
     let spec = agent.spec();
-    let (once, commands, values): (&[&str], &[&str], &[&str]) = match spec.verb {
-        "claude" => (CLAUDE_ONCE, CLAUDE_COMMANDS, &[]),
-        "agy" => (AGY_ONCE, AGY_COMMANDS, AGY_VALUES),
-        _ => (OPENCODE_ONCE, &[], &[]),
-    };
+    let OneShot { flags: once, commands, values, one_dash } = shim_for(agent).one_shot;
     if (spec.subcommand)(args).is_some_and(|(_, sub)| sub != "mini") {
         return true;
     }
@@ -159,8 +102,7 @@ pub fn is_one_shot(agent: Agent, args: &[String]) -> bool {
             continue;
         }
         let (name, attached) = token.split_once('=').map_or((token, false), |(n, _)| (n, true));
-        // agy takes one dash for a long name too.
-        let long = (spec.verb == "agy" && !name.starts_with("--") && name.len() > 2).then(|| format!("-{name}"));
+        let long = (one_dash && !name.starts_with("--") && name.len() > 2).then(|| format!("-{name}"));
         let name = long.as_deref().filter(|_| !once.contains(&name)).unwrap_or(name);
         if once.contains(&name) {
             return true;

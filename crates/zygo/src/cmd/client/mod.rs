@@ -23,6 +23,19 @@ pub mod opencode;
 /// saved agent arguments.
 pub(crate) type ResumeFlags = (Vec<(&'static str, Option<String>)>, Vec<String>);
 
+/// The arguments that make a client print or act once and end (auto-tmux design §4.1).
+#[derive(Clone, Copy)]
+pub(crate) struct OneShot {
+    /// The flags that print or act once.
+    pub(crate) flags: &'static [&'static str],
+    /// The subcommands that are not an interactive session, besides those of `ClientSpec::subcommand`.
+    pub(crate) commands: &'static [&'static str],
+    /// The flags with a value that the client's argument table does not hold.
+    pub(crate) values: &'static [&'static str],
+    /// The client takes one dash for a long flag name too.
+    pub(crate) one_dash: bool,
+}
+
 /// One client's CLI shim, for a start from a saved member launch (K§6.1.1).
 pub(crate) struct Shim {
     /// The client id of this row (`ClientSpec::id`).
@@ -32,6 +45,7 @@ pub(crate) struct Shim {
     pub(crate) member_launch_opts: fn(&MemberRecord, bool, Env, PathBuf, Paths) -> Result<LaunchOpts, String>,
     /// D7: the `zygo <verb>` flags and agent arguments of the resume command of `rec`.
     pub(crate) resume_flags: fn(&MemberRecord) -> ResumeFlags,
+    pub(crate) one_shot: OneShot,
 }
 
 /// The shim table: one row per client of `Agent::ALL`, keyed by client id.
