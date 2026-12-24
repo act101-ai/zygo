@@ -31,7 +31,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| N1 | Scoped `auto_tmux` config resolution across all layers and `zygo config check` validation (3 🥟) | — | TODO | implementation | — |
+| N1 | Scoped `auto_tmux` config resolution across all layers and `zygo config check` validation (3 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/auto-tmux/N1; attempts=0 |
 | N2 | Grouped-session multiplexer operations, D4 server selection, and group-aware `down`, `ls`, and `snapshot` in core and plugin (8 🥟) | — | TODO | judgment | — |
 | N3 | Group-aware `hand_start` and auto-wrapped window exit lifecycle (`ws wrap`) (5 🥟) | N2 | TODO | judgment | — |
 | N4 | Launch eligibility, `--no-tmux`/`--tmux` flags, and end-to-end auto-tmux wrapping for repo and non-repo launches (13 🥟) | N1, N2, N3 | TODO | judgment | — |
