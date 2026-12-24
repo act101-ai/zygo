@@ -7,12 +7,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::zcore::paths::Paths;
 use crate::zcore::session_dir::write_atomic;
+use crate::zcore::Agent;
 use anyhow::{anyhow, bail};
 
 use crate::identity::{new_pane_key, valid_pane_key, valid_ws_id};
 use crate::mux::{parse_pane_line, Multiplexer, MuxError, PaneRow, SessionAnswer, WindowRow};
 use crate::repair::check_saved_socket;
-use crate::state::{lock_file, MemberState, Pane, PaneKind, Phase, StateError, Store, Window, Workspace};
+use crate::state::{lock_file, MemberRecord, MemberState, Pane, PaneKind, Phase, StateError, Store, Window, Workspace};
 
 /// The result of one snapshot (W§7.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -376,8 +377,7 @@ fn under_lock(cur: &mut Workspace, mux: &dyn Multiplexer, rows: &Rows, session: 
         return Locked::Conflict;
     }
     let mut taken: BTreeSet<String> = cur
-        .panes
-        .iter()
+        .saved_panes()
         .map(|p| p.key.clone())
         .chain(cur.members.keys().cloned())
         .chain(rows.iter().filter(|(_, p)| !p.key.is_empty()).map(|(_, p)| p.key.clone()))
@@ -851,6 +851,49 @@ pub fn assign_key(store: &Store, mux: &dyn Multiplexer, pane: &str) -> anyhow::R
             Err(anyhow!("cannot assign a key to pane {pane}: {e}"))
         }
     }
+}
+
+/// A new key for `pane`, whose record under `old` is of an earlier session: a new session is a new identity (D15). One
+/// write under `lock`: `@zygo-pane`, the saved pane entry and a member record of `kind` with `name` get the new key. The
+/// old record stays with its key and its unread mail until the sweep, `ended`; it loses its name when that is the
+/// pane's own (`--name`, the loadout, `zygo name`) or the new one. A write that fails puts the earlier key back on the
+/// pane, so the pane always has one key.
+pub fn new_identity_key(store: &Store, mux: &dyn Multiplexer, pane: &str, old: &str, kind: Agent, name: Option<&str>) -> anyhow::Result<String> {
+    let (mut key, mut set) = (String::new(), false);
+    let written = store.update_existing(OP_WAIT, &mut |ws| {
+        key = loop {
+            let k = new_pane_key();
+            if !ws.members.contains_key(&k) && !ws.panes.iter().chain(&ws.aside_panes).any(|p| p.key == k) {
+                break k;
+            }
+        };
+        let Some(m) = ws.members.get_mut(old) else { bail!("no member record for {old}") };
+        if !m.name_derived || m.valid_name() == name {
+            m.name = None;
+            m.name_derived = false;
+        }
+        m.state = MemberState::Ended;
+        let mut next = MemberRecord::new(kind);
+        next.state = MemberState::Ended;
+        next.name = name.map(String::from);
+        ws.members.insert(key.clone(), next);
+        if let Some(p) = ws.panes.iter_mut().find(|p| p.key == old) {
+            p.key = key.clone();
+            p.name = name.map(String::from);
+        }
+        mux.set_pane_option(pane, PANE_OPTION, &key)?;
+        set = true;
+        Ok(())
+    });
+    let why = match written {
+        Ok(Some(_)) => return Ok(key),
+        Ok(None) => anyhow!("no workspace state"),
+        Err(e) => anyhow!(e),
+    };
+    if set {
+        let _ = mux.set_pane_option(pane, PANE_OPTION, old);
+    }
+    Err(anyhow!("cannot give pane {pane} a new key: {why}"))
 }
 
 /// The rollback of [`assign_key`] (round 2 M2): under `lock` ([`OP_WAIT`]), reads the state again and clears

@@ -19,6 +19,7 @@ use crate::zc::repo_file::exited_unreaped;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::zc::repo_file::kill_group;
 
+use crate::env::{REMOVE_ALWAYS, REMOVE_INSIDE_AGENT};
 use crate::identity::{valid_pane_key, valid_ws_id};
 
 use super::{
@@ -358,9 +359,70 @@ fn check_argv(argv: &[OsString]) -> Result<(), MuxError> {
     Ok(())
 }
 
+/// One line of `list-sessions`: the id `$N`, the group (empty: none) and the name.
+struct SessionRow {
+    id: String,
+    group: String,
+    name: String,
+}
+
+/// The `list-sessions -F` format of [`SessionRow`]: the group through `q:`, so a `|` in it arrives as `\|`; the name is
+/// last and takes the rest of the line.
+const SESSION_FORMAT: &str = "#{session_id}|#{q:session_group}|#{session_name}";
+
+fn session_row(line: &str) -> Option<SessionRow> {
+    let (id, rest) = line.split_once('|')?;
+    let mut escaped = false;
+    let end = rest.bytes().position(|b| {
+        let end = b == b'|' && !escaped;
+        escaped = b == b'\\' && !escaped;
+        end
+    })?;
+    Some(SessionRow { id: id.to_string(), group: super::q_unescape(&rest[..end]), name: rest[end + 1..].to_string() })
+}
+
+/// The rows of the group of `session`, without `session` itself: the sessions in its group, and the sessions in a group
+/// with its name (the group that stays when `session` is gone).
+fn group_of<'a>(rows: &'a [SessionRow], session: &str) -> Vec<&'a SessionRow> {
+    let own = rows.iter().find(|r| r.name == session).map_or("", |r| r.group.as_str());
+    rows.iter().filter(|r| r.name != session && !r.group.is_empty() && (r.group == session || r.group == own)).collect()
+}
+
 fn window_index(out: String) -> Result<u32, MuxError> {
     let v = line(out);
     v.parse().map_err(|_| MuxError::Failed { message: format!("tmux printed no window index: {v}") })
+}
+
+impl Tmux {
+    fn session_rows(&self) -> Result<Vec<SessionRow>, MuxError> {
+        let out = self.call(&["list-sessions", "-F", SESSION_FORMAT])?;
+        Ok(out.lines().filter_map(session_row).collect())
+    }
+
+    /// Kills the other sessions of the group of `session` by id; `true` when at least one was killed. A session that
+    /// is gone already is no error.
+    fn kill_views(&self, session: &str, first_error: &mut Option<MuxError>) -> bool {
+        let rows = match self.session_rows() {
+            Ok(rows) => rows,
+            Err(e) => {
+                if !e.is_gone() {
+                    first_error.get_or_insert(e);
+                }
+                return false;
+            }
+        };
+        let mut killed = false;
+        for row in group_of(&rows, session) {
+            match self.run(&["kill-session", "-t", &row.id]) {
+                Ok(()) => killed = true,
+                Err(e) if e.is_gone() => {}
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        killed
+    }
 }
 
 impl Multiplexer for Tmux {
@@ -578,6 +640,74 @@ impl Multiplexer for Tmux {
     fn kill_session(&self, session: &str) -> Result<(), MuxError> {
         check_session(session)?;
         self.run(&["kill-session", "-t", &session_target(session)])
+    }
+
+    fn kill_session_group(&self, session: &str) -> Result<(), MuxError> {
+        check_session(session)?;
+        let mut error = None;
+        let mut killed = self.kill_views(session, &mut error);
+        let base = self.kill_session(session);
+        // A view that attached between the list and the last kill holds the windows now.
+        killed |= self.kill_views(session, &mut error);
+        match (error, base) {
+            (Some(e), _) => Err(e),
+            (None, Err(e)) if !(e.is_gone() && killed) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    fn group_views(&self, session: &str) -> Result<Vec<String>, MuxError> {
+        check_session(session)?;
+        match self.session_rows() {
+            Ok(rows) => Ok(group_of(&rows, session).into_iter().map(|r| r.name.clone()).collect()),
+            Err(e) if e.is_gone() => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn attach_grouped(&self, base: &str, view: &str, window: u32) -> Result<i32, MuxError> {
+        check_session(base)?;
+        check_session(view)?;
+        let rows = self.session_rows()?;
+        let Some(row) = rows.iter().find(|r| r.name == base) else {
+            return Err(MuxError::Gone { message: format!("can't find session: {base}") });
+        };
+        if row.group.is_empty() && rows.iter().any(|r| r.group == base) {
+            return Err(MuxError::Failed { message: format!("grouped views of an earlier {base} still run; close them first") });
+        }
+        let owner = self.show_session_option(base, "@zygo-ws")?.filter(|id| valid_ws_id(id));
+        // A window or a split that the user makes in the view takes its environment and hooks from the view.
+        let env = self.call(&["show-environment", "-t", &session_target(base)])?;
+        let hooks = self.call(&["show-hooks", "-t", &session_target(base)])?;
+        let (exact_base, exact_view) = (format!("={base}"), session_target(view));
+        let mut c = self.command(false, false);
+        c.args(["has-session", "-t", &session_target(base), ";", "new-session", "-t", &exact_base, "-s", view]);
+        c.args([";", "set-option", "-t", &exact_view, "--", "destroy-unattached", "on"]);
+        // A global `off` would move the terminal to another session when the last window ends.
+        c.args([";", "set-option", "-t", &exact_view, "--", "detach-on-destroy", "on"]);
+        if let Some(id) = &owner {
+            c.args([";", "set-option", "-t", &exact_view, "--", "@zygo-ws", id]);
+        }
+        for line in env.lines() {
+            if let Some(name) = line.strip_prefix('-') {
+                if REMOVE_ALWAYS.contains(&name) || REMOVE_INSIDE_AGENT.contains(&name) {
+                    c.args([";", "set-environment", "-r", "-t", &exact_view, "--", name]);
+                }
+            } else if let Some(id) = line.strip_prefix("ZYGO_WORKSPACE=").filter(|id| valid_ws_id(id)) {
+                c.args([";", "set-environment", "-t", &exact_view, "--", "ZYGO_WORKSPACE", id]);
+            }
+        }
+        // `show-hooks` prints each command in the form that tmux reads again.
+        for (event, command) in hooks.lines().filter_map(|l| l.split_once(' ')).filter(|(e, c)| e.ends_with(']') && !c.is_empty()) {
+            let command = match command.strip_suffix(';') {
+                Some(head) => format!("{head}\\;"),
+                None => command.to_string(),
+            };
+            c.args([";", "set-hook", "-t", &exact_view, "--", event, &command]);
+        }
+        c.args([";", "select-window", "-t", &window_target(view, window)]);
+        let status = c.status().map_err(|e| MuxError::Spawn { message: e.to_string() })?;
+        Ok(status.code().unwrap_or(1))
     }
 
     fn attach(&self, session: &str) -> Result<i32, MuxError> {

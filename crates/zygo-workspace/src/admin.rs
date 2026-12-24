@@ -241,6 +241,9 @@ enum Seen {
     Foreign,
 }
 
+/// The clients that see a workspace: those of the whole session group (the grouped views), else of the session.
+const ATTACHED_FORMAT: &str = "#{?session_grouped,#{session_group_attached},#{session_attached}}";
+
 /// The reason of a failed call (D11).
 fn reason_of(e: &MuxError) -> &'static str {
     if matches!(e, MuxError::TimedOut) {
@@ -365,7 +368,7 @@ fn ask(
     if !may_call() {
         return Seen::Ours(None);
     }
-    match mux.display(&session_target(&ws.tmux_session), "#{session_attached}") {
+    match mux.display(&session_target(&ws.tmux_session), ATTACHED_FORMAT) {
         Ok(s) => Seen::Ours(s.trim().parse().ok()),
         Err(e) => {
             failed.insert(sock.to_path_buf(), reason_of(&e));
@@ -385,7 +388,7 @@ fn agents(store: &Store, ws: &Workspace) -> (usize, usize, usize) {
         if member_live(store, ws, key) {
             running += 1;
         } else if matches!(m.state, MemberState::Running | MemberState::Resumable) && m.agent_session.is_some() {
-            if ws.panes.iter().any(|p| p.key == *key) {
+            if ws.saved_panes().any(|p| p.key == *key) {
                 saved += 1;
             } else {
                 detached += 1;
@@ -1017,7 +1020,7 @@ fn rename_run(paths: &Paths, tmux: &Path, workspace: Option<&str>, cwd: &Path, k
             m.name_derived = false;
         }
         // A shell pane has no name (`up.rs`, `forget_pane`); only the record is renamed then.
-        if let Some(p) = c.panes.iter_mut().find(|p| p.key == key && p.kind != PaneKind::Shell) {
+        for p in c.panes.iter_mut().chain(&mut c.aside_panes).filter(|p| p.key == key && p.kind != PaneKind::Shell) {
             p.name = Some(new_name.to_string());
         }
         Ok(())
@@ -1122,7 +1125,7 @@ fn forget_pane_run(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, k
                 bail!("pane {key} has a live agent launcher");
             }
             c.members.remove(key);
-            if let Some(p) = c.panes.iter_mut().find(|p| p.key == key)
+            if let Some(p) = c.panes.iter_mut().chain(&mut c.aside_panes).find(|p| p.key == key)
                 && (p.kind != PaneKind::Shell || p.name.is_some())
             {
                 // M§6: the name goes with the record.

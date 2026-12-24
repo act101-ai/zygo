@@ -10,9 +10,10 @@ use zygo_launch::env::Env;
 use zygo_launch::LaunchOpts;
 use zygo_workspace::state::MemberRecord;
 
+use super::super::auto_tmux;
 use super::super::compact::{parse_window, Change};
 use super::super::{bad_compact, member, print_err, terminal};
-use super::{connect_approval, member_role_effort_override, parse_learn_capture_flag, parse_role_effort_flags, ResumeFlags, Shim};
+use super::{connect_approval, member_role_effort_override, parse_learn_capture_flag, parse_role_effort_flags, OneShot, ResumeFlags, Shim};
 
 #[derive(Args)]
 pub(crate) struct Launch {
@@ -64,13 +65,48 @@ pub(crate) struct Launch {
     /// R§9.5, A§5.8: the saved `pool` of a `ws run` start (`LaunchOpts::pool_member`); never a flag.
     #[arg(skip)]
     pub(crate) pool_member: bool,
+    /// Run in a tmux window and attach to it (the setting `auto_tmux` is the default)
+    #[arg(long, conflicts_with = "no_tmux")]
+    pub(crate) tmux: bool,
+    /// Run in this terminal, with no tmux
+    #[arg(long = "no-tmux")]
+    pub(crate) no_tmux: bool,
     /// Arguments passed to the agent
     #[arg(last = true)]
     pub(crate) rest: Vec<String>,
 }
 
+/// Claude Code: the flags that print or act once (`fixtures/claude-code/help.txt`, and the "(b)" rows of its argument
+/// table), and the subcommands of its `Commands:` block. `attach` and `agents` are here too: the background daemon owns
+/// those sessions.
+const CLAUDE_ONCE: &[&str] = &["-h", "--help", "-v", "--version", "--init-only", "--bg", "--background", "--desktop", "--rewind-files"];
+pub const CLAUDE_COMMANDS: &[&str] = &[
+    "agents",
+    "attach",
+    "auth",
+    "auto-mode",
+    "doctor",
+    "gateway",
+    "import",
+    "install",
+    "logs",
+    "mcp",
+    "plugin",
+    "plugins",
+    "purge",
+    "respawn",
+    "rm",
+    "setup-token",
+    "stop",
+    "kill",
+    "ultrareview",
+    "update",
+    "upgrade",
+];
+const ONE_SHOT: OneShot = OneShot { flags: CLAUDE_ONCE, commands: CLAUDE_COMMANDS, values: &[], one_dash: false };
+
 /// The Claude Code row of the shim table (K§6.1.1).
-pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::claude_code::ID, member_launch_opts, resume_flags };
+pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::claude_code::ID, member_launch_opts, resume_flags, one_shot: ONE_SHOT };
 
 /// The client of this shim: the launch adapter's id read as a client of `Agent::ALL`.
 pub(crate) fn this_client() -> Agent {
@@ -88,6 +124,16 @@ pub(crate) fn run(l: &Launch) -> i32 {
     };
     match launch_opts(l, Env::from_process(), cwd, Paths::from_env()) {
         Ok(mut opts) => {
+            let choice = auto_tmux::Choice {
+                agent: this_client(),
+                flag: (l.tmux || l.no_tmux).then_some(l.tmux),
+                name: l.name.as_deref(),
+                profile: l.profile.as_deref(),
+                args: &l.rest,
+            };
+            if let Some(code) = auto_tmux::maybe_wrap(&choice, &opts.cwd, &opts.paths) {
+                return code;
+            }
             connect_approval(this_client().spec(), &mut opts, &terminal());
             let launch = saved_launch(l);
             let kind = launch.kind;
@@ -184,6 +230,8 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         name: None,
         definition: l.definition.clone(),
         pool_member: l.pool,
+        tmux: false,
+        no_tmux: false,
         rest: l.args.clone(),
     }
 }
@@ -318,6 +366,8 @@ mod tests {
             name: None,
             definition: None,
             pool_member: true,
+            tmux: false,
+            no_tmux: false,
             rest: vec!["-p".into(), "hi".into()],
         }
     }

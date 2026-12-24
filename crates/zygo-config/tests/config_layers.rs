@@ -1922,7 +1922,10 @@ cwd = "branch:feature-x"
 #[test]
 fn workspace_and_loadout_defaults() {
     let c = Config::default();
-    assert_eq!(c.workspace, WorkspaceConfig { default_loadout: "solo".into(), drain_block_dispatch: true, drain_timeout: "10m".into(), pool: None });
+    assert_eq!(
+        c.workspace,
+        WorkspaceConfig { default_loadout: "solo".into(), drain_block_dispatch: true, drain_timeout: "10m".into(), pool: None, auto_tmux: None }
+    );
     assert_eq!(parse_duration(&c.workspace.drain_timeout), Some(std::time::Duration::from_secs(600)));
     assert!(c.loadout.is_empty());
     assert_eq!((BUILTIN_LOADOUT, LOADOUT_KINDS), ("solo", ["agy", "claude-code", "opencode", "shell"]));

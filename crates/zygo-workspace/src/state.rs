@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::{self, write_atomic, SessionDir};
+use zygo_core::Agent;
 
 use crate::identity::{valid_name, valid_pane_key, valid_tmux_session, valid_ws_id};
 
@@ -61,17 +62,133 @@ pub struct Workspace {
     pub panes: Vec<Pane>,
     #[serde(default)]
     pub members: BTreeMap<String, MemberRecord>,
+    /// The windows and panes that a wrapped launch set aside when it made the session of a `down` or crashed
+    /// workspace (auto-tmux D12); `zygo up` restores them. Absent in a file of an older zygo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside_windows: Vec<Window>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside_panes: Vec<Pane>,
     /// `true` in a state that a launch made (`crate::enlist`, E AU3) and that no person confirmed: `zygo up` (step 8)
     /// and `zygo mail sync` from a terminal clear it. While it is `true` the mail sync of the workspace is off
     /// (E AU13, the sync gate of the plugin `zygo-mail`). Absent means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_enlisted: bool,
+    /// The index in `enlist::name_candidates` from which the next derived member name is taken: a name is not given to
+    /// a second session before the list ends. Absent means 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub name_next: u64,
+    /// The name of each agent session that had one, the last used at the end, so that a resume gets the name and the
+    /// mailbox back also when its record is gone. [`Workspace::remember`] writes it, at most [`IDENTITIES_MAX`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identities: Vec<Identity>,
     /// A token that `Workspace::new` writes once and no update changes (ML-1): a `ws forget` and a new workspace of the
     /// same repository give the same id and name, and this token tells them apart. Absent in a file of an older zygo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// The most entries of [`Workspace::identities`]; the oldest goes first.
+pub const IDENTITIES_MAX: usize = 500;
+
+/// The longest agent session id that [`Workspace::identities`] keeps.
+const SESSION_ID_MAX: usize = 200;
+
+/// The name that an agent session had.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Identity {
+    pub kind: Agent,
+    pub agent_session: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_derived: bool,
+    /// The member key that had the name.
+    pub key: String,
+    #[serde(default)]
+    pub last_used: u64,
+}
+
+impl Workspace {
+    /// Puts the name of each named record whose agent session is known into `identities`: the committed
+    /// `agent_session`, else the one that zygo itself assigned to a `pending` start (the user's own session argument is
+    /// not proof). A record that is not `ended` wins over an ended one. A derived name never replaces the name that a
+    /// session had; a `--name` or `zygo name` does.
+    pub fn remember(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut records: Vec<_> = self.members.iter().collect();
+        records.sort_by_key(|(_, m)| m.state != MemberState::Ended);
+        let mut seen: std::collections::BTreeMap<(&str, &str), (&str, &MemberRecord, &str)> = Default::default();
+        for (key, m) in records {
+            let session = m.agent_session.as_deref().or_else(|| m.pending.as_ref().filter(|p| !p.own_session)?.agent_session.as_deref());
+            let (Some(name), Some(session)) = (m.valid_name(), session) else { continue };
+            if session.len() <= SESSION_ID_MAX {
+                seen.insert((m.launch.kind.spec().verb, session), (name, m, key));
+            }
+        }
+        for ((_, session), (name, m, key)) in seen {
+            let kind = m.launch.kind;
+            let at = self.identities.iter().position(|i| i.kind == kind && i.agent_session == session);
+            let started = m.pending.as_ref().map_or(0, |p| p.started_at);
+            if let Some(old) = at.map(|at| &self.identities[at]) {
+                let same_name = old.name == name;
+                if !same_name && m.name_derived {
+                    continue;
+                }
+                if same_name && old.key == key && old.name_derived == m.name_derived && started <= old.last_used {
+                    continue;
+                }
+            }
+            if let Some(at) = at {
+                self.identities.remove(at);
+            }
+            self.identities.push(Identity {
+                kind,
+                agent_session: session.to_string(),
+                name: name.to_string(),
+                name_derived: m.name_derived,
+                key: key.to_string(),
+                last_used: now,
+            });
+        }
+        let over = self.identities.len().saturating_sub(IDENTITIES_MAX);
+        self.identities.drain(..over);
+    }
+
+    /// Auto-tmux D12: moves `windows[]` and `panes[]` aside. A moved pane replaces the aside pane with its key.
+    pub fn set_aside(&mut self) {
+        let (windows, panes) = (std::mem::take(&mut self.windows), std::mem::take(&mut self.panes));
+        self.aside_panes.retain(|a| !panes.iter().any(|p| p.key == a.key));
+        append_layout(&mut self.aside_windows, &mut self.aside_panes, windows, panes);
+    }
+
+    /// Auto-tmux D12: puts the aside windows and panes back into `windows[]` and `panes[]`, after the windows that are
+    /// there. An aside pane whose key is in `panes[]` is dropped.
+    pub fn restore_aside(&mut self) {
+        let windows = std::mem::take(&mut self.aside_windows);
+        let mut panes = std::mem::take(&mut self.aside_panes);
+        panes.retain(|a| !self.panes.iter().any(|p| p.key == a.key));
+        append_layout(&mut self.windows, &mut self.panes, windows, panes);
+    }
+
+    /// The panes of the layout and the panes that are set aside.
+    pub fn saved_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().chain(&self.aside_panes)
+    }
+}
+
+/// Appends the windows that `more` has panes in, with indexes after those of `panes`.
+fn append_layout(windows: &mut Vec<Window>, panes: &mut Vec<Pane>, more_windows: Vec<Window>, more: Vec<Pane>) {
+    windows.retain(|w| panes.iter().any(|p| p.window == w.index));
+    let mut next = panes.iter().map(|p| p.window + 1).max().unwrap_or(0);
+    let indexes: std::collections::BTreeSet<u32> = more.iter().map(|p| p.window).collect();
+    for old in indexes {
+        if let Some(w) = more_windows.iter().find(|w| w.index == old) {
+            windows.push(Window { index: next, ..w.clone() });
+        }
+        panes.extend(more.iter().filter(|p| p.window == old).map(|p| Pane { window: next, ..p.clone() }));
+        next += 1;
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -426,10 +543,14 @@ impl Workspace {
             snapshot_seq: 0,
             build_plan: None,
             fresh_members: Vec::new(),
+            aside_windows: Vec::new(),
+            aside_panes: Vec::new(),
             windows: Vec::new(),
             panes: Vec::new(),
             members: BTreeMap::new(),
             auto_enlisted: false,
+            name_next: 0,
+            identities: Vec::new(),
             created: Some(format!("{:016x}", rand::random::<u64>())),
             extra: Extra::new(),
         }
@@ -731,7 +852,10 @@ impl Store {
     /// a result larger than `STATE_FILE_MAX` and replaces the file in one rename (W-C4).
     fn apply_and_write(&self, mut ws: Workspace, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>) -> Result<Workspace, StateError> {
         let created = ws.created.clone();
+        // Before `f` too: it can remove a record whose identity an older zygo did not list.
+        ws.remember();
         f(&mut ws).map_err(StateError::Refused)?;
+        ws.remember();
         ws.created = created;
         let path = self.state_file();
         if let Err(reason) = validate(&ws, &self.id) {

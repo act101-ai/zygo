@@ -454,7 +454,7 @@ mod enlisted {
     use zygo_core::session_view::Member;
     use zygo_launch::launcher::NotMember;
     use zygo_launch::LaunchOpts;
-    use zygo_workspace::enlist::Found;
+    use zygo_workspace::enlist::{name_candidates, Found};
     use zygo_workspace::identity::{valid_pane_key, workspace_id};
     use zygo_workspace::mail::{mail_dir, store as mail_store};
     use zygo_workspace::state::{Launch, MemberRecord, MemberState, Phase, Store, Workspace};
@@ -555,11 +555,17 @@ mod enlisted {
             .unwrap()
     }
 
-    /// The record of a direct member named `work` whose launcher is not live (a stale record), in `state`.
-    fn stale(state: MemberState) -> MemberRecord {
+    /// The first derived name of the workspace named `ws_name`.
+    fn derived(rig: &Rig, ws_name: &str) -> String {
+        name_candidates(ws_name, &ws_id(rig)).remove(0)
+    }
+
+    /// The record of a direct member with a derived name of the seeded state `app`, whose launcher is not live (a stale
+    /// record), in `state`.
+    fn stale(rig: &Rig, state: MemberState) -> MemberRecord {
         let mut r = MemberRecord::new(kind());
         r.direct = true;
-        r.name = Some("work".into());
+        r.name = Some(derived(rig, "app"));
         r.name_derived = true;
         r.state = state;
         r.zygo_session = Some(DEAD.into());
@@ -604,7 +610,7 @@ mod enlisted {
         let key = r.cap.env.get("ZYGO_PANE").cloned().unwrap_or_default();
         assert!(valid_pane_key(&key), "{key:?}");
         assert_eq!(r.cap.env.get("ZYGO_WORKSPACE"), Some(&ws_id(&rig)));
-        assert_eq!(view(&r)["workspace"]["member"], json!({"ws_id": ws_id(&rig), "pane": key, "name": "work", "direct": true}));
+        assert_eq!(view(&r)["workspace"]["member"], json!({"ws_id": ws_id(&rig), "pane": key, "name": derived(&rig, "work"), "direct": true}));
         // E§5.4 item 3: the member hooks.
         assert!(r.cap.settings.to_string().contains("workspace --event"), "{}", r.cap.settings);
     }
@@ -653,13 +659,18 @@ mod enlisted {
     #[test] // E§5.2: a state that reads is used as it is, in each phase
     fn enlist_start_keeps_an_existing_state_and_its_phase() {
         let rig = harness::rig();
-        for phase in [Phase::Up, Phase::Down] {
-            let before = seed(&rig, phase, &[]);
+        for (phase, next) in [(Phase::Up, 1), (Phase::Down, 2)] {
+            let mut before = seed(&rig, phase, &[]);
             let r = launch(&rig, |_| {});
             assert_eq!(r.code, 0, "{}", r.stderr);
             assert_eq!(r.cap.env.get("ZYGO_WORKSPACE"), Some(&ws_id(&rig)), "{phase:?}");
-            assert_eq!(view(&r)["workspace"]["member"]["name"], json!("work"));
-            let after = store(&rig).read().unwrap().unwrap();
+            let name = name_candidates("app", &ws_id(&rig)).remove(next - 1);
+            assert_eq!(view(&r)["workspace"]["member"]["name"], json!(name));
+            let mut after = store(&rig).read().unwrap().unwrap();
+            // Only the name counter moved.
+            assert_eq!(after.name_next, next as u64);
+            before.name_next = next as u64;
+            after.name_next = next as u64;
             assert_eq!(after, before, "{phase:?}");
             assert!(!after.auto_enlisted);
         }
@@ -688,7 +699,7 @@ mod enlisted {
         let p = m.pending.clone().unwrap();
         assert_eq!((p.zygo_session.as_str(), p.agent_session.clone(), m.zygo_session.as_deref()), (session, None, Some(session)));
         assert_eq!((m.config_dir.clone(), m.program.clone()), (Some(rig.cwd.join("cfg")), Some(rig.bin.join("claude"))));
-        assert_eq!((m.state, m.direct, m.name_derived, m.name.as_deref()), (MemberState::Running, true, true, Some("work")));
+        assert_eq!((m.state, m.direct, m.name_derived, m.name.as_deref()), (MemberState::Running, true, true, Some(derived(&rig, "work").as_str())));
         assert!(m.dropped_flags.is_empty() && m.overrides.is_none() && m.launch.definition.is_none());
         // With no events-off flag: `events_off` is absent.
         let (_, ws) = running(&rig, "b", |_| {}, || store(&rig).read().unwrap().unwrap());
@@ -741,18 +752,20 @@ mod enlisted {
         assert_eq!(snapshot_files(store(&rig).dir()), Vec::<String>::new());
     }
 
-    #[test] // E§5.3: a stale record with the derived name gives its name and its key, so the mail goes to this session
-    fn enlist_start_takes_the_mailbox_of_a_stale_record_with_the_name() {
+    #[test] // E§5.3: a new session is a new identity: a stale record keeps its name, its key and its mail
+    fn enlist_start_takes_no_mailbox_of_a_stale_record() {
         let rig = harness::rig();
-        seed(&rig, Phase::Down, &[(KEY, stale(MemberState::Running))]);
-        mail_to(&rig, "work");
+        seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
+        mail_to(&rig, &derived(&rig, "app"));
         let (r, ws) = running(&rig, "a", |_| {}, || store(&rig).read().unwrap().unwrap());
         assert_eq!(r.code, 0, "{}", r.stderr);
-        assert_eq!(r.cap.env.get("ZYGO_PANE").map(String::as_str), Some(KEY));
-        let m = &ws.members[KEY];
-        // A new record: no field of the old session stays.
-        assert_eq!((m.agent_session.clone(), m.state, m.name.as_deref()), (None, MemberState::Running, Some("work")));
+        let key = r.cap.env.get("ZYGO_PANE").cloned().unwrap();
+        assert_ne!(key, KEY);
+        let m = &ws.members[&key];
+        let second = name_candidates("app", &ws_id(&rig)).remove(1);
+        assert_eq!((m.agent_session.clone(), m.state, m.name.as_deref()), (None, MemberState::Running, Some(second.as_str())));
         assert_eq!(m.zygo_session.as_deref(), r.cap.env.get("ZYGO_SESSION").map(String::as_str));
+        assert_eq!(ws.members[KEY].state, MemberState::Ended);
         assert_eq!(unread(&rig, KEY), 1);
     }
 
@@ -794,9 +807,9 @@ mod enlisted {
     #[test] // E§5.5: at the exit with unread mail, the record stays `ended` with its start committed
     fn enlist_exit_with_unread_mail_keeps_the_record_as_ended() {
         let rig = harness::rig();
-        seed(&rig, Phase::Down, &[(KEY, stale(MemberState::Running))]);
-        mail_to(&rig, "work");
-        let r = launch(&rig, |_| {});
+        seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
+        mail_to(&rig, &derived(&rig, "app"));
+        let r = launch(&rig, |o| o.enlist_name = Some(derived(&rig, "app")));
         assert_eq!(r.code, 0, "{}", r.stderr);
         let m = store(&rig).read().unwrap().unwrap().members[KEY].clone();
         assert_eq!((m.state, m.pending.clone()), (MemberState::Ended, None));
@@ -807,12 +820,12 @@ mod enlisted {
     #[test] // E§5.5: an agent that is not spawned puts back the record that the start took over
     fn enlist_agent_not_spawned_puts_the_previous_record_back() {
         let rig = harness::rig();
-        let old = stale(MemberState::Ended);
+        let old = stale(&rig, MemberState::Ended);
         seed(&rig, Phase::Down, &[(KEY, old.clone())]);
-        mail_to(&rig, "work");
+        mail_to(&rig, &derived(&rig, "app"));
         // The managed settings turn hooks off: the preflight stops the launch before the spawn (exit 2).
         std::fs::write(rig.root.join("managed-settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
-        let r = launch(&rig, |_| {});
+        let r = launch(&rig, |o| o.enlist_name = Some(derived(&rig, "app")));
         assert_eq!(r.code, 2, "{}", r.stderr);
         assert!(!r.outcome.spawned);
         assert_eq!(store(&rig).read().unwrap().unwrap().members[KEY], old);

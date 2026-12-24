@@ -76,7 +76,7 @@ pub const WORKSPACE_ONLY: [&str; 2] = ["loadout", "workspace"];
 /// The AU22 warning for a team layer that has a [`WORKSPACE_ONLY`] table. The launcher prints it after `zygo: `.
 pub const WORKSPACE_ONLY_IGNORED: &str = "[loadout] and [workspace] are read from user config only; ignored";
 
-/// `team` without the [`USER_ONLY`] and [`WORKSPACE_ONLY`] tables, and the warnings for what it dropped: first the one
+/// `team` without the [`USER_ONLY`] and [`WORKSPACE_ONLY`] tables (`[workspace] auto_tmux` stays), and the warnings for what it dropped: first the one
 /// that names the `USER_ONLY` tables, then [`WORKSPACE_ONLY_IGNORED`] one time.
 fn drop_user_only(mut team: Table) -> (Table, Vec<String>) {
     let dropped: Vec<String> = USER_ONLY.iter().filter(|k| team.remove(**k).is_some()).map(|k| format!("[{k}]")).collect();
@@ -84,7 +84,19 @@ fn drop_user_only(mut team: Table) -> (Table, Vec<String>) {
     if !dropped.is_empty() {
         warnings.push(format!("config: {} in team config ignored; only user config may set them", dropped.join(", ")));
     }
-    if WORKSPACE_ONLY.iter().filter(|k| team.remove(**k).is_some()).count() > 0 {
+    let mut ignored = false;
+    for k in WORKSPACE_ONLY {
+        let Some(v) = team.remove(k) else { continue };
+        match v {
+            Value::Table(mut t) if k == "workspace" && t.contains_key("auto_tmux") => {
+                let kept = t.remove_entry("auto_tmux").expect("checked above");
+                ignored |= !t.is_empty();
+                team.insert(k.into(), Value::Table(Table::from_iter([kept])));
+            }
+            _ => ignored = true,
+        }
+    }
+    if ignored {
         warnings.push(WORKSPACE_ONLY_IGNORED.into());
     }
     (team, warnings)
@@ -1313,6 +1325,34 @@ pub fn resolve_learn_capture_with_warnings(
         warnings.push("zygo: [learn] capture in builtin config ignored: must be true or false".into());
     }
     (false, warnings)
+}
+
+/// Resolves `auto_tmux` (auto-tmux design §4.6, D5): flag > profile > repository > user > team > `true`. The loadout
+/// pane and session layers do not apply: wrapping is decided at launch, outside any pane or session. `profile` is the
+/// selected profile's name. A non-boolean value is skipped to the next lower layer with one warning line.
+pub fn resolve_auto_tmux(merged: &Merged, profile: Option<&str>, flag: Option<bool>) -> (bool, Vec<String>) {
+    let mut warnings = Vec::new();
+    if let Some(b) = flag {
+        return (b, warnings);
+    }
+    let of_profile = profile.and_then(|name| {
+        let v = merged.config.profile.get(name)?.auto_tmux.as_ref()?;
+        Some((format!("[profile.{}] auto_tmux", zygo_core::esc(name)), v))
+    });
+    let of = |table, what: &str| value_at(table, &["workspace", "auto_tmux"]).map(|v| (what.to_string(), v));
+    let of_repository = match &merged.repo_file {
+        RepoFile::Found { table, .. } => of(table, "[workspace] auto_tmux in .zygo.toml"),
+        _ => None,
+    };
+    let of_user = of(&merged.user_table, "[workspace] auto_tmux");
+    let of_team = of(&merged.team_table, "[workspace] auto_tmux in team config");
+    for (what, v) in [of_profile, of_repository, of_user, of_team].into_iter().flatten() {
+        match v.as_bool() {
+            Some(b) => return (b, warnings),
+            None => warnings.push(format!("zygo: {what} ignored: must be true or false")),
+        }
+    }
+    (true, warnings)
 }
 
 /// Resolves `learn.capture` across all eight configuration layers (D5, D12).

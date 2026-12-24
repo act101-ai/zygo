@@ -52,6 +52,61 @@ fn owned(mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<()> {
     }
 }
 
+/// The grouped views of workspace `id` in the group of `session`, which keep its windows alive when `session` is gone.
+/// Only `attach_grouped` names a view `zygo-view-*`, and it marks it with the `@zygo-ws` of its base; a session that the
+/// user put in the group has another name.
+pub fn owned_views(mux: &dyn Multiplexer, session: &str, id: &str) -> Result<Vec<String>, MuxError> {
+    let mut owned = Vec::new();
+    for view in mux.group_views(session)?.into_iter().filter(|v| v.starts_with("zygo-view-")) {
+        if mux.show_session_option(&view, WS_OPTION)?.as_deref() == Some(id) {
+            owned.push(view);
+        }
+    }
+    Ok(owned)
+}
+
+/// Kills [`owned_views`] and no other session, before a new `session` takes their place: a grouped attach to the new one
+/// is refused while they run. The caller has no live agent.
+pub fn kill_owned_views(mux: &dyn Multiplexer, session: &str, id: &str) -> Result<(), MuxError> {
+    for view in owned_views(mux, session, id)? {
+        mux.kill_session(&view).or_else(|e| if e.is_gone() { Ok(()) } else { Err(e) })?;
+    }
+    Ok(())
+}
+
+/// The line, without the `zygo: ` prefix, of a gone `session` whose [`owned_views`] still run its panes.
+pub fn gone_views_line(name: &str, session: &str) -> String {
+    format!("{name}: tmux session {session} is gone but grouped views still run its panes; close those terminals or run zygo down --now -- {name}")
+}
+
+/// Stops the session and its grouped views, which keep its windows alive (auto-tmux design §4.3). Nothing to stop is
+/// no error.
+fn kill_group(mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<()> {
+    mux.kill_session_group(&ws.tmux_session).or_else(|e| if e.is_gone() { Ok(()) } else { Err(tmux(e)) })
+}
+
+/// The keys of the members with a pane whose launcher is live: a member with no pane does not hold the session, as its
+/// launcher runs outside tmux.
+fn live_members(store: &Store, ws: &Workspace) -> BTreeSet<String> {
+    ws.members.iter().filter(|(k, m)| !m.direct && member_live(store, ws, k)).map(|(k, _)| k.clone()).collect()
+}
+
+/// `phase = up` with the stop values of the `live` members cleared: they were not stopped.
+fn keep_up(store: &Store, name: &str, live: &BTreeSet<String>) -> anyhow::Result<()> {
+    write(store, name, &mut |c| {
+        set_up(c);
+        for k in live {
+            if let Some(m) = c.members.get_mut(k) {
+                m.clean_stop = false;
+                m.closed_units.clear();
+                m.interrupted.clear();
+                m.saved_for = None; // AU75: no saved values, so no session they were saved for
+            }
+        }
+    })?;
+    Ok(())
+}
+
 /// "Gone" needs no live launcher (AU87): a gone session with a live launcher is unreachable.
 fn gone(store: &Store, mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<()> {
     match store.live_launcher(ws) {
@@ -115,6 +170,15 @@ fn repair_phase(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: Workspace
     }
     let exists = answer == SessionAnswer::Exists;
     if !exists {
+        // Owned grouped views still run the panes of the gone session, so the server is reached. With a live member
+        // nothing is killed and the phase is `up`, so `down --now` can stop the views; with none, they go here.
+        if !owned_views(mux, &ws.tmux_session, &ws.id).map_err(tmux)?.is_empty() {
+            let live = live_members(store, &ws);
+            if !live.is_empty() {
+                return keep_up(store, &ws.name, &live);
+            }
+            kill_group(mux, &ws)?;
+        }
         gone(store, mux, &ws)?;
     }
     match ws.phase {
@@ -128,25 +192,14 @@ fn repair_phase(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: Workspace
         }
         Phase::Stopping if exists => {
             owned(mux, &ws)?;
-            // A member with no pane does not hold the session: its launcher runs outside tmux.
-            let live: BTreeSet<String> = ws.members.iter().filter(|(k, m)| !m.direct && member_live(store, &ws, k)).map(|(k, _)| k.clone()).collect();
+            let live = live_members(store, &ws);
             if live.is_empty() {
-                mux.kill_session(&ws.tmux_session).map_err(tmux)?;
+                kill_group(mux, &ws)?;
                 write(store, &ws.name, &mut |c| c.phase = Phase::Down)?;
+                Ok(())
             } else {
-                write(store, &ws.name, &mut |c| {
-                    set_up(c);
-                    for k in &live {
-                        if let Some(m) = c.members.get_mut(k) {
-                            m.clean_stop = false;
-                            m.closed_units.clear();
-                            m.interrupted.clear();
-                            m.saved_for = None; // AU75: no saved values, so no session they were saved for
-                        }
-                    }
-                })?;
+                keep_up(store, &ws.name, &live)
             }
-            Ok(())
         }
         Phase::Building => {
             // Round 3 R3-2: the saved `build_plan` says what the dead build wrote: a loadout plan is taken back, so the

@@ -107,7 +107,7 @@ fn find_folder(paths: &Paths, cwd: &Path, target: &str, out: &mut String, err: &
             if seen.contains(sid) || !live(sid) {
                 continue;
             }
-            let pane_folder = ws.panes.iter().find(|p| p.key == *pane_key).map(|p| p.cwd.clone()).unwrap_or_else(|| ws.main_root.clone());
+            let pane_folder = ws.saved_panes().find(|p| p.key == *pane_key).map(|p| p.cwd.clone()).unwrap_or_else(|| ws.main_root.clone());
             let pf_canon = std::fs::canonicalize(&pane_folder).unwrap_or_else(|_| pane_folder.clone());
             if pf_canon.starts_with(&target_canon) {
                 seen.insert(sid.to_string());

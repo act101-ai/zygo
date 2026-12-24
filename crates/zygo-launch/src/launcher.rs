@@ -1116,6 +1116,9 @@ impl Launcher {
             match joined {
                 None => {}
                 Some(Ok(e)) => {
+                    if let Some(note) = &e.note {
+                        out.line(note);
+                    }
                     // E§7.2: a state that this launch made, whose name has a `sync` key in user config.
                     if e.created && cfg.config.mail.workspace.get(&e.ws_name).is_some_and(|w| w.sync.is_some()) {
                         out.line(&format!("zygo: mail sync of {} starts after you run zygo mail sync here one time", zygo_core::esc(&e.ws_name)));

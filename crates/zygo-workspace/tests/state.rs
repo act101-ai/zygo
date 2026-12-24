@@ -1597,3 +1597,42 @@ fn fresh_member_and_launch_preserve_learn_capture() {
     assert_eq!(rec_none.launch.learn_capture, None);
     assert!(serde_json::to_value(&rec_none.launch).unwrap().get("learn_capture").is_none());
 }
+
+#[test] // auto-tmux D12: an older file has no aside set; sets accumulate and come back once, with their own windows
+fn the_aside_layout_accumulates_and_comes_back_without_loss_or_copy() {
+    let mut ws = Workspace::new(ID);
+    let text = serde_json::to_string(&ws).unwrap();
+    assert!(!text.contains("aside"), "{text}");
+    let back: Workspace = serde_json::from_str(&text).unwrap();
+    assert!(back.aside_panes.is_empty() && back.aside_windows.is_empty());
+
+    let open = |ws: &mut Workspace, keys: &[&str]| {
+        ws.windows = vec![Window { index: 0, name: Some(keys[0].into()), ..Window::default() }];
+        ws.panes = keys.iter().map(|k| Pane { key: k.to_string(), ..Pane::default() }).collect();
+    };
+    open(&mut ws, &["kaaaaaaaa", "kbbbbbbbb"]);
+    ws.set_aside();
+    assert!(ws.panes.is_empty() && ws.windows.is_empty());
+    open(&mut ws, &["kcccccccc"]);
+    ws.set_aside();
+    // `kbbbbbbbb` again: the newer pane replaces the aside one.
+    open(&mut ws, &["kbbbbbbbb"]);
+    ws.set_aside();
+    let layout = |w: &[Window], p: &[Pane]| {
+        let name = |i| w.iter().find(|w| w.index == i).and_then(|w| w.name.clone()).unwrap();
+        p.iter().map(|p| (p.key.clone(), p.window, name(p.window))).collect::<Vec<_>>()
+    };
+    let row = |k: &str, i, n: &str| (k.to_string(), i, n.to_string());
+    assert_eq!(
+        layout(&ws.aside_windows, &ws.aside_panes),
+        [row("kaaaaaaaa", 0, "kaaaaaaaa"), row("kcccccccc", 1, "kcccccccc"), row("kbbbbbbbb", 2, "kbbbbbbbb")]
+    );
+
+    open(&mut ws, &["kdddddddd", "kcccccccc"]);
+    ws.restore_aside();
+    assert!(ws.aside_panes.is_empty() && ws.aside_windows.is_empty());
+    assert_eq!(
+        layout(&ws.windows, &ws.panes),
+        [row("kdddddddd", 0, "kdddddddd"), row("kcccccccc", 0, "kdddddddd"), row("kaaaaaaaa", 1, "kaaaaaaaa"), row("kbbbbbbbb", 2, "kbbbbbbbb")]
+    );
+}

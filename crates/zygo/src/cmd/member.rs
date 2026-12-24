@@ -64,7 +64,17 @@ pub struct HandJoin {
     /// The marker name chosen before the lock (`MemberCtx.name`); the locked write gives the record the same name
     /// (AU58; ML-7 review round 1, F4).
     pub marker: Option<String>,
+    /// The marker is the derived name of a wrapped launch (auto-tmux M4): a name that was taken meanwhile is left out,
+    /// and stops nothing.
+    pub derived: bool,
+    /// The launch resumes this listed agent session and takes its earlier name; the flag is its `name_derived`.
+    pub resume: Option<(String, bool)>,
 }
+
+use zygo_workspace::{enlist, mail};
+
+/// The pane option of an auto-wrapped window that holds the derived member name that its launcher chose.
+pub(crate) const NAME_OPTION: &str = "@zygo-name";
 
 /// The line of a `--name` outside a pane of a workspace (M§6).
 const NAME_NEEDS_PANE: &str = "zygo: --name needs a pane of a workspace; nothing started";
@@ -404,18 +414,33 @@ impl Callback {
         let live = |r: &MemberRecord| live_session(&sessions, r);
         let mut refused: Option<HandErr> = None;
         let mut previous: Option<MemberRecord> = None;
-        let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
-            previous = ws.members.get(&self.pane).cloned();
-            hand_join(ws, &self.pane, &self.launch, start, h, &live).map_err(|e| {
-                let (HandErr::Stop(line) | HandErr::NotSaved(line)) = &e;
-                let err = anyhow::anyhow!(line.clone());
-                refused = Some(e);
-                err
-            })?;
-            if let Some(r) = ws.members.get_mut(&self.pane) {
-                first_pin(r, pin);
+        let mut moved: Vec<String> = Vec::new();
+        let kind = self.launch.kind;
+        let written = mail::with_exclusive(&self.store, enlist::WAIT, |mail_held| {
+            let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
+                previous = ws.members.get(&self.pane).cloned();
+                if let Some((own, _)) = &h.resume {
+                    moved = enlist::take_from_old(ws, kind, own, &self.pane, &|r| live(r).is_some());
+                }
+                hand_join(ws, &self.pane, &self.launch, start, h, &live).map_err(|e| {
+                    let (HandErr::Stop(line) | HandErr::NotSaved(line)) = &e;
+                    let err = anyhow::anyhow!(line.clone());
+                    refused = Some(e);
+                    err
+                })?;
+                if let Some(r) = ws.members.get_mut(&self.pane) {
+                    if let Some((own, name_derived)) = &h.resume {
+                        r.agent_session = Some(own.clone());
+                        r.name_derived = *name_derived && r.name.is_some();
+                    }
+                    first_pin(r, pin);
+                }
+                Ok(())
+            });
+            if mail_held && written.as_ref().is_ok_and(Option::is_some) {
+                enlist::move_mail(&self.store, &moved, &self.pane);
             }
-            Ok(())
+            written
         });
         if written.as_ref().is_ok_and(Option::is_some) {
             *self.previous.lock().unwrap_or_else(|e| e.into_inner()) = previous;
@@ -800,12 +825,41 @@ pub(crate) fn pane_id(v: &OsStr) -> Option<&str> {
     ((1..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())).then_some(s)
 }
 
-/// The workspace pane check of W§8.4 on the answer of `display -p '#{session_name} #{@zygo-ws}'`: the session is
-/// `zygo-<name>` with a valid name, and the id is valid (AU84) and equal to `zygo_workspace`. Gives (session, id).
-pub(crate) fn workspace_of(display: &str, zygo_workspace: &OsStr) -> Option<(String, String)> {
-    let (session, id) = display.split_once(' ')?;
-    let name = session.strip_prefix("zygo-")?;
-    (valid_name(name) && valid_ws_id(id) && OsStr::new(id) == zygo_workspace).then(|| (session.to_string(), id.to_string()))
+/// The `display-message` format of [`workspace_session_of`]. `q:` writes a `|` of a name as `\|`, so no name can pass
+/// as the separator.
+pub(crate) const SESSION_FORMAT: &str = "#{q:session_name}|#{q:session_group}";
+
+/// The session name and the group name of an answer to [`SESSION_FORMAT`]: the two parts at the one `|` that no `\`
+/// escapes. `None` with no such `|` or with more than one.
+fn session_and_group(display: &str) -> Option<(&str, &str)> {
+    let bytes = display.as_bytes();
+    let (mut i, mut sep) = (0, None);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'|' if sep.replace(i).is_some() => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    sep.map(|at| (&display[..at], &display[at + 1..]))
+}
+
+/// The base session `zygo-<name>` (valid name) of an answer to [`SESSION_FORMAT`]: the group when the session is in
+/// one (a grouped view, or the base itself), else the session.
+pub(crate) fn base_session(display: &str) -> Option<&str> {
+    let (session, group) = session_and_group(display)?;
+    let base = if group.is_empty() { session } else { group };
+    base.strip_prefix("zygo-").is_some_and(valid_name).then_some(base)
+}
+
+/// The workspace pane check of W§8.4 on the answer of `display -p` [`SESSION_FORMAT`]: the base session is
+/// `zygo-<name>`, and its `@zygo-ws`, which `show_option` reads for that session only (never for a view), is a valid
+/// id (AU84) equal to `ws_id`. Gives the base session.
+pub fn workspace_session_of(display: &str, ws_id: &OsStr, show_option: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let base = base_session(display)?;
+    let id = show_option(base)?;
+    (valid_ws_id(&id) && OsStr::new(&id) == ws_id).then(|| base.to_string())
 }
 
 /// The launch's own session argument (AU94): the value of Claude Code `--resume`/`-r` or `--session-id`, or OpenCode
@@ -944,17 +998,21 @@ pub(crate) fn hand_join(
     h: &HandJoin,
     live: &dyn Fn(&MemberRecord) -> Option<String>,
 ) -> Result<(), HandErr> {
-    if let Some(n) = h.marker.as_deref()
-        && let Some(holder) = name_holder(ws, key, n)
+    let taken = h.marker.as_deref().and_then(|n| name_holder(ws, key, n).map(|holder| name_taken_line(n, &holder)));
+    if let Some(line) = &taken
+        && !h.derived
     {
-        return Err(HandErr::Stop(name_taken_line(n, &holder)));
+        return Err(HandErr::Stop(line.clone()));
     }
     // ML-8 review round 1, F1: with no `--name`, a kept record whose name under the lock is not the marker name was
     // renamed by `ws name` after the marker was read; the rename wins.
-    let renamed = h.name.is_none() && kept(ws, key, launch.kind, h.own_session.as_deref()).is_some_and(|r| r.valid_name() != h.marker.as_deref());
+    let renamed = h.name.is_none()
+        && kept(ws, key, launch.kind, h.own_session.as_deref())
+            .is_some_and(|r| r.valid_name() != h.marker.as_deref() && !(h.derived && r.valid_name().is_none()));
     join(ws, key, launch, start, h.own_session.as_deref(), live).map_err(HandErr::NotSaved)?;
     if !renamed && let Some(rec) = ws.members.get_mut(key) {
-        rec.name = h.marker.clone();
+        rec.name = h.marker.clone().filter(|_| taken.is_none());
+        rec.name_derived |= h.derived && rec.name.is_some();
     }
     Ok(())
 }
@@ -1077,8 +1135,16 @@ pub(crate) fn hand_start(
         return HandStart::V1Said;
     }
     let mux = mux::open(tmux, Some(sock));
-    let Ok(answer) = mux.display(pane, "#{session_name} #{@zygo-ws}") else { return HandStart::V1 };
-    let Some((session, _)) = workspace_of(&answer, &ws_var) else { return HandStart::V1 };
+    let Ok(answer) = mux.display(pane, SESSION_FORMAT) else { return HandStart::V1 };
+    let grouped = session_and_group(&answer).is_some_and(|(_, group)| !group.is_empty());
+    let owner = |base: &str| {
+        // A group can outlive its base, and a base of the same name made later is not in it.
+        if grouped && mux.display(&format!("={base}:"), "#{session_group}").ok().as_deref() != Some(base) {
+            return None;
+        }
+        mux.show_session_option(base, "@zygo-ws").ok().flatten()
+    };
+    let Some(session) = workspace_session_of(&answer, &ws_var, &owner) else { return HandStart::V1 };
     if launch.server.as_deref().is_some_and(args::has_user_info) {
         print_err(&format!("{AU98_LINE}\n"));
         return HandStart::V1Said;
@@ -1116,7 +1182,55 @@ pub(crate) fn hand_start(
         return HandStart::Refused(name_taken_line(n, &holder));
     }
     // M§9a: the marker name is `--name`, else the name of the record that `join` keeps.
-    let marker = name.clone().or_else(|| kept(&ws, &key, launch.kind, own.as_deref()).and_then(|r| r.valid_name().map(String::from)));
+    let resume = enlist::resume_of(launch.kind, &launch.args);
+    let keeps = kept(&ws, &key, launch.kind, resume.as_deref());
+    // A record of an earlier session on this pane that this start does not resume: the start is a new identity (D15).
+    // A record that no start wrote (of `zygo up` or [`snapshot::new_identity_key`]) is the pane's own.
+    let earlier = ws.members.get(&key).filter(|r| {
+        keeps.is_none() && (r.pending.is_some() || r.zygo_session.is_some() || r.agent_session.is_some() || r.first_started_at.is_some())
+    });
+    let mut marker = name.clone().or_else(|| keeps.and_then(|r| r.valid_name().map(String::from)));
+    let (mut derived, mut back, mut renew) = (false, None, earlier.is_some_and(|r| r.name_derived));
+    // Else the earlier name of a resumed session.
+    if marker.is_none()
+        && let Some(own) = &resume
+        && let Some(r) = enlist::resumed(&ws, launch.kind, own)
+    {
+        if r.held {
+            print_err(&format!("{}\n", enlist::name_gone_line(&r.name)));
+            renew = true;
+        } else {
+            (marker, derived, back) = (Some(r.name), true, Some((own.clone(), r.name_derived)));
+        }
+    }
+    // Else the pane's own name, which the user chose.
+    if marker.is_none() {
+        let pane_name = ws.members.get(&key).filter(|r| !r.name_derived).and_then(|r| r.valid_name());
+        marker = pane_name.filter(|n| name_holder(&ws, &key, n).is_none()).map(String::from);
+    }
+    // Else the name that the launcher of a wrapped window chose. A name that a record or a listed session has was
+    // chosen for an earlier session of this pane, so this one gets a new name.
+    if marker.is_none() {
+        let chosen = mux.show_pane_option(pane, NAME_OPTION).ok().flatten().filter(|n| valid_member_name(n));
+        let used = |n: &str| ws.members.values().any(|r| r.valid_name() == Some(n)) || ws.identities.iter().any(|i| i.name == n);
+        renew |= chosen.as_deref().is_some_and(used);
+        marker = chosen.filter(|n| !used(n));
+        if marker.is_none() && renew {
+            let _ = store.update_existing(WRAPPER_WAIT, &mut |ws| {
+                marker = enlist::next_name(ws, &enlist::name_candidates(&ws.name, id));
+                Ok(())
+            });
+        }
+        derived = marker.is_some();
+    }
+    let key = match earlier.map(|_| snapshot::new_identity_key(&store, &mux, pane, &key, launch.kind, marker.as_deref())) {
+        None => key,
+        Some(Ok(k)) => k,
+        Some(Err(e)) => {
+            not_saved(&zygo_core::esc(&e.to_string()));
+            return HandStart::V1Said;
+        }
+    };
     // R§7.4: a hand resume of a kept record uses its pin.
     launch.definition = kept_pin(&ws, &key, launch.kind, own.as_deref());
     HandStart::Member(Box::new(MemberCtx {
@@ -1124,7 +1238,7 @@ pub(crate) fn hand_start(
         pane: key,
         store,
         launch,
-        hand: Some(HandJoin { own_session: own, name, marker: marker.clone() }),
+        hand: Some(HandJoin { own_session: own, name, marker: marker.clone(), derived, resume: back }),
         name: marker,
     }))
 }
@@ -1261,6 +1375,22 @@ fn is_hand_resume(kind: Agent, args: &[String]) -> bool {
     args::occurrences(kind, args).into_iter().any(|o| names.contains(&o.name) && o.name != "--session-id" && o.values.len() == 1)
 }
 
+/// The outcome of the launch of [`launch_hand`] in this process.
+static LAUNCHED: Mutex<Option<LaunchOutcome>> = Mutex::new(None);
+
+/// The outcome of the launch that a verb of this process ran; `None` when it ran none. `ws wrap` reads it, because a
+/// verb gives only the exit code.
+pub(crate) fn take_launch_outcome() -> Option<LaunchOutcome> {
+    LAUNCHED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// The exit code of `o`, which [`take_launch_outcome`] gives afterwards.
+fn record_launch(o: LaunchOutcome) -> i32 {
+    let code = o.code;
+    *LAUNCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);
+    code
+}
+
 /// `zygo claude` and `zygo opencode` (W§8.4): the hand-start checks, then a v1 launch, the member wrapper, or the
 /// refusal (exit 1). `adapter` makes the adapter for a zygo binary path: a member gets the path by the rule of `ws run`
 /// ([`zygo_binary`], M3 A1); a v1 launch gets `current_exe()` as before. The update check of these verbs runs before
@@ -1306,7 +1436,7 @@ pub(crate) fn launch_hand(
                     }
                 }
             }
-            launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
+            record_launch(launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts))
         }
         HandStart::Member(m) => {
             if let Some(hand) = &m.hand
@@ -1335,7 +1465,7 @@ pub(crate) fn launch_hand(
             }
             opts.definition = m.launch.definition.clone();
             let zygo = zygo_binary(&std::env::current_exe().and_then(std::fs::canonicalize));
-            run_wrapped(adapter(zygo).as_ref(), opts, &m).code
+            record_launch(run_wrapped(adapter(zygo).as_ref(), opts, &m))
         }
         HandStart::Refused(line) => {
             print_err(&format!("{line}\n"));
@@ -1379,6 +1509,26 @@ mod tests {
         o.args = args.iter().map(|s| s.to_string()).collect();
         direct_session(a.as_ref(), &mut o);
         (o, a)
+    }
+
+    #[test]
+    fn workspace_session_of_needs_a_zygo_session_and_the_same_id() {
+        let id = "0123456789abcdef";
+        let w = |out: &str, owner: &str, env: &str| workspace_session_of(out, std::ffi::OsStr::new(env), &|_| Some(owner.to_string()));
+        assert_eq!(w("zygo-app|", id, id), Some("zygo-app".into()));
+        assert_eq!(w("zygo-my-app-2|", id, id), Some("zygo-my-app-2".into()));
+        for (out, owner, env) in [
+            ("zygo-app|", "", id),
+            ("plain|", id, id),
+            ("zygo-App|", id, id),
+            ("zygo-|", id, id),
+            ("zygo-app|", id, "fedcba9876543210"),
+            ("zygo-app|", "0123456789ABCDEF", "0123456789ABCDEF"),
+            ("zygo-app x|", id, id),
+            ("zygo-app|", id, ""),
+        ] {
+            assert_eq!(w(out, owner, env), None, "{out:?} {owner:?} {env:?}");
+        }
     }
 
     #[test]
@@ -1710,7 +1860,7 @@ mod tests {
     #[test]
     fn pane_line_is_none_for_a_hand_start() {
         // WS§13 item 4: a hand-started member has no step 8 (W§8.2)
-        let hand = HandJoin { own_session: None, name: None, marker: None };
+        let hand = HandJoin { own_session: None, name: None, marker: None, derived: false, resume: None };
         let k = "claude-code".parse::<Agent>().unwrap();
         assert!(pane_line(k, None, Exit::Ended, "app", "zygo-app").is_some());
         for exit in [Exit::Ended, Exit::Resumable { failed_fast: false }, Exit::Resumable { failed_fast: true }, Exit::NotStarted] {
@@ -1799,26 +1949,6 @@ mod tests {
     }
 
     #[test]
-    fn workspace_of_needs_a_zygo_session_and_the_same_id() {
-        let id = "0123456789abcdef";
-        let w = |out: &str, env: &str| workspace_of(out, std::ffi::OsStr::new(env));
-        assert_eq!(w("zygo-app 0123456789abcdef", id), Some(("zygo-app".into(), id.into())));
-        assert_eq!(w("zygo-my-app-2 0123456789abcdef", id), Some(("zygo-my-app-2".into(), id.into())));
-        for (out, env) in [
-            ("zygo-app ", id),
-            ("plain 0123456789abcdef", id),
-            ("zygo-App 0123456789abcdef", id),
-            ("zygo- 0123456789abcdef", id),
-            ("zygo-app 0123456789abcdef", "fedcba9876543210"),
-            ("zygo-app 0123456789ABCDEF", "0123456789ABCDEF"),
-            ("zygo-app 0123456789abcdef x", id),
-            ("zygo-app 0123456789abcdef", ""),
-        ] {
-            assert_eq!(w(out, env), None, "{out:?} {env:?}");
-        }
-    }
-
-    #[test]
     fn own_session_reads_the_session_argument_by_au30() {
         let s = |kind, a: &[&str]| own_session(kind, &a.iter().map(|x| x.to_string()).collect::<Vec<_>>());
         assert_eq!(s("claude-code".parse::<Agent>().unwrap(), &["--resume", "abc"]), Some("abc".into())); // the printed command, unquoted by the shell
@@ -1884,8 +2014,13 @@ mod tests {
         let k = "kaaaaaaaa";
         let none = |_: &MemberRecord| None;
         let l = Launch::new("claude-code".parse::<Agent>().unwrap());
-        let h =
-            |name: Option<&str>, marker: Option<&str>| HandJoin { own_session: None, name: name.map(String::from), marker: marker.map(String::from) };
+        let h = |name: Option<&str>, marker: Option<&str>| HandJoin {
+            own_session: None,
+            name: name.map(String::from),
+            marker: marker.map(String::from),
+            derived: false,
+            resume: None,
+        };
         // `kept` is none: `join` makes a new record, which gets the marker name.
         let mut w = ws_with(&[]);
         hand_join(&mut w, k, &l, &start(), &h(None, Some("elena")), &none).unwrap();
@@ -1917,6 +2052,8 @@ mod tests {
             own_session: Some("abc".into()),
             name: name.map(String::from),
             marker: Some(name.unwrap_or("old").into()),
+            derived: false,
+            resume: None,
         };
         let mut w = ws_with(&[(k, kept_rec.clone())]);
         hand_join(&mut w, k, &l, &start(), &h(None), &none).unwrap();

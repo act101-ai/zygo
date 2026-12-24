@@ -12,6 +12,7 @@ use zygo_proxy::client::ClientError;
 
 pub mod attach;
 pub mod auth;
+pub mod auto_tmux;
 pub mod client;
 pub mod compact;
 pub mod compact_tool;

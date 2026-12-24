@@ -33,7 +33,7 @@ use crate::mux::{
     NewSession, NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
 };
 use crate::pool;
-use crate::repair::{check_saved_socket, repair, repair_failure};
+use crate::repair::{check_saved_socket, gone_views_line, kill_owned_views, owned_views, repair, repair_failure};
 use crate::snapshot;
 use crate::state::{
     list_all, read_state_capped, BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Phase, StateBytes, StateError, Store, Window, Workspace,
@@ -1204,7 +1204,7 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
 #[doc(hidden)]
 pub fn taken_keys(ws: Option<&Workspace>, reset: bool) -> BTreeSet<String> {
     match ws {
-        Some(w) if !reset => w.members.keys().chain(w.panes.iter().map(|p| &p.key)).cloned().collect(),
+        Some(w) if !reset => w.members.keys().chain(w.saved_panes().map(|p| &p.key)).cloned().collect(),
         Some(w) => w.members.iter().filter(|(_, m)| m.direct).map(|(k, _)| k.clone()).collect(),
         None => BTreeSet::new(),
     }
@@ -1721,6 +1721,11 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                     say(err, &format!("zygo: final snapshot not saved: {e:#}"));
                 }
             }
+            if let Some(cur) = read()?
+                && !cur.aside_panes.is_empty()
+            {
+                add_aside(opts, &target, &store, &cur, &session, err)?;
+            }
             drop(op);
             return Ok(if attach { attach_step(&mux6, &name, &socket, opts.tmux_env.as_deref(), quiet, out, err) } else { 0 });
         }
@@ -1728,20 +1733,24 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             if let Some(cur) = &ws
                 && let Some(key) = store.live_launcher(cur)
             {
-                return Err(fail(format!("zygo: {}", unreachable(&name, &key, mux6.socket()))));
+                let held = !owned_views(&mux6, &session, &id).map_err(tmux_err)?.is_empty();
+                let line = if held { gone_views_line(&name, &session) } else { unreachable(&name, &key, mux6.socket()) };
+                return Err(fail(format!("zygo: {line}")));
             }
         }
         SessionAnswer::Error { message } => return Err(fail(format!("zygo: tmux: {message}"))),
     }
     // Step 7.
     let mut report = Report::default();
-    let use_loadout = opts.reset || ws.as_ref().is_none_or(|w| w.panes.is_empty());
+    let use_loadout = opts.reset || ws.as_ref().is_none_or(|w| w.saved_panes().next().is_none());
     let plan = match &ws {
         Some(cur) if !use_loadout => {
             if opts.loadout.is_some() {
                 say(err, LOADOUT_IGNORED);
             }
-            restore_plan(&store, cur, &mut report)
+            let mut all = cur.clone();
+            all.restore_aside();
+            restore_plan(&store, &all, &mut report)
         }
         _ => loadout_plan(opts, &target, ws.as_ref(), repo_read, &mut report, err)?,
     };
@@ -1754,7 +1763,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         let names: Vec<String> = if plan.from_loadout {
             plan.fresh.values().filter_map(|m| m.valid_name().map(String::from)).collect()
         } else {
-            cur.panes.iter().filter_map(|p| p.valid_name().map(String::from)).collect()
+            cur.saved_panes().filter_map(|p| p.valid_name().map(String::from)).collect()
         };
         if let Some(line) = direct_name_clash(&store, cur, &names) {
             return Err(fail(line));
@@ -1799,7 +1808,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     let written = store
         .update(LOCK_WAIT, &mut |cur| {
             let names: Vec<String> =
-                if plan.from_loadout { planned_names.clone() } else { cur.panes.iter().filter_map(|p| p.valid_name().map(String::from)).collect() };
+                if plan.from_loadout { planned_names.clone() } else { cur.saved_panes().filter_map(|p| p.valid_name().map(String::from)).collect() };
             if let Some(line) = direct_name_clash(&store, cur, &names) {
                 clash_line = Some(line);
                 return Ok(());
@@ -1826,6 +1835,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                 if opts.reset {
                     // A member with no pane is not part of the layout: its session runs outside tmux and stays a member.
                     cur.members.retain(|_, m| m.direct);
+                    cur.aside_windows.clear();
+                    cur.aside_panes.clear();
                 }
                 cur.windows = plan
                     .windows
@@ -1856,28 +1867,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                     cur.members.insert(k.clone(), m.clone());
                 }
             } else {
-                for p in cur.panes.iter_mut() {
-                    if let Some(k) = plan.kinds.get(&p.key) {
-                        p.kind = *k;
-                        // M§6: a pane restored as a shell (its record not resumed, or forgotten below) has no name.
-                        if *k == PaneKind::Shell {
-                            p.name = None;
-                        }
-                    }
-                }
-                for k in &plan.resumed {
-                    if let Some(m) = cur.members.get_mut(k) {
-                        m.note_pending = true;
-                    }
-                }
-                for k in &plan.forget {
-                    // The record as it is under `lock`: one that got an id or a pending start since the read stays.
-                    if cur.members.get(k).is_some_and(|m| !has_session_id(m) && m.pending.is_none())
-                        && let Some(m) = cur.members.remove(k)
-                    {
-                        forgotten.insert(k.clone(), m);
-                    }
-                }
+                cur.restore_aside();
+                apply_restore(cur, &plan, &mut forgotten);
             }
             if let Some(s) = &slice {
                 cur.tmux_socket = Some(s.socket.clone());
@@ -1975,6 +1966,10 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     // Round 3 R3-1: a failed `new-session` can still leave a session. Ours (`@zygo-ws` is the id): `phase` stays
     // `building` and the next `up` repairs it (AU67). None: the undo. Another owner's or none: AU63 and the undo. An
     // answer that tells neither keeps `building`; the next `up` asks again.
+    // The views that a gone session left go first; no agent is live here (step 6).
+    if let Err(e) = kill_owned_views(&mux6, &session, &id) {
+        return Err(undo(err, 1, format!("zygo: tmux: {e}")));
+    }
     let first_index = match mux9.new_session(&spec) {
         Ok(i) => i,
         Err(e) => {
@@ -2053,14 +2048,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         } else {
             b.add_window(w).map_err(tmux_err)?
         };
-        let mut wids = vec![Some(first_id)];
-        for p in &w.panes[1..] {
-            let made = b.split(index, p).map_err(tmux_err)?;
-            if made.is_none() {
-                not_built.push(p.key.clone());
-            }
-            wids.push(made);
-        }
+        let wids = fill_window(&b, index, first_id, w, &mut not_built).map_err(tmux_err)?;
         real.push(index);
         ids.push(wids);
     }
@@ -2092,14 +2080,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     }
     // Step 12: active panes and zoom per window, then the active window.
     for (w, wids) in plan.windows.iter().zip(&ids) {
-        let built: Vec<&String> = wids.iter().flatten().collect();
-        let active = w.panes.iter().zip(wids).find_map(|(p, id)| id.as_ref().filter(|_| p.active)).or(built.first().copied());
-        if let Some(a) = active {
-            mux.select_pane(a).map_err(tmux_err)?;
-            if w.zoomed && built.len() > 1 {
-                mux.zoom(a).map_err(tmux_err)?;
-            }
-        }
+        focus(&mux, w, wids).map_err(tmux_err)?;
     }
     let active_w = plan.windows.iter().position(|w| w.active).unwrap_or(0);
     mux.select_window(&session, real[active_w]).map_err(tmux_err)?;
@@ -2182,6 +2163,140 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     Ok(if attach { attach_step(&mux, &name, &socket, opts.tmux_env.as_deref(), quiet, out, err) } else { 0 })
 }
 
+/// The changes of a restore plan to the panes and members of `cur` (W§8.1 step 8). Each record that it deletes goes
+/// into `forgotten`.
+fn apply_restore(cur: &mut Workspace, plan: &Plan, forgotten: &mut BTreeMap<String, MemberRecord>) {
+    for p in cur.panes.iter_mut() {
+        if let Some(k) = plan.kinds.get(&p.key) {
+            p.kind = *k;
+            // M§6: a pane restored as a shell (its record not resumed, or forgotten below) has no name.
+            if *k == PaneKind::Shell {
+                p.name = None;
+            }
+        }
+    }
+    for k in &plan.resumed {
+        if let Some(m) = cur.members.get_mut(k) {
+            m.note_pending = true;
+        }
+    }
+    for k in &plan.forget {
+        // The record as it is under `lock`: one that got an id or a pending start since the read stays.
+        if cur.members.get(k).is_some_and(|m| !has_session_id(m) && m.pending.is_none())
+            && let Some(m) = cur.members.remove(k)
+        {
+            forgotten.insert(k.clone(), m);
+        }
+    }
+}
+
+/// The splits, the layout and the active pane of a new window whose first pane is `first`. The result has the id of
+/// each pane of `w`; a pane that did not fit has none, and its key goes into `not_built`.
+fn fill_window(b: &Builder<'_>, index: u32, first: String, w: &BuildWindow, not_built: &mut Vec<String>) -> Result<Vec<Option<String>>, MuxError> {
+    let mut ids = vec![Some(first)];
+    for p in &w.panes[1..] {
+        let made = b.split(index, p)?;
+        if made.is_none() {
+            not_built.push(p.key.clone());
+        }
+        ids.push(made);
+    }
+    Ok(ids)
+}
+
+/// Selects the active pane of a built window and zooms it when it was zoomed (W§8.1 step 12).
+fn focus(mux: &dyn Multiplexer, w: &BuildWindow, ids: &[Option<String>]) -> Result<(), MuxError> {
+    let built: Vec<&String> = ids.iter().flatten().collect();
+    let active = w.panes.iter().zip(ids).find_map(|(p, id)| id.as_ref().filter(|_| p.active)).or(built.first().copied());
+    if let Some(a) = active {
+        mux.select_pane(a)?;
+        if w.zoomed && built.len() > 1 {
+            mux.zoom(a)?;
+        }
+    }
+    Ok(())
+}
+
+/// Auto-tmux D12: `up` on a session that runs adds the windows that a wrapped launch set aside, as new windows of the
+/// session, and they leave the aside set. A stop in the middle leaves `building`, which the next `up` repairs (AU67).
+fn add_aside(opts: &UpOpts, target: &Target, store: &Store, ws: &Workspace, session: &str, err: &mut dyn Write) -> Result<(), Exit> {
+    let (id, name) = (target.id.as_str(), target.name.as_str());
+    let mux = mux::open(opts.tmux.clone(), ws.tmux_socket.clone());
+    // The layout as it is now, so the write below keeps each open pane.
+    if let Err(e) = snapshot::run(&opts.paths, &mux, id, None, true, snapshot::OP_WAIT) {
+        say(err, &format!("zygo: snapshot not saved: {e:#}"));
+    }
+    let open: BTreeSet<String> =
+        mux.list_panes(session).map_err(tmux_err)?.iter().filter_map(|l| parse_pane_line(l).ok()).map(|(_, p)| p.key).collect();
+    let mut view = store.read().map_err(|e| fail(format!("zygo: {e}")))?.unwrap_or_else(|| ws.clone());
+    view.windows = std::mem::take(&mut view.aside_windows);
+    view.panes = std::mem::take(&mut view.aside_panes);
+    view.panes.retain(|p| !open.contains(&p.key));
+    if view.panes.is_empty() {
+        return Ok(());
+    }
+    let mut report = Report::default();
+    let plan = restore_plan(store, &view, &mut report);
+    check_plan(&plan)?;
+    let names: Vec<String> = view.panes.iter().filter_map(|p| p.valid_name().map(String::from)).collect();
+    if let Some(line) = direct_name_clash(store, &view, &names) {
+        return Err(fail(line));
+    }
+    check_separators(&opts.zygo, id, &target.main_root, &plan, false)?;
+    let mut forgotten = BTreeMap::new();
+    store
+        .update(LOCK_WAIT, &mut |cur| {
+            cur.phase = Phase::Building;
+            cur.phase_since = now_secs();
+            cur.build_plan = Some(BuildPlan::Restore);
+            cur.fresh_members.clear();
+            cur.restore_aside();
+            apply_restore(cur, &plan, &mut forgotten);
+            cur.snapshot_seq += 1;
+            Ok(())
+        })
+        .map_err(|e| fail(format!("zygo: {e}")))?;
+    let b = Builder { mux: &mux, session, zygo: &opts.zygo, id, main_root: &target.main_root, dir: store.dir(), hold: true };
+    let (mut real, mut built, mut not_built) = (Vec::new(), Vec::new(), Vec::new());
+    for w in &plan.windows {
+        let (index, first) = b.add_window(w).map_err(tmux_err)?;
+        built.push(fill_window(&b, index, first, w, &mut not_built).map_err(tmux_err)?);
+        real.push(index);
+    }
+    for (w, (&index, ids)) in plan.windows.iter().zip(real.iter().zip(&built)) {
+        b.layout(index, w.layout.as_deref(), err).map_err(tmux_err)?;
+        focus(&mux, w, ids).map_err(tmux_err)?;
+    }
+    let mut au96 = Vec::new();
+    if !not_built.is_empty() {
+        let last = store
+            .update(LOCK_WAIT, &mut |c| {
+                c.panes.retain(|p| !not_built.contains(&p.key));
+                c.snapshot_seq += 1;
+                Ok(())
+            })
+            .map_err(|e| fail(format!("zygo: {e}")))?;
+        au96.extend(not_built.iter().map(|k| not_built_line(k, last.members.get(k))));
+    }
+    b.release(&real, name, err);
+    let exited = b.dead_lines(mux.socket().unwrap_or(Path::new("")), name, err);
+    let done = store
+        .update(LOCK_WAIT, &mut |c| {
+            c.phase = Phase::Up;
+            c.phase_since = now_secs();
+            c.build_plan = None;
+            Ok(())
+        })
+        .map_err(|e| fail(format!("zygo: {e}")))?;
+    if let Err(e) = snapshot::run(&opts.paths, &mux::open(opts.tmux.clone(), done.tmux_socket), id, None, false, snapshot::OP_WAIT) {
+        say(err, &format!("zygo: final snapshot not saved: {e:#}"));
+    }
+    for line in report.au70.iter().chain(&report.au30).chain(&report.no_id).chain(&au96).chain(&exited) {
+        say(err, line);
+    }
+    Ok(())
+}
+
 /// `zygo up` for one workspace on `out` and `err`, with the git program `git`.
 pub fn run(opts: &UpOpts, git: &OsStr, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     match preflight_with(&opts.paths, &opts.tmux, opts.name.as_deref(), &opts.cwd, git) {
@@ -2257,6 +2372,8 @@ pub fn run_all(opts: &UpOpts, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         };
         match session_check(opts, &ws, err) {
             Found::Chosen => {}
+            // D12: a session that runs still has windows to add.
+            Found::Running if !ws.aside_panes.is_empty() => {}
             Found::Running => continue,
             Found::Skip(reason) => {
                 skip(err, &reason);
@@ -2415,7 +2532,11 @@ fn attach_to(
         SessionAnswer::Exists => {}
         SessionAnswer::Gone => {
             match Store::open(paths, &t.id).live_launcher(&ws) {
-                Some(key) => say(err, &format!("zygo: {}", unreachable(&t.name, &key, Some(&socket)))),
+                Some(key) => match owned_views(&mux, &ws.tmux_session, &t.id) {
+                    Ok(views) if views.is_empty() => say(err, &format!("zygo: {}", unreachable(&t.name, &key, Some(&socket)))),
+                    Ok(_) => say(err, &format!("zygo: {}", gone_views_line(&t.name, &ws.tmux_session))),
+                    Err(e) => say(err, &format!("zygo: tmux: {e}")),
+                },
                 None => say(err, &down),
             }
             return 1;
