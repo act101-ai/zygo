@@ -5,27 +5,31 @@ use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use clap::FromArgMatches;
 
 use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{ResumeNote, SubagentRef};
+use zygo_core::Agent;
 use zygo_hooks::mail_sync::{self as outbox, SyncPaths};
 use zygo_hooks::workspace::snapshot_child;
 use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::gate::launch_gate;
-use zygo_launch::launcher::AgentSession;
+use zygo_launch::launcher::{AgentSession, LaunchOutcome};
 use zygo_launch::{LaunchOpts, ResumeCtx, Resumed};
 use zygo_workspace::admin;
 use zygo_workspace::identity::{valid_pane_key, valid_ws_id};
-use zygo_workspace::mux;
+use zygo_workspace::mux::{self, Multiplexer};
 use zygo_workspace::snapshot::{self, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_WAIT};
-use zygo_workspace::state::{CompactOverride, MemberRecord, Store, Workspace};
+use zygo_workspace::state::{CompactOverride, MemberRecord, Phase, StateError, Store, Workspace};
+use zygo_workspace::up;
 
-use super::client::shim_for;
+use super::client::{agy, claude_code, opencode, shim_for};
 use super::member::{self, MemberCtx};
-use super::{cwd_or_exit, op5_exit, print_err, tmux_program};
+use super::{cwd_or_exit, op5_exit, print_err, tmux_program, Cmd};
 
 #[derive(clap::Args)]
 pub struct WsArgs {
@@ -54,6 +58,14 @@ pub enum WsCmd {
         pane: String,
         #[arg(long)]
         shell: bool,
+    },
+    /// Internal: the pane of an auto-wrapped tmux window: one agent launch, then the window closes or a shell starts
+    #[command(hide = true)]
+    Wrap {
+        #[arg(long = "ws-id")]
+        ws_id: Option<String>,
+        #[arg(last = true)]
+        argv: Vec<String>,
     },
     /// Delete a workspace that is not up: its state, its results and its mail sync worktree
     Forget {
@@ -136,6 +148,7 @@ pub fn dispatch(args: WsArgs) -> i32 {
             0
         }
         WsCmd::Run { ws_id, pane, shell } => run_cmd(&paths, &ws_id, &pane, shell),
+        WsCmd::Wrap { ws_id, argv } => wrap_cmd(&paths, ws_id.as_deref(), &argv),
     }
 }
 
@@ -356,18 +369,18 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
         Ok(Some(ws)) => ws,
         Ok(None) => {
             print_err(&format!("zygo: no workspace with id {ws_id}\n"));
-            return exec_shell(env, ws_id, &here());
+            return exec_shell(env, Some(ws_id), &here());
         }
         Err(e) => {
             print_err(&format!("zygo: {}\n", zygo_core::esc(&e.to_string())));
-            return exec_shell(env, ws_id, &here());
+            return exec_shell(env, Some(ws_id), &here());
         }
     };
     let main_root = ws.main_root.clone();
     let Some(entry) = ws.panes.iter().find(|p| p.key == pane) else {
         print_err(&format!("zygo: pane {pane} is not in the workspace layout\n"));
         let _ = std::env::set_current_dir(&main_root);
-        return exec_shell(env, ws_id, &main_root);
+        return exec_shell(env, Some(ws_id), &main_root);
     };
     let cwd = entry.cwd.clone();
     let rec = ws.members.get(pane).cloned();
@@ -391,27 +404,172 @@ fn run_cmd(paths: &Paths, ws_id: &str, pane: &str, shell: bool) -> i32 {
             }
             None => print_err(&format!("zygo: {} is gone\n", shown(&cwd))),
         }
-        return exec_shell(env, ws_id, &main_root);
+        return exec_shell(env, Some(ws_id), &main_root);
     }
     if shell {
-        return exec_shell(env, ws_id, &cwd);
+        return exec_shell(env, Some(ws_id), &cwd);
     }
     let Some(rec) = rec else {
         print_err(&format!("zygo: pane {pane} has no member record; started a shell\n"));
-        return exec_shell(env, ws_id, &cwd);
+        return exec_shell(env, Some(ws_id), &cwd);
     };
     // K§6.2.7, K§6.8 flow 1: the release gate of the record that this `ws run` launches (the read of step 1, after step
     // 1a), before step 2: the launch options, the program folder of a resume and every write. A refusal takes the `ws
     // run` failure path: the K§6.2.7 line, the step 7 line (exit 2), then the shell of step 8.
     if let Err(line) = launch_gate(rec.launch.kind.spec(), &Env(env.clone())) {
         print_err(&refused_text(&rec, &line));
-        return exec_shell(env, ws_id, &cwd);
+        return exec_shell(env, Some(ws_id), &cwd);
     }
     // WS§6.1, W§8.2 step 8: the pane line, after the exit lines of step 7 and directly before the shell.
     if let Some(line) = launch_member(paths, store, ws_id, pane, &rec, &env, &cwd, &zygo, &ws) {
         print_err(&format!("{line}\n"));
     }
-    exec_shell(env, ws_id, &cwd)
+    exec_shell(env, Some(ws_id), &cwd)
+}
+
+/// The pane option of an auto-wrapped window whose agent ended cleanly: the pane closes and holds no workspace up.
+const CLOSING_OPTION: &str = "@zygo-closing";
+
+/// A clean exit (auto-tmux design §4.4): the agent ran and ended with code 0, no signal ended it, and the launcher got
+/// no hangup or term signal.
+pub fn is_clean_exit(outcome: &LaunchOutcome) -> bool {
+    outcome.spawned && outcome.code == 0 && !outcome.received && outcome.signal.is_none()
+}
+
+/// `zygo ws wrap [--ws-id <id>] -- <verb> [args...]` (auto-tmux design §4.4, §4.5): runs `zygo <verb> [args...]` in
+/// this process. After a clean exit the process ends, so the tmux window closes. After each other end it becomes
+/// `$SHELL` in the caller's folder, so the lines of the launch stay on the screen. `ws_id` is the workspace of the
+/// launch and of the shell; a launch outside a repository has none.
+fn wrap_cmd(paths: &Paths, ws_id: Option<&str>, argv: &[String]) -> i32 {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let shell = |ws_id: Option<&str>| exec_shell(zygo_workspace::env::cleaned(std::env::vars_os().collect()), ws_id, &cwd);
+    let valid = ws_id.filter(|id| valid_ws_id(id));
+    // SAFETY: `ws` runs before any thread starts, so no other thread reads the environment.
+    unsafe {
+        match valid {
+            Some(id) => std::env::set_var("ZYGO_WORKSPACE", id),
+            None => std::env::remove_var("ZYGO_WORKSPACE"),
+        }
+    }
+    if let Some(bad) = ws_id.filter(|_| valid.is_none()) {
+        print_err(&format!("zygo: invalid workspace id {}\n", zygo_core::esc(bad)));
+        return shell(None);
+    }
+    match inner_launch(argv) {
+        Some(o) if is_clean_exit(&o) => {
+            close_window(paths, valid);
+            0
+        }
+        _ => shell(valid),
+    }
+}
+
+/// `zygo <argv>` for a client verb, with the steps that `cmd::run` takes for it. `None` when no agent launch ran: the
+/// arguments, the gate, the update check or a check of the verb ended it, after its own lines.
+fn inner_launch(argv: &[String]) -> Option<LaunchOutcome> {
+    let verb = argv.first().map_or("", String::as_str);
+    if !Agent::ALL.iter().any(|a| a.spec().verb == verb) {
+        print_err(&format!("zygo: ws wrap runs claude, agy or opencode, not {}\n", zygo_core::esc(verb)));
+        return None;
+    }
+    let words = std::iter::once("zygo").chain(argv.iter().map(String::as_str));
+    let command = match super::cli_command().try_get_matches_from(words).and_then(|m| super::Cli::from_arg_matches(&m)) {
+        Ok(cli) => cli.command,
+        Err(e) => {
+            let _ = e.print();
+            return None;
+        }
+    };
+    if super::verb_gate(&command).is_some() {
+        return None;
+    }
+    super::command_sweeps();
+    super::migrate_state();
+    match &command {
+        Cmd::Claude(l) if super::start_check(claude_code::this_client().spec(), &l.rest).is_none() => claude_code::run(l),
+        Cmd::Opencode(a) if super::start_check(opencode::this_client().spec(), &a.rest).is_none() => opencode::run(a),
+        Cmd::Agy(a) if super::start_check(agy::this_client().spec(), &a.rest).is_none() => agy::run(a),
+        _ => return None,
+    };
+    member::take_launch_outcome()
+}
+
+/// The end of an auto-wrapped pane after a clean exit: the workspace goes `down` when this was its last pane, the
+/// window closes with this process whatever `remain-on-exit` says, and each grouped view that shows the window ends, so
+/// its terminal returns to its shell instead of another window. Outside tmux there is nothing to do.
+fn close_window(paths: &Paths, ws_id: Option<&str>) {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    let (Some(tmux_env), Some(pane_var)) = (var("TMUX"), var("TMUX_PANE")) else { return };
+    let Some(pane) = member::pane_id(&pane_var) else { return };
+    let tmux = tmux_program();
+    let Some(sock) = up::server(&tmux, None, Some(&tmux_env)).socket().map(Path::to_path_buf) else { return };
+    // AU54, AU62: the socket of `$TMUX` before its first use.
+    if mux::check_path(&sock).is_err() || up::socket_is_private(&sock, false).is_err() {
+        return;
+    }
+    let mux = mux::open(tmux, Some(sock.clone()));
+    if let Some(id) = ws_id {
+        down_when_last(&Store::open(paths, id), &mux, &sock, id, pane);
+    }
+    if let Err(e) = mux.set_window_option(pane, "remain-on-exit", "off") {
+        print_err(&format!("zygo: tmux: {}\n", zygo_core::esc(&e.to_string())));
+    }
+    close_views(&mux, pane);
+}
+
+/// Sets the workspace `down` when it is `up` and no other pane is left in its session. The pane is marked as closing
+/// before the panes are listed, so of two panes that close at one time the later one sees the mark of the other. The
+/// list is read under the state lock.
+fn down_when_last(store: &Store, mux: &dyn Multiplexer, sock: &Path, id: &str, pane: &str) {
+    if mux.set_pane_option(pane, CLOSING_OPTION, "1").is_err() {
+        return;
+    }
+    let result = store.update_existing(OP_WAIT, &mut |ws| {
+        let stays = ws.phase != Phase::Up
+            || ws.tmux_socket.as_deref() != Some(sock)
+            || mux.show_session_option(&ws.tmux_session, "@zygo-ws")?.as_deref() != Some(id);
+        anyhow::ensure!(!stays, "unchanged");
+        let mut own = false;
+        for line in mux.list_panes(&ws.tmux_session)? {
+            let other = mux::parse_pane_line(&line)?.1.id;
+            if other == pane {
+                own = true;
+                continue;
+            }
+            // A pane that is gone since the list holds nothing up.
+            match mux.show_pane_option(&other, CLOSING_OPTION) {
+                Ok(Some(_)) => {}
+                Err(e) if e.is_gone() => {}
+                Ok(None) => anyhow::bail!("unchanged"),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        anyhow::ensure!(own, "unchanged");
+        ws.phase = Phase::Down;
+        ws.phase_since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        Ok(())
+    });
+    match result {
+        Ok(_) | Err(StateError::Refused(_)) => {}
+        Err(e) => print_err(&format!("zygo: could not set the workspace down: {}\n", zygo_core::esc(&e.to_string()))),
+    }
+}
+
+/// Ends each grouped view (`zygo-view-*`) of the session of `pane` whose current window is the window of `pane`, when
+/// that window has no other pane.
+fn close_views(mux: &dyn Multiplexer, pane: &str) {
+    let show = |target: &str, format: &str| mux.display(target, format).ok();
+    if show(pane, "#{window_panes}").as_deref() != Some("1") {
+        return;
+    }
+    let (Some(window), Some(answer)) = (show(pane, "#{window_id}"), show(pane, member::SESSION_FORMAT)) else { return };
+    let Some(base) = member::base_session(&answer) else { return };
+    for view in mux.group_views(base).unwrap_or_default() {
+        if view.starts_with("zygo-view-") && show(&format!("={view}:"), "#{window_id}").as_deref() == Some(window.as_str()) {
+            // A view that is gone needs no kill; a failed kill leaves its terminal on another window.
+            let _ = mux.kill_session(&view);
+        }
+    }
 }
 
 /// K§6.2.7, W§8.2 step 1a: true when the member record of `pane` in `store` is a client that fails the release gate
@@ -541,10 +699,10 @@ fn program_folder_on_path(_env: &mut Env, _paths: &Paths, _ws_id: &str, _pane: &
 }
 
 /// W§8.2 step 8: the default handling of SIGHUP, SIGTERM, SIGINT and SIGQUIT (AU88, D13), then `exec` of `$SHELL`
-/// from `env` (else `/bin/sh`) in `cwd` with `env` and `ZYGO_WORKSPACE` (AU15, AU93; no `ZYGO_PANE`). Returns only
+/// from `env` (else `/bin/sh`) in `cwd` with `env` and, with a workspace, `ZYGO_WORKSPACE` (AU15, AU93; no `ZYGO_PANE`). Returns only
 /// when the `exec` fails: one line and exit 1.
 #[cfg(unix)]
-fn exec_shell(env: Vec<(OsString, OsString)>, ws_id: &str, cwd: &Path) -> i32 {
+fn exec_shell(env: Vec<(OsString, OsString)>, ws_id: Option<&str>, cwd: &Path) -> i32 {
     use std::os::unix::process::CommandExt;
     for s in [libc::SIGHUP, libc::SIGTERM, libc::SIGINT, libc::SIGQUIT] {
         // SAFETY: `signal` with `SIG_DFL` changes only this process's disposition of `s`.
@@ -558,14 +716,19 @@ fn exec_shell(env: Vec<(OsString, OsString)>, ws_id: &str, cwd: &Path) -> i32 {
         .map(|(_, v)| v.clone())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| OsString::from("/bin/sh"));
-    let e = std::process::Command::new(&shell).env_clear().envs(env).env("ZYGO_WORKSPACE", ws_id).current_dir(cwd).exec();
+    let mut command = std::process::Command::new(&shell);
+    command.env_clear().envs(env).current_dir(cwd);
+    if let Some(id) = ws_id {
+        command.env("ZYGO_WORKSPACE", id);
+    }
+    let e = command.exec();
     print_err(&format!("zygo: cannot start the shell {}: {}\n", shown(Path::new(&shell)), zygo_core::esc(&e.to_string())));
     1
 }
 
 /// Not reached: OP5 ends every workspace verb on Windows first.
 #[cfg(not(unix))]
-fn exec_shell(_env: Vec<(OsString, OsString)>, _ws_id: &str, _cwd: &Path) -> i32 {
+fn exec_shell(_env: Vec<(OsString, OsString)>, _ws_id: Option<&str>, _cwd: &Path) -> i32 {
     2
 }
 

@@ -800,12 +800,41 @@ pub(crate) fn pane_id(v: &OsStr) -> Option<&str> {
     ((1..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())).then_some(s)
 }
 
-/// The workspace pane check of W§8.4 on the answer of `display -p '#{session_name} #{@zygo-ws}'`: the session is
-/// `zygo-<name>` with a valid name, and the id is valid (AU84) and equal to `zygo_workspace`. Gives (session, id).
-pub(crate) fn workspace_of(display: &str, zygo_workspace: &OsStr) -> Option<(String, String)> {
-    let (session, id) = display.split_once(' ')?;
-    let name = session.strip_prefix("zygo-")?;
-    (valid_name(name) && valid_ws_id(id) && OsStr::new(id) == zygo_workspace).then(|| (session.to_string(), id.to_string()))
+/// The `display-message` format of [`workspace_session_of`]. `q:` writes a `|` of a name as `\|`, so no name can pass
+/// as the separator.
+pub(crate) const SESSION_FORMAT: &str = "#{q:session_name}|#{q:session_group}";
+
+/// The session name and the group name of an answer to [`SESSION_FORMAT`]: the two parts at the one `|` that no `\`
+/// escapes. `None` with no such `|` or with more than one.
+fn session_and_group(display: &str) -> Option<(&str, &str)> {
+    let bytes = display.as_bytes();
+    let (mut i, mut sep) = (0, None);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'|' if sep.replace(i).is_some() => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    sep.map(|at| (&display[..at], &display[at + 1..]))
+}
+
+/// The base session `zygo-<name>` (valid name) of an answer to [`SESSION_FORMAT`]: the group when the session is in
+/// one (a grouped view, or the base itself), else the session.
+pub(crate) fn base_session(display: &str) -> Option<&str> {
+    let (session, group) = session_and_group(display)?;
+    let base = if group.is_empty() { session } else { group };
+    base.strip_prefix("zygo-").is_some_and(valid_name).then_some(base)
+}
+
+/// The workspace pane check of W§8.4 on the answer of `display -p` [`SESSION_FORMAT`]: the base session is
+/// `zygo-<name>`, and its `@zygo-ws`, which `show_option` reads for that session only (never for a view), is a valid
+/// id (AU84) equal to `ws_id`. Gives the base session.
+pub fn workspace_session_of(display: &str, ws_id: &OsStr, show_option: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let base = base_session(display)?;
+    let id = show_option(base)?;
+    (valid_ws_id(&id) && OsStr::new(&id) == ws_id).then(|| base.to_string())
 }
 
 /// The launch's own session argument (AU94): the value of Claude Code `--resume`/`-r` or `--session-id`, or OpenCode
@@ -1077,8 +1106,16 @@ pub(crate) fn hand_start(
         return HandStart::V1Said;
     }
     let mux = mux::open(tmux, Some(sock));
-    let Ok(answer) = mux.display(pane, "#{session_name} #{@zygo-ws}") else { return HandStart::V1 };
-    let Some((session, _)) = workspace_of(&answer, &ws_var) else { return HandStart::V1 };
+    let Ok(answer) = mux.display(pane, SESSION_FORMAT) else { return HandStart::V1 };
+    let grouped = session_and_group(&answer).is_some_and(|(_, group)| !group.is_empty());
+    let owner = |base: &str| {
+        // A group can outlive its base, and a base of the same name made later is not in it.
+        if grouped && mux.display(&format!("={base}:"), "#{session_group}").ok().as_deref() != Some(base) {
+            return None;
+        }
+        mux.show_session_option(base, "@zygo-ws").ok().flatten()
+    };
+    let Some(session) = workspace_session_of(&answer, &ws_var, &owner) else { return HandStart::V1 };
     if launch.server.as_deref().is_some_and(args::has_user_info) {
         print_err(&format!("{AU98_LINE}\n"));
         return HandStart::V1Said;
@@ -1261,6 +1298,22 @@ fn is_hand_resume(kind: Agent, args: &[String]) -> bool {
     args::occurrences(kind, args).into_iter().any(|o| names.contains(&o.name) && o.name != "--session-id" && o.values.len() == 1)
 }
 
+/// The outcome of the launch of [`launch_hand`] in this process.
+static LAUNCHED: Mutex<Option<LaunchOutcome>> = Mutex::new(None);
+
+/// The outcome of the launch that a verb of this process ran; `None` when it ran none. `ws wrap` reads it, because a
+/// verb gives only the exit code.
+pub(crate) fn take_launch_outcome() -> Option<LaunchOutcome> {
+    LAUNCHED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// The exit code of `o`, which [`take_launch_outcome`] gives afterwards.
+fn record_launch(o: LaunchOutcome) -> i32 {
+    let code = o.code;
+    *LAUNCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);
+    code
+}
+
 /// `zygo claude` and `zygo opencode` (W§8.4): the hand-start checks, then a v1 launch, the member wrapper, or the
 /// refusal (exit 1). `adapter` makes the adapter for a zygo binary path: a member gets the path by the rule of `ws run`
 /// ([`zygo_binary`], M3 A1); a v1 launch gets `current_exe()` as before. The update check of these verbs runs before
@@ -1306,7 +1359,7 @@ pub(crate) fn launch_hand(
                     }
                 }
             }
-            launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
+            record_launch(launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts))
         }
         HandStart::Member(m) => {
             if let Some(hand) = &m.hand
@@ -1335,7 +1388,7 @@ pub(crate) fn launch_hand(
             }
             opts.definition = m.launch.definition.clone();
             let zygo = zygo_binary(&std::env::current_exe().and_then(std::fs::canonicalize));
-            run_wrapped(adapter(zygo).as_ref(), opts, &m).code
+            record_launch(run_wrapped(adapter(zygo).as_ref(), opts, &m))
         }
         HandStart::Refused(line) => {
             print_err(&format!("{line}\n"));
@@ -1379,6 +1432,26 @@ mod tests {
         o.args = args.iter().map(|s| s.to_string()).collect();
         direct_session(a.as_ref(), &mut o);
         (o, a)
+    }
+
+    #[test]
+    fn workspace_session_of_needs_a_zygo_session_and_the_same_id() {
+        let id = "0123456789abcdef";
+        let w = |out: &str, owner: &str, env: &str| workspace_session_of(out, std::ffi::OsStr::new(env), &|_| Some(owner.to_string()));
+        assert_eq!(w("zygo-app|", id, id), Some("zygo-app".into()));
+        assert_eq!(w("zygo-my-app-2|", id, id), Some("zygo-my-app-2".into()));
+        for (out, owner, env) in [
+            ("zygo-app|", "", id),
+            ("plain|", id, id),
+            ("zygo-App|", id, id),
+            ("zygo-|", id, id),
+            ("zygo-app|", id, "fedcba9876543210"),
+            ("zygo-app|", "0123456789ABCDEF", "0123456789ABCDEF"),
+            ("zygo-app x|", id, id),
+            ("zygo-app|", id, ""),
+        ] {
+            assert_eq!(w(out, owner, env), None, "{out:?} {owner:?} {env:?}");
+        }
     }
 
     #[test]
@@ -1795,26 +1868,6 @@ mod tests {
         assert_eq!(p("%1234567890"), Some("%1234567890".into()));
         for bad in ["", "%", "%1x", "1", "%-1", "%12345678901", " %1", "=zygo-app:"] {
             assert_eq!(p(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn workspace_of_needs_a_zygo_session_and_the_same_id() {
-        let id = "0123456789abcdef";
-        let w = |out: &str, env: &str| workspace_of(out, std::ffi::OsStr::new(env));
-        assert_eq!(w("zygo-app 0123456789abcdef", id), Some(("zygo-app".into(), id.into())));
-        assert_eq!(w("zygo-my-app-2 0123456789abcdef", id), Some(("zygo-my-app-2".into(), id.into())));
-        for (out, env) in [
-            ("zygo-app ", id),
-            ("plain 0123456789abcdef", id),
-            ("zygo-App 0123456789abcdef", id),
-            ("zygo- 0123456789abcdef", id),
-            ("zygo-app 0123456789abcdef", "fedcba9876543210"),
-            ("zygo-app 0123456789ABCDEF", "0123456789ABCDEF"),
-            ("zygo-app 0123456789abcdef x", id),
-            ("zygo-app 0123456789abcdef", ""),
-        ] {
-            assert_eq!(w(out, env), None, "{out:?} {env:?}");
         }
     }
 
