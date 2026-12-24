@@ -19,7 +19,7 @@ use zygo_launch::launcher::LaunchOutcome;
 use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::PrivateServer;
 use zygo_workspace::mux::Multiplexer;
-use zygo_workspace::state::{MemberRecord, MemberState, Phase};
+use zygo_workspace::state::{MemberRecord, MemberState, Pane, Phase, Window};
 
 const OTHER_ID: &str = "fedcba9876543210";
 
@@ -502,4 +502,79 @@ fn a_hand_resume_gets_the_listed_name_and_mail() {
     let (key, _) = named().unwrap();
     assert!(until(BOUND, || mail_store::unread(&md, &key).unwrap() == 1), "{}", err_of(&h, "hand"));
     assert_eq!(mail_store::unread(&md, "kaaaaaaab").unwrap(), 0);
+}
+
+/// A pane of `zygo-app` whose record `kaaaaaaab` is of an ended session `session_id` with the name `name` and one
+/// unread message; then `zygo <args>` by hand in it. Returns the pane.
+fn hand_in_an_ended_pane(h: &Harness, name: &str, derived: bool, session_id: &str, args: &[&str]) -> (String, PathBuf) {
+    let md = mail_dir(&h.paths, WS_ID);
+    h.seed(WS_ID, &mut |ws| {
+        let mut m = MemberRecord::new(claude());
+        m.state = MemberState::Ended;
+        m.name = Some(name.into());
+        m.name_derived = derived;
+        m.agent_session = Some(session_id.into());
+        ws.members.insert("kaaaaaaab".into(), m);
+        ws.windows = vec![Window { index: 0, ..Window::default() }];
+        ws.panes = vec![Pane { key: "kaaaaaaab".into(), ..Pane::default() }];
+    });
+    zygo_workspace::mail::ensure_mail_root(&md).unwrap();
+    let msg = Message::new("cli", name, "s", "the body", std::time::SystemTime::now()).unwrap();
+    mail_store::deliver(&md, "kaaaaaaab", name, &msg, 8).unwrap();
+    session(h, "zygo-app", true);
+    tmux(h, &["set-environment", "-t", "=zygo-app:", "ZYGO_WORKSPACE", WS_ID]);
+    let (out, env) = h.stub(claude(), "a");
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let pane = window(h, "zygo-app", "hand", &h.repo(), args, &extra);
+    tmux(h, &["set-option", "-p", "-t", &pane, "@zygo-pane", "kaaaaaaab"]);
+    // The pane stays when the launch ends, so that the test can read its key.
+    tmux(h, &["set-option", "-p", "-t", &pane, "remain-on-exit", "on"]);
+    go(h, "hand");
+    assert!(until(BOUND, || out.join("argv.json").exists()), "{}", err_of(h, "hand"));
+    (pane, out)
+}
+
+const EARLIER: &str = "22222222-2222-4222-8222-222222222222";
+
+/// The key on `pane` once a record under it has run and ended.
+fn ran_in(h: &Harness, pane: &str) -> String {
+    let key = || tmux(h, &["display-message", "-p", "-t", pane, "#{@zygo-pane}"]);
+    let ran =
+        || h.store(WS_ID).read().unwrap().unwrap().members.get(&key()).is_some_and(|m| m.state == MemberState::Ended && m.zygo_session.is_some());
+    assert!(until(BOUND, ran), "{}", err_of(h, "hand"));
+    key()
+}
+
+#[test] // D15: a new session in the pane of an ended one gets a new key and an empty mailbox; the pane keeps its name
+fn a_new_session_in_an_ended_pane_gets_a_new_key_and_keeps_the_pane_name() {
+    let Some(h) = Harness::new() else { return };
+    let (pane, _) = hand_in_an_ended_pane(&h, "elena", false, EARLIER, &["claude"]);
+    let key = ran_in(&h, &pane);
+    assert_ne!(key, "kaaaaaaab");
+    let ws = h.store(WS_ID).read().unwrap().unwrap();
+    assert_eq!((ws.members[&key].name.as_deref(), ws.members["kaaaaaaab"].name.as_deref()), (Some("elena"), None));
+    assert!(ws.panes.iter().any(|p| p.key == key) && !ws.panes.iter().any(|p| p.key == "kaaaaaaab"), "{:?}", ws.panes);
+    let md = mail_dir(&h.paths, WS_ID);
+    assert_eq!((mail_store::unread(&md, "kaaaaaaab").unwrap(), mail_store::unread(&md, &key).unwrap()), (1, 0));
+}
+
+#[test] // D15: a derived name is the earlier session's own: the new session in the pane gets another one
+fn a_new_session_in_an_ended_pane_with_a_derived_name_gets_another_name() {
+    let Some(h) = Harness::new() else { return };
+    let (pane, _) = hand_in_an_ended_pane(&h, "app-earlier", true, EARLIER, &["claude"]);
+    let key = ran_in(&h, &pane);
+    assert_ne!(key, "kaaaaaaab");
+    let ws = h.store(WS_ID).read().unwrap().unwrap();
+    assert_eq!(ws.members["kaaaaaaab"].name.as_deref(), Some("app-earlier"));
+    assert!(ws.members[&key].name_derived && ws.members[&key].name.as_deref().is_some_and(|n| n != "app-earlier"), "{:?}", ws.members[&key]);
+}
+
+#[test] // the resume of the pane's own agent session keeps its key, its name and its mailbox
+fn a_resume_in_its_own_pane_keeps_the_key() {
+    let Some(h) = Harness::new() else { return };
+    let (pane, _) = hand_in_an_ended_pane(&h, "elena", false, EARLIER, &["claude", "--", "--resume", EARLIER]);
+    assert_eq!(ran_in(&h, &pane), "kaaaaaaab");
+    let ws = h.store(WS_ID).read().unwrap().unwrap();
+    assert_eq!((ws.members.len(), ws.members["kaaaaaaab"].name.as_deref()), (1, Some("elena")));
+    assert_eq!(mail_store::unread(&mail_dir(&h.paths, WS_ID), "kaaaaaaab").unwrap(), 1);
 }

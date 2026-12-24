@@ -416,16 +416,11 @@ impl Callback {
         let mut previous: Option<MemberRecord> = None;
         let mut moved: Vec<String> = Vec::new();
         let kind = self.launch.kind;
-        let fork = h.own_session.is_some() && enlist::resume_of(kind, &self.launch.args).is_none();
         let written = mail::with_exclusive(&self.store, enlist::WAIT, |mail_held| {
             let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
                 previous = ws.members.get(&self.pane).cloned();
                 if let Some((own, _)) = &h.resume {
                     moved = enlist::take_from_old(ws, kind, own, &self.pane, &|r| live(r).is_some());
-                }
-                // A fork is a new identity, also in the pane of the session that it forks.
-                if fork && let Some(r) = ws.members.get_mut(&self.pane) {
-                    r.name = None;
                 }
                 hand_join(ws, &self.pane, &self.launch, start, h, &live).map_err(|e| {
                     let (HandErr::Stop(line) | HandErr::NotSaved(line)) = &e;
@@ -1188,8 +1183,14 @@ pub(crate) fn hand_start(
     }
     // M§9a: the marker name is `--name`, else the name of the record that `join` keeps.
     let resume = enlist::resume_of(launch.kind, &launch.args);
-    let mut marker = name.clone().or_else(|| kept(&ws, &key, launch.kind, resume.as_deref()).and_then(|r| r.valid_name().map(String::from)));
-    let (mut derived, mut back, mut renew) = (false, None, false);
+    let keeps = kept(&ws, &key, launch.kind, resume.as_deref());
+    // A record of an earlier session on this pane that this start does not resume: the start is a new identity (D15).
+    // A record that no start wrote (of `zygo up` or [`snapshot::new_identity_key`]) is the pane's own.
+    let earlier = ws.members.get(&key).filter(|r| {
+        keeps.is_none() && (r.pending.is_some() || r.zygo_session.is_some() || r.agent_session.is_some() || r.first_started_at.is_some())
+    });
+    let mut marker = name.clone().or_else(|| keeps.and_then(|r| r.valid_name().map(String::from)));
+    let (mut derived, mut back, mut renew) = (false, None, earlier.is_some_and(|r| r.name_derived));
     // Else the earlier name of a resumed session.
     if marker.is_none()
         && let Some(own) = &resume
@@ -1201,6 +1202,11 @@ pub(crate) fn hand_start(
         } else {
             (marker, derived, back) = (Some(r.name), true, Some((own.clone(), r.name_derived)));
         }
+    }
+    // Else the pane's own name, which the user chose.
+    if marker.is_none() {
+        let pane_name = ws.members.get(&key).filter(|r| !r.name_derived).and_then(|r| r.valid_name());
+        marker = pane_name.filter(|n| name_holder(&ws, &key, n).is_none()).map(String::from);
     }
     // Else the name that the launcher of a wrapped window chose. A name that a record or a listed session has was
     // chosen for an earlier session of this pane, so this one gets a new name.
@@ -1217,6 +1223,14 @@ pub(crate) fn hand_start(
         }
         derived = marker.is_some();
     }
+    let key = match earlier.map(|_| snapshot::new_identity_key(&store, &mux, pane, &key, launch.kind, marker.as_deref())) {
+        None => key,
+        Some(Ok(k)) => k,
+        Some(Err(e)) => {
+            not_saved(&zygo_core::esc(&e.to_string()));
+            return HandStart::V1Said;
+        }
+    };
     // R§7.4: a hand resume of a kept record uses its pin.
     launch.definition = kept_pin(&ws, &key, launch.kind, own.as_deref());
     HandStart::Member(Box::new(MemberCtx {

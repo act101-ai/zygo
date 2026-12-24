@@ -1014,3 +1014,39 @@ fn a_wrap_of_a_gone_base_kills_the_leftover_views_that_it_owns() {
     assert!(!sessions.iter().any(|s| s == "zygo-view-mine"), "{sessions:?}");
     assert!(sessions.iter().any(|s| s == "zygo-view-other") && sessions.iter().any(|s| s == "zygo-repo"), "{sessions:?}");
 }
+
+#[test] // the base is gone, a view holds the panes and an agent is live: the wrap says what `up` says
+fn a_wrap_of_a_gone_base_with_a_live_agent_says_how_to_stop_the_views() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    let live = rig.h.paths.sessions_dir.join("01LIVE");
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(live.join("token"), "t").unwrap();
+    let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(live.join("pid")).unwrap();
+    lock.try_lock().unwrap();
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.name = "repo".into();
+            w.tmux_session = "zygo-repo".into();
+            w.common_dir = dir.join(".git");
+            w.main_root = dir.clone();
+            w.phase = Phase::Up;
+            w.tmux_socket = Some(rig.socket());
+            let mut m = MemberRecord::new(claude());
+            m.zygo_session = Some("01LIVE".into());
+            w.members.insert("kaaaaaaaa".into(), m);
+            Ok(())
+        })
+        .unwrap();
+    rig.run(&["new-session", "-d", "-s", "zygo-repo", "sleep 30"]).unwrap();
+    rig.run(&["new-session", "-d", "-t", "=zygo-repo", "-s", "zygo-view-mine"]).unwrap();
+    rig.run(&["set-option", "-t", "=zygo-view-mine:", "@zygo-ws", &id]).unwrap();
+    rig.run(&["kill-session", "-t", "=zygo-repo:"]).unwrap();
+    let (mut t, a) = rig.launch(&dir, "a", &["claude", "--tmux"], &[]);
+    assert_eq!(t.code(), Some(1), "{}", t.screen());
+    let line =
+        "zygo: repo: tmux session zygo-repo is gone but grouped views still run its panes; close those terminals or run zygo down --now -- repo";
+    assert!(t.screen().replace(['\r', '\n'], "").contains(line), "{}", t.screen());
+    assert!(a.pid().is_none());
+    assert_eq!(rig.lines(&["list-sessions", "-F", "#{session_name}"]), ["zygo-view-mine"]);
+}

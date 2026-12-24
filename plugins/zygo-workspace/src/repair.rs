@@ -75,7 +75,7 @@ pub fn kill_owned_views(mux: &dyn Multiplexer, session: &str, id: &str) -> Resul
 }
 
 /// The line, without the `zygo: ` prefix, of a gone `session` whose [`owned_views`] still run its panes.
-pub(crate) fn gone_views_line(name: &str, session: &str) -> String {
+pub fn gone_views_line(name: &str, session: &str) -> String {
     format!("{name}: tmux session {session} is gone but grouped views still run its panes; close those terminals or run zygo down --now -- {name}")
 }
 
