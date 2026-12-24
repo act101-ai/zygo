@@ -13,6 +13,7 @@ use std::time::Duration;
 use common::workspace::{Guarded, Harness};
 use serde_json::Value;
 use zygo_core::Agent;
+use zygo_workspace::enlist::name_candidates;
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
 use zygo_workspace::state::{MemberState, Phase};
 
@@ -101,6 +102,11 @@ fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+/// The first derived names of the workspace `repo` with the id `id`, in order.
+fn derived(id: &str) -> Vec<String> {
+    name_candidates("repo", id)
+}
+
 /// `zygo <args>` in `cwd` with the session environment `env` of a launch (the values the stub received).
 fn zygo_as(h: &Harness, cwd: &Path, env: &Value, args: &[&str]) -> (Option<i32>, String, String) {
     let vars: Vec<(&str, OsString)> = ["ZYGO_SESSION", "ZYGO_SESSION_DIR", "ZYGO_WORKSPACE", "ZYGO_PANE"]
@@ -132,8 +138,10 @@ fn enlist_a_session_in_a_repository_joins_its_workspace() {
     // One workspace for the main checkout and the linked worktree.
     assert_eq!((env_a["ZYGO_WORKSPACE"].as_str(), env_b["ZYGO_WORKSPACE"].as_str()), (Some(id.as_str()), Some(id.as_str())));
     assert!(valid_pane_key(&key_a) && valid_pane_key(&key_b) && key_a != key_b, "{key_a} {key_b}");
+    let names = derived(&id);
+    let (name_a, name_b) = (names[0].as_str(), names[1].as_str());
     // The marker of each session view.
-    for (out, key, name) in [(&out_a, &key_a, "repo"), (&out_b, &key_b, "phase-5")] {
+    for (out, key, name) in [(&out_a, &key_a, name_a), (&out_b, &key_b, name_b)] {
         let m = &view(out)["workspace"]["member"];
         assert_eq!((m["ws_id"].as_str(), m["pane"].as_str(), m["name"].as_str()), (Some(id.as_str()), Some(key.as_str()), Some(name)), "{m}");
         assert_eq!(m["direct"], Value::Bool(true), "{m}");
@@ -143,7 +151,7 @@ fn enlist_a_session_in_a_repository_joins_its_workspace() {
     // The state: no tmux session, no pane, two members with no pane.
     let ws = h.store(&id).read().unwrap().unwrap();
     assert_eq!((ws.name.as_str(), ws.phase, ws.tmux_socket.clone(), ws.panes.len()), ("repo", Phase::Down, None, 0));
-    for (key, session, name) in [(&key_a, &env_a["ZYGO_SESSION"], "repo"), (&key_b, &env_b["ZYGO_SESSION"], "phase-5")] {
+    for (key, session, name) in [(&key_a, &env_a["ZYGO_SESSION"], name_a), (&key_b, &env_b["ZYGO_SESSION"], name_b)] {
         let m = &ws.members[key];
         assert!(m.direct && m.name_derived);
         assert_eq!((m.state, m.zygo_session.as_deref(), m.name.as_deref()), (MemberState::Running, session.as_str(), Some(name)));
@@ -154,7 +162,7 @@ fn enlist_a_session_in_a_repository_joins_its_workspace() {
     assert!(out.starts_with("workspace repo: down\n") && out.contains(&key_a) && out.contains(&key_b) && !err.contains(NO_WS), "{out}{err}");
     let (code, out, err) = zygo_as(&h, &side, &env_b, &["mail", "ls"]);
     assert_eq!(code, Some(0), "{err}");
-    let mut want = vec![format!("{key_a} repo 0"), format!("{key_b} phase-5 0")];
+    let mut want = vec![format!("{key_a} {name_a} 0"), format!("{key_b} {name_b} 0")];
     want.sort();
     assert_eq!(out, format!("{}\n", want.join("\n")), "{err}");
     // `zygo ls`: the workspace, down, with two running agents.
@@ -163,7 +171,7 @@ fn enlist_a_session_in_a_repository_joins_its_workspace() {
     assert!(out.contains("repo") && !err.contains("zygo:"), "{out}{err}");
     // Mail from `b` to the name of `a`: in the mailbox of `a` only.
     let mut send = h.zygo(
-        &["mail", "send", "repo", "--subject", "hello", "-"],
+        &["mail", "send", name_a, "--subject", "hello", "-"],
         &[
             ("ZYGO_WORKSPACE", OsStr::new(&id)),
             ("ZYGO_PANE", OsStr::new(&key_b)),
@@ -179,12 +187,13 @@ fn enlist_a_session_in_a_repository_joins_its_workspace() {
     // E§5.7: the sender is told that zygo cannot wake a direct member.
     let line = text(&o.stdout);
     assert!(
-        line.starts_with("sent ") && line.ends_with(" to repo (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)\n"),
+        line.starts_with("sent ")
+            && line.ends_with(&format!(" to {name_a} (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)\n")),
         "{line}"
     );
-    let (_, out, err) = zygo_as(&h, &root, &env_a, &["mail", "ls", "repo"]);
-    assert!(out.ends_with(" phase-5 hello\n"), "{out}{err}");
-    let (_, out, _) = zygo_as(&h, &side, &env_b, &["mail", "ls", "phase-5"]);
+    let (_, out, err) = zygo_as(&h, &root, &env_a, &["mail", "ls", name_a]);
+    assert!(out.ends_with(&format!(" {name_b} hello\n")), "{out}{err}");
+    let (_, out, _) = zygo_as(&h, &side, &env_b, &["mail", "ls", name_b]);
     assert_eq!(out, "no new messages\n");
     let (code, out, err) = zygo_as(&h, &side, &env_b, &["mail", "read"]);
     assert_eq!((code, out.as_str()), (Some(0), "no new messages\n"), "{err}");
@@ -249,7 +258,7 @@ fn enlist_outside_a_repository_there_is_no_marker_and_a_stale_record_goes() {
     let key_b = json_file(&out_b.join("env.json"))["ZYGO_PANE"].as_str().unwrap().to_string();
     let ws = h.store(&id).read().unwrap().unwrap();
     assert_eq!(ws.members.keys().collect::<Vec<_>>(), [&key_b]);
-    assert_eq!(ws.members[&key_b].name.as_deref(), Some("repo"));
+    assert_eq!(ws.members[&key_b].name.as_ref(), Some(&derived(&id)[0]));
     common::stub_control(&ctl_b, "exit 0").unwrap();
     assert_eq!(b.wait("zygo claude").code(), Some(0));
 }
@@ -290,7 +299,7 @@ fn enlist_start_outside_tmux_in_a_repository_is_a_direct_member() {
     let (o, out) = run(&h, "a", &root, &["claude"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
-    assert_direct(&out, &id, "repo");
+    assert_direct(&out, &id, &derived(&id)[0]);
     let ws = h.store(&id).read().unwrap().unwrap();
     assert!(ws.auto_enlisted && ws.members.is_empty());
 }
@@ -305,7 +314,7 @@ fn enlist_start_in_a_pane_of_another_tmux_session_is_a_direct_member() {
     let (o, out) = run(&h, "a", &root, &["claude"], &[("TMUX", OsStr::new(&tmux)), ("TMUX_PANE", OsStr::new("%3"))]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
-    assert_direct(&out, &id, "repo");
+    assert_direct(&out, &id, &derived(&id)[0]);
 }
 
 #[test] // E§5.1: `hand_start` gives V1 when ZYGO_SESSION is set (a launch from an agent): a direct member
@@ -316,10 +325,10 @@ fn enlist_start_with_zygo_session_set_is_a_direct_member() {
     let id = workspace_id(&root.join(".git"));
     let (o, out) = run(&h, "a", &root, &["claude"], &[("ZYGO_SESSION", OsStr::new("01JPARENTSESSIONAAAAAAAAAA"))]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    assert_direct(&out, &id, "repo");
+    assert_direct(&out, &id, &derived(&id)[0]);
 }
 
-#[test] // W§5, E§5.3: a linked worktree is a member of the workspace of the main checkout, named by its own folder
+#[test] // W§5, E§5.3: a linked worktree is a member of the workspace of the main checkout, named by the workspace
 #[ignore = "timing: the agent launch has 2 s launcher probes"]
 fn enlist_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     let h = Harness::no_tmux();
@@ -327,7 +336,7 @@ fn enlist_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     let id = workspace_id(&root.join(".git"));
     let (o, out) = run(&h, "a", &side, &["claude"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    assert_direct(&out, &id, "phase-5");
+    assert_direct(&out, &id, &derived(&id)[0]);
     let ws = h.store(&id).read().unwrap().unwrap();
     assert_eq!((ws.name.as_str(), ws.main_root.clone()), ("repo", root.clone()));
 }
@@ -369,11 +378,12 @@ fn enlist_two_starts_in_one_folder_get_two_names_and_two_keys() {
     let agent: Agent = "claude-code".parse().unwrap();
     let (mut a, out_a, ctl_a) = start(&h, agent, "claude", "a", &root);
     let (mut b, out_b, ctl_b) = start(&h, agent, "claude", "b", &root);
-    let key_a = assert_direct(&out_a, &id, "repo");
-    let key_b = assert_direct(&out_b, &id, "repo-2");
+    let names = derived(&id);
+    let key_a = assert_direct(&out_a, &id, &names[0]);
+    let key_b = assert_direct(&out_b, &id, &names[1]);
     assert_ne!(key_a, key_b);
     let ws = h.store(&id).read().unwrap().unwrap();
-    assert_eq!((ws.members[&key_a].name.as_deref(), ws.members[&key_b].name.as_deref()), (Some("repo"), Some("repo-2")));
+    assert_eq!((ws.members[&key_a].name.as_deref(), ws.members[&key_b].name.as_deref()), (Some(names[0].as_str()), Some(names[1].as_str())));
     for (c, g) in [(&ctl_a, &mut a), (&ctl_b, &mut b)] {
         common::stub_control(c, "exit 0").unwrap();
         assert_eq!(g.wait("zygo claude").code(), Some(0));

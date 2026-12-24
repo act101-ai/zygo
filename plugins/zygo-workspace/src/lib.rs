@@ -33,6 +33,7 @@ pub mod identity;
 pub mod loadout;
 pub mod mail;
 pub mod mux;
+pub mod names;
 pub mod own;
 pub mod pool;
 pub mod repair;
