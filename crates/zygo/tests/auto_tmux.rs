@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::workspace::{ready_exe, Guarded, Harness};
-use zygo::cmd::auto_tmux::{decide_eligibility, forwarded, Eligibility, Facts};
+use zygo::cmd::auto_tmux::{decide_eligibility, forwarded, is_one_shot, Eligibility, Facts, AGY_COMMANDS, CLAUDE_COMMANDS};
 use zygo_core::Agent;
 use zygo_workspace::identity::workspace_id;
-use zygo_workspace::state::{Phase, Store, Workspace};
+use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store, Window, Workspace};
 
 // ---- the eligibility decision ----
 
@@ -31,6 +31,7 @@ fn facts() -> Facts {
         stdin_tty: true,
         stdout_tty: true,
         print: false,
+        one_shot: false,
         zygo_session: false,
         in_tmux: false,
         tmux: Ok(()),
@@ -51,11 +52,12 @@ fn the_setting_and_no_tmux_keep_the_launch_direct_and_silent() {
 
 #[test] // D6, D7: never wrap; an explicit `--tmux` gets one warning line
 fn a_launch_that_must_stay_direct_warns_only_for_the_explicit_flag() {
-    let blocked: [(&str, fn(&mut Facts)); 6] = [
+    let blocked: [(&str, fn(&mut Facts)); 7] = [
         ("Windows", |f| f.unix = false),
         ("terminal", |f| f.stdin_tty = false),
         ("terminal", |f| f.stdout_tty = false),
         ("print", |f| f.print = true),
+        ("acts once", |f| f.one_shot = true),
         ("ZYGO_SESSION", |f| f.zygo_session = true),
         ("already in tmux", |f| f.in_tmux = true),
     ];
@@ -86,6 +88,62 @@ fn the_window_command_drops_the_tmux_flags_of_zygo_only() {
     let got = forwarded(os(&["claude", "--tmux", "--name", "a", "--no-tmux", "--", "--tmux", "a;", ";"]));
     // tmux reads a final `;` as a command separator, so each one gets a `\`.
     assert_eq!(got, os(&["claude", "--name", "a", "--", "--tmux", "a\\;", "\\;"]));
+}
+
+#[test] // H5: one-shot commands, against the pinned help of each client
+fn one_shot_commands_are_read_from_the_arguments() {
+    let one_shot = |verb: &str, args: &[&str]| {
+        let agent = Agent::ALL.into_iter().find(|a| a.spec().verb == verb).unwrap();
+        is_one_shot(agent, &args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    };
+    for (verb, args) in [
+        ("claude", &["--version"][..]),
+        ("claude", &["-h"]),
+        ("claude", &["--model", "x", "mcp", "list"]),
+        ("claude", &["--add-dir=/x", "doctor"]),
+        ("claude", &["fix it", "--help"]),
+        ("claude", &["--bg", "fix it"]),
+        ("opencode", &["models"]),
+        ("opencode", &["--version"]),
+        ("opencode", &["--standalone", "auth", "login"]),
+        ("agy", &["--help"]),
+        ("agy", &["-version"]),
+        ("agy", &["--model", "x", "mcp", "list"]),
+        ("agy", &["-model", "x", "models"]),
+    ] {
+        assert!(one_shot(verb, args), "{verb} {args:?}");
+    }
+    for (verb, args) in [
+        ("claude", &[][..]),
+        ("claude", &["fix the mcp server"]),
+        ("claude", &["fix", "mcp"]),
+        ("claude", &["--model", "mcp"]),
+        ("claude", &["--add-dir", "a", "doctor"]),
+        ("claude", &["--append-system-prompt", "--help"]),
+        ("claude", &["--resume", "update"]),
+        ("claude", &["--", "--help"]),
+        ("opencode", &["mini"]),
+        ("opencode", &["--prompt", "models"]),
+        ("opencode", &["-s", "run"]),
+        ("opencode", &["my/dir"]),
+        ("agy", &["-i", "mcp"]),
+        ("agy", &["--conversation", "models"]),
+        ("agy", &["agentview"]),
+    ] {
+        assert!(!one_shot(verb, args), "{verb} {args:?}");
+    }
+    let names = |help: &str, head: &str| -> Vec<String> {
+        let rows = help
+            .lines()
+            .skip_while(|l| *l != head)
+            .skip(1)
+            .filter_map(|l| l.strip_prefix("  ")?.chars().next()?.is_ascii_lowercase().then(|| l.trim_start()));
+        rows.flat_map(|l| l.split_whitespace().next().unwrap().split('|').map(String::from).collect::<Vec<_>>()).collect()
+    };
+    assert_eq!(names(include_str!("../../../fixtures/claude-code/help.txt"), "Commands:"), CLAUDE_COMMANDS);
+    let mut agy = names(include_str!("../../../fixtures/agy/help.txt"), "Available subcommands:");
+    agy.retain(|n| n != "agentview");
+    assert_eq!(agy, AGY_COMMANDS);
 }
 
 // ---- the flags ----
@@ -583,4 +641,268 @@ fn a_failed_setup_leaves_nothing_and_launches_directly() {
     assert!(t.screen().contains("launching without tmux"), "{}", t.screen());
     assert!(rig.run(&["has-session", "-t", "=zygo-repo:"]).is_err());
     assert_ne!(state(&rig, &id).map(|w| w.phase), Some(Phase::Up));
+}
+
+// ---- the review findings ----
+
+const SAVED: &str = "kaaaaaaaa";
+
+/// A `down` workspace `repo` that saved one window with a resumable agent.
+fn saved_down(rig: &Rig, id: &str, dir: &Path) {
+    Store::open(&rig.h.paths, id)
+        .update(BOUND, &mut |w| {
+            w.name = "repo".into();
+            w.tmux_session = "zygo-repo".into();
+            w.common_dir = dir.join(".git");
+            w.main_root = dir.to_path_buf();
+            w.phase = Phase::Down;
+            w.windows = vec![Window { index: 0, name: Some("work".into()), width: 80, height: 24, active: true, ..Window::default() }];
+            w.panes = vec![Pane { key: SAVED.into(), cwd: dir.to_path_buf(), kind: PaneKind::Agent(claude()), ..Pane::default() }];
+            let mut m = MemberRecord::new(claude());
+            m.state = MemberState::Resumable;
+            m.agent_session = Some("11111111-1111-4111-8111-111111111111".into());
+            w.members.insert(SAVED.into(), m);
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The `@zygo-pane` keys of the panes of `session`, sorted.
+fn keys(rig: &Rig, session: &str) -> Vec<String> {
+    let mut k = rig.lines(&["list-panes", "-s", "-t", &format!("={session}:"), "-F", "#{@zygo-pane}"]);
+    k.sort();
+    k
+}
+
+fn up(rig: &Rig, dir: &Path) {
+    let o = Guarded::spawn(piped(rig.command(dir, &["up", "--no-attach"], &[]))).output("zygo up");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+}
+
+fn piped(mut c: Command) -> Command {
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c
+}
+
+#[test] // D12: the saved panes survive a wrap, and `up` restores them after the workspace went down
+fn a_wrap_of_a_down_workspace_keeps_the_saved_panes_for_up() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    saved_down(&rig, &id, &dir);
+    let (mut t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    // D8: the launch opens its own window only.
+    assert_eq!(rig.windows("zygo-repo").len(), 1);
+    a.exit(0);
+    assert_eq!(t.code(), Some(0), "{}", t.screen());
+    assert!(until(|| state(&rig, &id).unwrap().phase == Phase::Down));
+    assert_eq!(state(&rig, &id).unwrap().panes.len(), 0, "H2: the closed pane leaves the layout");
+    up(&rig, &dir);
+    assert_eq!(keys(&rig, "zygo-repo"), [SAVED]);
+}
+
+#[test] // D12: `up` adds the saved window while the wrapped session runs, once
+fn up_adds_the_saved_panes_to_a_running_wrapped_session() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    saved_down(&rig, &id, &dir);
+    let (t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    up(&rig, &dir);
+    let got = keys(&rig, "zygo-repo");
+    assert!(got.len() == 2 && got.iter().any(|k| k == SAVED), "{got:?}");
+    assert_eq!(state(&rig, &id).unwrap().phase, Phase::Up);
+    assert!(state(&rig, &id).unwrap().panes.iter().any(|p| p.key == SAVED));
+    up(&rig, &dir);
+    assert_eq!(keys(&rig, "zygo-repo"), got, "no pane twice");
+    assert!(a.alive());
+}
+
+#[test] // D12: two wraps after two crashes; no pane is lost or doubled
+fn repeated_wraps_accumulate_the_saved_panes() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    saved_down(&rig, &id, &dir);
+    let (t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    assert!(until(|| state(&rig, &id).unwrap().members.len() == 2));
+    let first = state(&rig, &id).unwrap().panes[0].key.clone();
+    let _ = rig.run(&["kill-server"]);
+    drop(t);
+    assert!(until(|| !a.alive()));
+    let (t, b) = rig.launch(&dir, "b", &["claude"], &[]);
+    assert!(b.started(), "{}", t.screen());
+    up(&rig, &dir);
+    let got = keys(&rig, "zygo-repo");
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got.iter().any(|k| k == SAVED) && got.contains(&first), "{got:?}");
+}
+
+#[test] // M4 (E AU5) and M5
+fn a_wrapped_launch_has_a_derived_name_and_leaves_one_ended_record() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    let names = || {
+        let mut n: Vec<String> = state(&rig, &id).map(|w| w.members.values().filter_map(|m| m.name.clone()).collect()).unwrap_or_default();
+        n.sort();
+        n
+    };
+    let (t1, a1) = rig.launch(&dir, "a", &["claude"], &[]);
+    let (t2, a2) = rig.launch(&dir, "b", &["claude"], &[]);
+    assert!(a1.started() && a2.started(), "{}\n{}", t1.screen(), t2.screen());
+    assert!(until(|| names() == ["repo", "repo-2"]), "{:?}", names());
+    a1.exit(0);
+    a2.exit(0);
+    assert!(until(|| state(&rig, &id).unwrap().phase == Phase::Down));
+    let (t3, a3) = rig.launch(&dir, "c", &["claude"], &[]);
+    assert!(a3.started(), "{}", t3.screen());
+    assert!(until(|| state(&rig, &id).unwrap().members.values().any(|m| m.state == MemberState::Running)));
+    assert_eq!(state(&rig, &id).unwrap().members.len(), 1, "the ended records are gone");
+}
+
+#[test] // H5: a one-shot command keeps its output on the terminal
+fn a_one_shot_agent_command_launches_directly() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    let (t, a) = rig.launch(&dir, "a", &["claude", "--tmux", "--", "mcp", "list"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    assert_eq!(a.env("TMUX"), None);
+    assert!(t.screen().contains("--tmux ignored"), "{}", t.screen());
+    assert!(rig.run(&["has-session", "-t", "=zygo-repo:"]).is_err());
+    assert_ne!(state(&rig, &id).map(|w| w.phase), Some(Phase::Up));
+}
+
+#[test] // H6
+fn a_stopping_workspace_gets_no_window() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    saved_down(&rig, &id, &dir);
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.phase = Phase::Stopping;
+            Ok(())
+        })
+        .unwrap();
+    let (mut t, a) = rig.launch(&dir, "a", &["claude", "--tmux"], &[]);
+    assert_eq!(t.code(), Some(1), "{}", t.screen());
+    assert!(t.screen().contains("is stopping"), "{}", t.screen());
+    assert!(a.pid().is_none());
+    assert!(rig.run(&["has-session", "-t", "=zygo-repo:"]).is_err());
+}
+
+#[test] // M2: a terminal tmux cannot use is the missing-tmux case
+fn an_unusable_term_launches_directly_and_makes_nothing() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    let (mut t, a) = rig.launch(&dir, "a", &["claude", "--tmux"], &[("TERM", "dumb")]);
+    assert_eq!(t.code(), Some(1), "{}", t.screen());
+    assert!(a.pid().is_none());
+    drop(t);
+    let (t, b) = rig.launch(&dir, "b", &["claude"], &[("TERM", "dumb")]);
+    assert!(b.started(), "{}", t.screen());
+    assert_eq!(b.env("TMUX"), None);
+    assert!(t.screen().contains("launching without tmux"), "{}", t.screen());
+    assert!(rig.run(&["has-session", "-t", "=zygo-repo:"]).is_err());
+    assert_ne!(state(&rig, &id).map(|w| w.phase), Some(Phase::Up));
+}
+
+#[test] // M1
+fn a_clean_exit_returns_the_terminal_with_detach_on_destroy_off() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, _) = repo(&rig);
+    rig.run(&["new-session", "-d", "-s", "other", "sleep 30"]).unwrap();
+    rig.run(&["set-option", "-g", "detach-on-destroy", "off"]).unwrap();
+    let (mut t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    assert!(until(|| rig.views() == 1));
+    a.exit(0);
+    assert_eq!(t.code(), Some(0), "{}", t.screen());
+}
+
+#[test] // M6: a session without the hooks and the variable, as `zygo restore` makes one
+fn a_wrap_into_a_bare_workspace_session_installs_the_hooks() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    rig.run(&["new-session", "-d", "-s", "zygo-repo", "sleep 30"]).unwrap();
+    rig.run(&["set-option", "-t", "=zygo-repo:", "@zygo-ws", &id]).unwrap();
+    let (t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    assert_eq!(rig.run(&["show-environment", "-t", "=zygo-repo:", "ZYGO_WORKSPACE"]).unwrap(), format!("ZYGO_WORKSPACE={id}"));
+    assert!(rig.run(&["show-hooks", "-t", "=zygo-repo:"]).unwrap().contains("--event after-new-window"));
+}
+
+#[test] // M7: a signal between the window and the release of its environment leaves nothing
+fn a_signal_during_the_setup_leaves_nothing() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    let link = rig.h.bin.join("tmux");
+    std::fs::remove_file(&link).unwrap();
+    let body = format!("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = rename-window ] && kill -HUP $PPID; done\nexec '{}' \"$@\"\n", rig.tmux.display());
+    std::fs::write(&link, body).unwrap();
+    std::fs::set_permissions(&link, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    ready_exe(&link);
+    let (mut t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert_eq!(t.code(), Some(129), "{}", t.screen());
+    assert!(until(|| rig.run(&["has-session", "-t", "=zygo-repo:"]).is_err()), "the window ends");
+    assert!(until(|| left_in_wrap_folder(&rig).is_empty()), "{:?}", left_in_wrap_folder(&rig));
+    assert!(a.pid().is_none());
+    assert_eq!(state(&rig, &id).map(|w| (w.phase, w.panes.len())), Some((Phase::Down, 0)));
+}
+
+#[test] // M7: the launcher was killed: the window that waits ends by itself and sets the state right
+fn a_window_of_a_killed_launcher_ends_and_cleans_up() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    let wrap = rig.h.paths.cache_dir.join("wrap");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&wrap).unwrap();
+    std::fs::write(wrap.join("x.env.tmp"), "A=1\0").unwrap();
+    rig.run(&["new-session", "-d", "-s", "zygo-repo", "sleep 30"]).unwrap();
+    rig.run(&["set-option", "-t", "=zygo-repo:", "@zygo-ws", &id]).unwrap();
+    let env: Vec<String> = rig.h.env().iter().map(|(k, v)| format!("{}='{}'", k.to_string_lossy(), v.to_string_lossy())).collect();
+    let line = format!(
+        "exec env -i {} TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" '{}' ws wrap --ws-id {id} --env-file '{}' -- claude",
+        env.join(" "),
+        env!("CARGO_BIN_EXE_zygo"),
+        wrap.join("x.env").display()
+    );
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.name = "repo".into();
+            w.tmux_session = "zygo-repo".into();
+            w.tmux_socket = Some(rig.socket());
+            w.common_dir = dir.join(".git");
+            w.main_root = dir.clone();
+            w.phase = Phase::Up;
+            Ok(())
+        })
+        .unwrap();
+    rig.run(&["new-window", "-d", "-t", "=zygo-repo:", &line]).unwrap();
+    rig.run(&["kill-window", "-t", "=zygo-repo:0"]).unwrap();
+    assert!(until(|| rig.run(&["has-session", "-t", "=zygo-repo:"]).is_err()), "the window ends");
+    assert_eq!(left_in_wrap_folder(&rig), Vec::<String>::new());
+    assert!(until(|| state(&rig, &id).unwrap().phase == Phase::Down));
+}
+
+#[test] // D12: `ws forget-pane` reaches a pane that is set aside, and `up --reset` drops the aside set
+fn forget_pane_and_reset_reach_the_panes_set_aside() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    saved_down(&rig, &id, &dir);
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.set_aside();
+            w.aside_panes[0].name = Some("lead".into());
+            Ok(())
+        })
+        .unwrap();
+    let o = Guarded::spawn(piped(rig.command(&dir, &["ws", "forget-pane", SAVED], &[]))).output("forget-pane");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let ws = state(&rig, &id).unwrap();
+    assert!(ws.members.is_empty());
+    assert_eq!((ws.aside_panes[0].kind, ws.aside_panes[0].name.clone()), (PaneKind::Shell, None));
+    let o = Guarded::spawn(piped(rig.command(&dir, &["up", "--no-attach", "--reset"], &[]))).output("up --reset");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let ws = state(&rig, &id).unwrap();
+    assert!(ws.aside_panes.is_empty() && ws.aside_windows.is_empty());
+    assert!(!keys(&rig, "zygo-repo").iter().any(|k| k == SAVED));
 }

@@ -17,6 +17,7 @@ use zygo::cmd::ws::is_clean_exit;
 use zygo_core::Agent;
 use zygo_launch::launcher::LaunchOutcome;
 use zygo_workspace::mux::testing::PrivateServer;
+use zygo_workspace::mux::Multiplexer;
 use zygo_workspace::state::{MemberRecord, MemberState, Phase};
 
 const OTHER_ID: &str = "fedcba9876543210";
@@ -232,7 +233,7 @@ fn window(h: &Harness, session: &str, name: &str, dir: &Path, args: &[&str], ext
     let words: Vec<String> = args.iter().map(|a| quote(OsStr::new(a))).collect();
     let path = h.root().join(format!("{name}.sh"));
     let body = format!(
-        "while [ ! -e {} ]; do sleep 0.05; done\ncd {}\nexec env -i {} TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" {} {} 2>{}\n",
+        "while [ ! -e {} ]; do sleep 0.05; done\ncd {}\nexec env -i {} TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" ${{ZYGO_WORKSPACE:+ZYGO_WORKSPACE=\"$ZYGO_WORKSPACE\"}} {} {} 2>{}\n",
         quote(h.root().join(format!("{name}.go")).as_os_str()),
         quote(dir.as_os_str()),
         assigns.join(" "),
@@ -276,27 +277,67 @@ fn closed(h: &Harness, pane: &str) {
     assert!(until(BOUND, || !panes(h, "zygo-app").iter().any(|p| p == pane)), "the window stays: {}", err_of(h, "wrap"));
 }
 
-#[test] // the pane is seen through a grouped view: the hand start saves a member of the base's workspace
+#[test] // the view is the one the product makes: a window of it has the workspace in its environment
 fn a_hand_start_in_a_grouped_view_is_a_member() {
     let Some(h) = Harness::new() else { return };
     h.seed(WS_ID, &mut |_| {});
-    let pane = session(&h, "zygo-app", true);
-    std::thread::sleep(Duration::from_millis(1100)); // tmux activity times have one second steps
-    tmux(&h, &["new-session", "-d", "-t", "=zygo-app", "-s", "zygo-view-t"]);
-    // the premise: tmux names the view for this pane
-    assert_eq!(tmux(&h, &["display-message", "-p", "-t", &pane, "#{session_name}"]), "zygo-view-t");
+    session(&h, "zygo-app", true);
+    let base = zygo_workspace::mux::open(server(&h).wrapper().to_path_buf(), None);
+    zygo_workspace::up::install_session_hooks(&base, "zygo-app", Path::new(env!("CARGO_BIN_EXE_zygo")), WS_ID).unwrap();
+    let _view = View::attach(&h, "zygo-view-t");
     let (out, env) = h.stub(claude(), "a");
-    let tmux_env = format!("{},{},0", h.socket().display(), std::process::id());
-    let mut extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
-    extra.extend([("TMUX", OsStr::new(&tmux_env)), ("TMUX_PANE", OsStr::new(&pane)), ("ZYGO_WORKSPACE", OsStr::new(WS_ID))]);
-    let mut c = h.zygo(&["claude"], &extra);
-    c.current_dir(h.repo());
-    let o = Guarded::spawn(c).output("zygo claude");
-    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    assert!(out.join("argv.json").exists());
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let pane = window(&h, "zygo-view-t", "hand", &h.repo(), &["claude"], &extra);
+    assert!(until(BOUND, || tmux(&h, &["show-hooks", "-t", "=zygo-view-t:"]).contains("--event after-new-window")), "the view has the hooks");
+    go(&h, "hand");
+    assert!(until(BOUND, || out.join("argv.json").exists()), "{}", err_of(&h, "hand"));
+    assert!(until(BOUND, || members(&h).iter().any(|m| m.state == MemberState::Ended)), "{}", err_of(&h, "hand"));
     let m = members(&h);
-    assert_eq!(m.len(), 1, "{}", text(&o.stderr));
-    assert_eq!((m[0].direct, m[0].state), (false, MemberState::Ended));
+    assert_eq!(m.len(), 1, "{pane} {}", err_of(&h, "hand"));
+    assert!(!m[0].direct);
+}
+
+/// A grouped view that `attach_grouped` made, attached by a control-mode client that reads a fifo.
+struct View {
+    attach: Option<std::thread::JoinHandle<()>>,
+    server: PathBuf,
+    name: String,
+    _input: std::fs::File,
+}
+
+impl View {
+    fn attach(h: &Harness, name: &str) -> View {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let fifo = h.root().join("view.in");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).env_clear().env("PATH", "/usr/bin:/bin").status().unwrap().success());
+        let input = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap();
+        let control = h.root().join("control");
+        let wrapper = server(h).wrapper().to_path_buf();
+        let body = format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = new-session ] && exec '{w}' -C \"$@\" < '{f}' > /dev/null; done\nexec '{w}' \"$@\"\n",
+            w = wrapper.display(),
+            f = fifo.display()
+        );
+        std::fs::write(&control, body).unwrap();
+        std::fs::set_permissions(&control, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ready_exe(&control);
+        let m = zygo_workspace::mux::open(control, None);
+        let (base_window, view) = (0, name.to_string());
+        let attach = std::thread::spawn(move || {
+            let _ = m.attach_grouped("zygo-app", &view, base_window);
+        });
+        assert!(until(BOUND, || sessions(h).contains(&name.to_string())), "no view");
+        View { attach: Some(attach), server: wrapper, name: name.to_string(), _input: input }
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new(&self.server).args(["detach-client", "-s", &format!("={}", self.name)]).status();
+        if let Some(t) = self.attach.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 #[test] // a group that outlived its base, and a base made again outside the group: no pane member

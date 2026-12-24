@@ -101,7 +101,7 @@ pub fn dispatch(args: WsArgs) -> i32 {
         return code;
     }
     // Before `Paths::from_env`: the paths are those of the caller, not of the tmux server.
-    if let WsCmd::Wrap { env_file: Some(file), .. } = &args.sub {
+    if let WsCmd::Wrap { env_file: Some(file), ws_id, .. } = &args.sub {
         match auto_tmux::adopt_env(file) {
             Adopted::Ready => {}
             // The launch that made this window gave up.
@@ -109,10 +109,13 @@ pub fn dispatch(args: WsArgs) -> i32 {
                 close_window(&Paths::from_env(), None);
                 return 0;
             }
+            // Its launcher is gone (auto-tmux M7): the window ends and the workspace is set right. The paths are those
+            // of the tmux server, which the launcher gave its environment.
             Adopted::Missing => {
                 print_err("zygo: the launch of this window was not completed\n");
-                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-                return exec_shell(zygo_workspace::env::cleaned(std::env::vars_os().collect()), None, &cwd);
+                auto_tmux::discard_env(file);
+                close_window(&Paths::from_env(), ws_id.as_deref().filter(|id| valid_ws_id(id)));
+                return 0;
             }
         }
     }
@@ -540,7 +543,7 @@ fn close_window(paths: &Paths, ws_id: Option<&str>) {
 /// Sets the workspace `down` when it is `up` and no other pane is left in its session. The pane is marked as closing
 /// before the panes are listed, so of two panes that close at one time the later one sees the mark of the other. The
 /// list is read under the state lock.
-fn down_when_last(store: &Store, mux: &dyn Multiplexer, sock: &Path, id: &str, pane: &str) {
+pub(crate) fn down_when_last(store: &Store, mux: &dyn Multiplexer, sock: &Path, id: &str, pane: &str) {
     if mux.set_pane_option(pane, CLOSING_OPTION, "1").is_err() {
         return;
     }
@@ -567,6 +570,11 @@ fn down_when_last(store: &Store, mux: &dyn Multiplexer, sock: &Path, id: &str, p
         anyhow::ensure!(own, "unchanged");
         ws.phase = Phase::Down;
         ws.phase_since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        // No saved pane is left open, so `up` must not make empty shells of them: it restores the aside set, and with
+        // none it builds the loadout.
+        ws.windows.clear();
+        ws.panes.clear();
+        ws.snapshot_seq += 1;
         Ok(())
     });
     match result {

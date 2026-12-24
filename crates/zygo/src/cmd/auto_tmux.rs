@@ -8,6 +8,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+use zygo_core::client::Arity;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
@@ -23,6 +24,8 @@ pub struct Facts {
     pub stdout_tty: bool,
     /// The client's print or run mode.
     pub print: bool,
+    /// A client command that prints or acts once and ends ([`is_one_shot`]).
+    pub one_shot: bool,
     pub zygo_session: bool,
     /// `$TMUX` is set.
     pub in_tmux: bool,
@@ -53,6 +56,8 @@ pub fn decide_eligibility(f: &Facts) -> Eligibility {
         Some("stdin and stdout are not both a terminal")
     } else if f.print {
         Some("this is a print or run launch")
+    } else if f.one_shot {
+        Some("this agent command prints or acts once and ends")
     } else if f.zygo_session {
         Some("ZYGO_SESSION is set (a launch inside a zygo agent)")
     } else if f.in_tmux {
@@ -77,6 +82,107 @@ fn stopped(explicit: bool, why: &str) -> Eligibility {
     } else {
         Eligibility::Warn(format!("zygo: {why}; launching without tmux"))
     }
+}
+
+/// Claude Code: the flags that print or act once (`fixtures/claude-code/help.txt`, and the "(b)" rows of its argument
+/// table), and the subcommands of its `Commands:` block. `attach` and `agents` are here too: the background daemon owns
+/// those sessions.
+const CLAUDE_ONCE: &[&str] = &["-h", "--help", "-v", "--version", "--init-only", "--bg", "--background", "--desktop", "--rewind-files"];
+pub const CLAUDE_COMMANDS: &[&str] = &[
+    "agents",
+    "attach",
+    "auth",
+    "auto-mode",
+    "doctor",
+    "gateway",
+    "import",
+    "install",
+    "logs",
+    "mcp",
+    "plugin",
+    "plugins",
+    "purge",
+    "respawn",
+    "rm",
+    "setup-token",
+    "stop",
+    "kill",
+    "ultrareview",
+    "update",
+    "upgrade",
+];
+const AGY_ONCE: &[&str] = &["-h", "-help", "--help", "-version", "--version"];
+/// The `Available subcommands:` of `fixtures/agy/help.txt` but `agentview`, which is an interactive view.
+pub const AGY_COMMANDS: &[&str] = &[
+    "acp",
+    "agent",
+    "agents",
+    "changelog",
+    "conversations",
+    "help",
+    "install",
+    "login",
+    "logout",
+    "mcp",
+    "mic-serve",
+    "models",
+    "plugin",
+    "plugins",
+    "remote-control",
+    "server",
+    "update",
+    "usage",
+];
+/// The agy flags with a value that its argument table does not hold.
+const AGY_VALUES: &[&str] = &["-i", "--prompt-interactive", "--hub-port"];
+/// The global flags of `fixtures/opencode/help/opencode.txt` that print or act once. Its subcommands come from
+/// `ClientSpec::subcommand`; `mini` is the one that is an interactive session.
+const OPENCODE_ONCE: &[&str] = &["-h", "--help", "-v", "--version", "--completions", "--wizard"];
+
+/// Whether `args` make the client print or act once and end, so that a tmux window would take the output away. A flag
+/// value is never read as a flag or as a subcommand; nothing after `--` counts.
+pub fn is_one_shot(agent: Agent, args: &[String]) -> bool {
+    let spec = agent.spec();
+    let (once, commands, values): (&[&str], &[&str], &[&str]) = match spec.verb {
+        "claude" => (CLAUDE_ONCE, CLAUDE_COMMANDS, &[]),
+        "agy" => (AGY_ONCE, AGY_COMMANDS, AGY_VALUES),
+        _ => (OPENCODE_ONCE, &[], &[]),
+    };
+    if (spec.subcommand)(args).is_some_and(|(_, sub)| sub != "mini") {
+        return true;
+    }
+    let mut positional = None;
+    let mut tokens = args.iter().map(String::as_str).take_while(|a| *a != "--").peekable();
+    while let Some(token) = tokens.next() {
+        if token.len() < 2 || !token.starts_with('-') {
+            positional.get_or_insert(token);
+            continue;
+        }
+        let (name, attached) = token.split_once('=').map_or((token, false), |(n, _)| (n, true));
+        // agy takes one dash for a long name too.
+        let long = (spec.verb == "agy" && !name.starts_with("--") && name.len() > 2).then(|| format!("-{name}"));
+        let name = long.as_deref().filter(|_| !once.contains(&name)).unwrap_or(name);
+        if once.contains(&name) {
+            return true;
+        }
+        if attached {
+            continue;
+        }
+        match spec.arg_flags.iter().find(|f| f.names.contains(&name)).map(|f| f.arity) {
+            Some(Arity::Required) => {
+                tokens.next();
+            }
+            Some(Arity::Optional) => {
+                tokens.next_if(|v| !v.starts_with('-'));
+            }
+            Some(Arity::Variadic) => while tokens.next_if(|v| !v.starts_with('-')).is_some() {},
+            _ if values.contains(&name) => {
+                tokens.next();
+            }
+            _ => {}
+        }
+    }
+    positional.is_some_and(|p| commands.contains(&p))
 }
 
 /// The arguments of `zygo` for the window: `args` (the verb and after) without `--tmux` and `--no-tmux` before `--`.
@@ -132,6 +238,7 @@ pub fn maybe_wrap(c: &Choice<'_>, cwd: &Path, paths: &Paths) -> Option<i32> {
         stdin_tty: std::io::stdin().is_terminal(),
         stdout_tty: std::io::stdout().is_terminal(),
         print: c.agent.spec().is_print(c.args),
+        one_shot: is_one_shot(c.agent, c.args),
         zygo_session: std::env::var_os("ZYGO_SESSION").is_some(),
         in_tmux: std::env::var_os("TMUX").is_some_and(|v| !v.is_empty()),
         tmux: Ok(()),
@@ -196,13 +303,21 @@ fn wrap(c: &Choice<'_>, cwd: &Path, paths: &Paths) -> Option<i32> {
     }
 }
 
+/// Removes the environment file of a window whose launcher is gone, the staged one too.
+pub(crate) fn discard_env(file: &Path) {
+    let mut staged = file.as_os_str().to_os_string();
+    staged.push(".tmp");
+    let _ = std::fs::remove_file(staged);
+    let _ = std::fs::remove_file(file);
+}
+
 /// What `ws wrap` found in its environment file.
 pub(crate) enum Adopted {
     /// The process has the caller's environment now.
     Ready,
     /// The launcher gave up: the window must end.
     Cancelled,
-    /// No file in time.
+    /// The launcher ended without it, or no file came in time.
     Missing,
 }
 
@@ -228,14 +343,15 @@ mod run {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicI32, Ordering};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use zygo_core::esc;
     use zygo_core::paths::Paths;
-    use zygo_workspace::enlist::{member_slug, LOCK_WAIT};
+    use zygo_workspace::enlist::{self, member_slug, LOCK_WAIT};
     use zygo_workspace::identity::{new_pane_key, slug};
     use zygo_workspace::mux::{self, Multiplexer, Mux, NewSession, NewWindow, SessionAnswer};
-    use zygo_workspace::state::{Phase, StateError, Store};
+    use zygo_workspace::state::{MemberState, Phase, StateError, Store, Workspace};
     use zygo_workspace::{snapshot, up};
 
     use super::{forwarded, Adopted, Choice};
@@ -250,8 +366,57 @@ mod run {
     const OF_PANE: [&str; 5] = ["TMUX", "TMUX_PANE", "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
     const SIZE: (u32, u32) = (200, 50);
 
+    /// The signal that arrived while [`Signals`] holds them; 0: none.
+    static SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+    extern "C" fn note_signal(sig: libc::c_int) {
+        SIGNAL.store(sig, Ordering::SeqCst);
+    }
+
+    /// SIGINT, SIGHUP and SIGTERM are only noted while this lives, so that a launch that one of them stops can remove
+    /// what it made (auto-tmux M7). A signal that was ignored stays ignored.
+    struct Signals(Vec<(libc::c_int, libc::sigaction)>);
+
+    impl Signals {
+        fn hold() -> Signals {
+            let mut old = Vec::new();
+            for sig in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+                // SAFETY: both structs are zeroed plain data that `sigaction` reads or fills; the handler only stores
+                // an atomic, which is async-signal-safe.
+                unsafe {
+                    let mut was: libc::sigaction = std::mem::zeroed();
+                    if libc::sigaction(sig, std::ptr::null(), &mut was) != 0 || was.sa_sigaction == libc::SIG_IGN {
+                        continue;
+                    }
+                    let mut new: libc::sigaction = std::mem::zeroed();
+                    new.sa_sigaction = note_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                    new.sa_flags = libc::SA_RESTART;
+                    if libc::sigaction(sig, &new, std::ptr::null_mut()) == 0 {
+                        old.push((sig, was));
+                    }
+                }
+            }
+            Signals(old)
+        }
+
+        fn got(&self) -> Option<i32> {
+            Some(SIGNAL.load(Ordering::SeqCst)).filter(|s| *s != 0)
+        }
+    }
+
+    impl Drop for Signals {
+        fn drop(&mut self) {
+            for (sig, was) in &self.0 {
+                // SAFETY: `was` is what `sigaction` gave for this signal.
+                unsafe { libc::sigaction(*sig, was, std::ptr::null_mut()) };
+            }
+        }
+    }
+
     /// The window of this launch.
     struct Made {
+        /// The workspace of the window; none outside a repository.
+        ws_id: Option<String>,
         socket: PathBuf,
         session: String,
         window: u32,
@@ -263,12 +428,14 @@ mod run {
     struct EnvFile {
         staged: PathBuf,
         path: PathBuf,
+        /// The lock of the staged file, held while this process lives: the window that waits sees it end.
+        _held: std::fs::File,
     }
 
     impl EnvFile {
         fn stage(dir: &Path) -> std::io::Result<EnvFile> {
             let name = format!("{}{}.env", new_pane_key(), new_pane_key());
-            let file = EnvFile { staged: dir.join(format!("{name}.tmp")), path: dir.join(name) };
+            let (staged, path) = (dir.join(format!("{name}.tmp")), dir.join(name));
             let mut body = Vec::new();
             for (k, v) in zygo_workspace::env::cleaned(std::env::vars_os().collect()) {
                 body.extend_from_slice(k.as_bytes());
@@ -276,8 +443,10 @@ mod run {
                 body.extend_from_slice(v.as_bytes());
                 body.push(0);
             }
-            write_private(&file.staged, &body)?;
-            Ok(file)
+            let held = write_private(&staged, b"")?;
+            held.lock()?;
+            (&held).write_all(&body)?;
+            Ok(EnvFile { staged, path, _held: held })
         }
 
         fn release(&self) -> std::io::Result<()> {
@@ -286,13 +455,27 @@ mod run {
 
         /// An empty file tells a window that waits to end.
         fn cancel(&self) {
-            let _ = std::fs::remove_file(&self.staged);
             let _ = write_private(&self.path, b"");
+            let _ = std::fs::remove_file(&self.staged);
         }
     }
 
-    fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(body)
+    fn write_private(path: &Path, body: &[u8]) -> std::io::Result<std::fs::File> {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+        file.write_all(body)?;
+        Ok(file)
+    }
+
+    /// Whether no launcher will release the environment file `file`: its staged file is gone or no longer locked.
+    fn abandoned(file: &Path) -> bool {
+        let mut staged = file.as_os_str().to_os_string();
+        staged.push(".tmp");
+        let gone = match std::fs::File::open(staged) {
+            Ok(f) => f.try_lock().is_ok(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        // A release can come between the two looks.
+        gone && !file.exists()
     }
 
     /// The folder of the environment files and locks, private, with the old files removed.
@@ -314,7 +497,9 @@ mod run {
         let body = loop {
             match std::fs::read(file) {
                 Ok(b) => break b,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && Instant::now() < until && !abandoned(file) => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
                 Err(_) => return Adopted::Missing,
             }
         };
@@ -350,6 +535,12 @@ mod run {
             Ok((major, minor)) => return Err(format!("tmux {major}.{minor} is too old; 3.2 or later is needed")),
             Err(e) => return Err(format!("cannot read the tmux version: {}", esc(&e.to_string()))),
         }
+        let term = std::env::var_os("TERM");
+        if !term_usable(term.as_deref(), cwd) {
+            let term = term.map_or_else(|| "(not set)".into(), |t| esc(&t.to_string_lossy()));
+            return Err(format!("tmux cannot use the terminal type {term}"));
+        }
+        let signals = Signals::hold();
         let env = EnvFile::stage(&wrap_dir(paths).map_err(cannot_write)?).map_err(cannot_write)?;
         let made = match up::preflight(paths, &tmux, None, cwd) {
             Ok(target) => in_repository(c, cwd, paths, &tmux, target, &env),
@@ -362,6 +553,15 @@ mod run {
             }
             Err(e) => Err(e.message),
         };
+        if let Some(sig) = signals.got() {
+            match &made {
+                Ok(made) => give_up(paths, &mux::open(tmux, Some(made.socket.clone())), made, &env),
+                Err(_) => {
+                    let _ = std::fs::remove_file(&env.staged);
+                }
+            }
+            return Ok(Some(128 + sig));
+        }
         let made = made.inspect_err(|_| {
             let _ = std::fs::remove_file(&env.staged);
         })?;
@@ -370,11 +570,33 @@ mod run {
             env.cancel();
             return Err(cannot_write(e));
         }
+        drop(signals);
         Ok(Some(attach(&mux, &made)))
+    }
+
+    /// Whether tmux can attach a client on a terminal of type `term`: it needs `clear`. `tput`, when there is one,
+    /// answers for the type as tmux will; without it only the types that never can are refused.
+    fn term_usable(term: Option<&OsStr>, cwd: &Path) -> bool {
+        if term.is_none_or(|t| t.is_empty() || t == "dumb" || t == "unknown") {
+            return false;
+        }
+        let tput = super::super::doctor::absolute_entries(std::env::var_os("PATH").as_deref())
+            .and_then(|entries| which::which_in("tput", Some(entries), cwd).ok());
+        let Some(tput) = tput else { return true };
+        let null = std::process::Stdio::null;
+        std::process::Command::new(tput).arg("clear").stdin(null()).stdout(null()).stderr(null()).status().map_or(true, |s| s.success())
     }
 
     fn cannot_write(e: std::io::Error) -> String {
         format!("cannot write the environment file of the window: {}", esc(&e.to_string()))
+    }
+
+    /// Ends the window of a launch that a signal stopped, before its environment was released.
+    fn give_up(paths: &Paths, mux: &Mux, made: &Made, env: &EnvFile) {
+        if let Some(id) = &made.ws_id {
+            crate::cmd::ws::down_when_last(&Store::open(paths, id), mux, &made.socket, id, &made.pane);
+        }
+        env.cancel();
     }
 
     fn attach(mux: &Mux, made: &Made) -> i32 {
@@ -444,21 +666,54 @@ mod run {
             up::select_auto_tmux_server(ws.as_ref(), &config, &target.id, runtime.as_deref(), systemd_run.as_deref()).map_err(|e| e.message)?;
         let mux = server.open(tmux);
         let argv = window_argv(Some(&target.id), env);
-        let window_name = c.name.map(str::to_string).unwrap_or_else(|| member_slug(&folder_name(&target.top)));
+        let folder = folder_name(&target.top);
+        // The records of earlier wrapped launches that no saved pane holds.
+        if let Some(keep) = zygo_config::parse_duration(&config.mail.keep) {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let _ = enlist::sweep_closed(&store, keep, now, enlist::WAIT);
+        }
         let zygo = PathBuf::from(&argv[0]);
         let mut made: Option<Made> = None;
         let mut new_session: Option<String> = None;
         let written = store.update(LOCK_WAIT, &mut |ws| {
             let name = if ws.name.is_empty() { target.name.clone() } else { ws.name.clone() };
-            if matches!(ws.phase, Phase::Building | Phase::Draining) {
-                anyhow::bail!("workspace {name} is {}", if ws.phase == Phase::Building { "building" } else { "draining" });
+            let busy = match ws.phase {
+                Phase::Building => Some("building"),
+                Phase::Draining => Some("draining"),
+                // `down` kills the session of a stopping workspace, a new window with it.
+                Phase::Stopping => Some("stopping"),
+                Phase::Up | Phase::Down => None,
+            };
+            if let Some(word) = busy {
+                anyhow::bail!("workspace {name} is {word}");
             }
             let session = if ws.tmux_session.is_empty() { format!("zygo-{name}") } else { ws.tmux_session.clone() };
+            // The mail name of a launch with no `--name` (auto-tmux M4), chosen under this lock and kept on the pane until
+            // the launch in it writes its record, so that two launches at one time get two names.
+            let derived = |ws: &Workspace, taken: &[String]| {
+                if c.name.is_some() {
+                    return None;
+                }
+                let names = enlist::derived_names(&name, &target.id, &folder);
+                names.into_iter().find(|n| !enlist::name_held(&store, ws, n) && !taken.contains(n))
+            };
+            let title = |member: &Option<String>| c.name.map(str::to_string).or_else(|| member.clone()).unwrap_or_else(|| member_slug(&folder));
+            let member_name;
             let (window, pane) = match mux.session_exists(&session) {
                 SessionAnswer::Exists => {
                     if mux.show_session_option(&session, WS_OPTION)?.as_deref() != Some(target.id.as_str()) {
                         anyhow::bail!("tmux session {session} exists and is not workspace {name}");
                     }
+                    // `zygo restore` makes the session without them.
+                    up::install_session_hooks(&mux, &session, &zygo, &target.id)?;
+                    let mut taken = Vec::new();
+                    for line in mux.list_panes(&session)? {
+                        if let Ok(Some(n)) = mux.show_pane_option(&mux::parse_pane_line(&line)?.1.id, member::NAME_OPTION) {
+                            taken.push(n);
+                        }
+                    }
+                    member_name = derived(ws, &taken);
+                    let window_name = title(&member_name);
                     let w = mux.new_window(&NewWindow { session: &session, name: Some(&window_name), start_dir: cwd, argv: &argv, hold: false })?;
                     up::install_window_hooks(&mux, &session, &zygo, &target.id, w)?;
                     let pane = pane_of(&mux, &session, w).map_err(anyhow::Error::msg)?;
@@ -477,6 +732,8 @@ mod run {
                         argv: &argv,
                         owner: Some((&target.id, &new_pane_key())),
                     };
+                    member_name = derived(ws, &[]);
+                    let window_name = title(&member_name);
                     let w = mux.new_session(&spec).inspect_err(|_| {
                         // The command list can fail after it made the session.
                         if mux.show_session_option(&session, WS_OPTION).ok().flatten().as_deref() == Some(target.id.as_str()) {
@@ -492,10 +749,22 @@ mod run {
                     {
                         anyhow::bail!("the tmux server of {name} is not in slice {}", esc(slice));
                     }
+                    // D12: the snapshot of the new session replaces the layout, so the saved panes that `up` could resume
+                    // go aside first. No pane launcher is live here.
+                    let resumable = |m: &MemberState| matches!(m, MemberState::Running | MemberState::Resumable);
+                    if ws.panes.iter().any(|p| ws.members.get(&p.key).is_some_and(|m| resumable(&m.state))) {
+                        ws.set_aside();
+                    } else {
+                        ws.windows.clear();
+                        ws.panes.clear();
+                    }
                     (w, pane)
                 }
                 SessionAnswer::Error { message } => anyhow::bail!("tmux: {}", esc(&message)),
             };
+            if let Some(n) = &member_name {
+                mux.set_pane_option(&pane, member::NAME_OPTION, n)?;
+            }
             let socket = private_socket(&mux, &session).map_err(anyhow::Error::msg)?;
             if ws.name.is_empty() {
                 ws.name = name;
@@ -511,12 +780,14 @@ mod run {
                 ws.phase_since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
             }
             ws.snapshot_seq += 1;
-            made = Some(Made { socket, session, window, pane });
+            made = Some(Made { ws_id: Some(target.id.clone()), socket, session, window, pane });
             Ok(())
         });
         match (written, made) {
             (Ok(state), Some(made)) => {
-                let _ = snapshot::after_write(paths, &mux::open(tmux.to_path_buf(), state.tmux_socket), &target.id, snapshot::OP_WAIT);
+                // The new pane is in the saved layout at once, so a crash before the first hook loses nothing.
+                let mux = mux::open(tmux.to_path_buf(), state.tmux_socket);
+                let _ = snapshot::run(paths, &mux, &target.id, None, false, snapshot::OP_WAIT);
                 Ok(made)
             }
             (result, _) => {
@@ -571,7 +842,7 @@ mod run {
             }
             mux.set_window_option(&mux::window_target(&session, window), "remain-on-exit", "off").map_err(tmux_error)?;
             let pane = pane_of(&mux, &session, window)?;
-            Ok(Made { socket: private_socket(&mux, &session)?, session: session.clone(), window, pane })
+            Ok(Made { ws_id: None, socket: private_socket(&mux, &session)?, session: session.clone(), window, pane })
         };
         ready().inspect_err(|_| {
             env.cancel();
