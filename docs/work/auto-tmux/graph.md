@@ -46,3 +46,4 @@
 | 2026-12-23 | N2 finding for the completion fix pass: stuck-build repair kills only the base session, attached views keep its panes alive (crates/zygo-workspace/src/repair.rs:134) |
 | 2026-12-23 | N3 findings to check in the completion review: a cleanly closed last pane stays in the saved layout, so a later zygo up may rebuild it; zygo down during a clean exit is untested; detach-on-destroy off moves the terminal to another session (crates/zygo/src/cmd/ws.rs close_views) |
 | 2026-12-23 | N4 findings for the fix pass: a wrap into a down workspace lets the next snapshot replace the saved panes (snapshot.rs:362); claude -- --version or mcp list wraps and its output vanishes (auto_tmux.rs:134) |
+| 2026-12-23 | N4 finding for the fix pass: profile auto_tmux defined only in .zygo.toml is not read (auto_tmux.rs:161) |
