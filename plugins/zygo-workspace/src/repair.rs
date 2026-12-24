@@ -52,15 +52,31 @@ fn owned(mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<()> {
     }
 }
 
-/// Whether a grouped view of workspace `ws` holds the windows of its gone session, as `down` finds it: only
-/// `attach_grouped` names a view `zygo-view-*` and marks it with the `@zygo-ws` of its base.
-fn views_hold(mux: &dyn Multiplexer, ws: &Workspace) -> anyhow::Result<bool> {
-    for view in mux.group_views(&ws.tmux_session).map_err(tmux)?.iter().filter(|v| v.starts_with("zygo-view-")) {
-        if mux.show_session_option(view, WS_OPTION).map_err(tmux)?.as_deref() == Some(ws.id.as_str()) {
-            return Ok(true);
+/// The grouped views of workspace `id` in the group of `session`, which keep its windows alive when `session` is gone.
+/// Only `attach_grouped` names a view `zygo-view-*`, and it marks it with the `@zygo-ws` of its base; a session that the
+/// user put in the group has another name.
+pub fn owned_views(mux: &dyn Multiplexer, session: &str, id: &str) -> Result<Vec<String>, MuxError> {
+    let mut owned = Vec::new();
+    for view in mux.group_views(session)?.into_iter().filter(|v| v.starts_with("zygo-view-")) {
+        if mux.show_session_option(&view, WS_OPTION)?.as_deref() == Some(id) {
+            owned.push(view);
         }
     }
-    Ok(false)
+    Ok(owned)
+}
+
+/// Kills [`owned_views`] and no other session, before a new `session` takes their place: a grouped attach to the new one
+/// is refused while they run. The caller has no live agent.
+pub fn kill_owned_views(mux: &dyn Multiplexer, session: &str, id: &str) -> Result<(), MuxError> {
+    for view in owned_views(mux, session, id)? {
+        mux.kill_session(&view).or_else(|e| if e.is_gone() { Ok(()) } else { Err(e) })?;
+    }
+    Ok(())
+}
+
+/// The line, without the `zygo: ` prefix, of a gone `session` whose [`owned_views`] still run its panes.
+pub(crate) fn gone_views_line(name: &str, session: &str) -> String {
+    format!("{name}: tmux session {session} is gone but grouped views still run its panes; close those terminals or run zygo down --now -- {name}")
 }
 
 /// Stops the session and its grouped views, which keep its windows alive (auto-tmux design §4.3). Nothing to stop is
@@ -156,7 +172,7 @@ fn repair_phase(store: &Store, mux: &dyn Multiplexer, zygo: &Path, ws: Workspace
     if !exists {
         // Owned grouped views still run the panes of the gone session, so the server is reached. With a live member
         // nothing is killed and the phase is `up`, so `down --now` can stop the views; with none, they go here.
-        if views_hold(mux, &ws)? {
+        if !owned_views(mux, &ws.tmux_session, &ws.id).map_err(tmux)?.is_empty() {
             let live = live_members(store, &ws);
             if !live.is_empty() {
                 return keep_up(store, &ws.name, &live);

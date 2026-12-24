@@ -26,9 +26,13 @@ use zygo_workspace::{admin, repair, snapshot};
 const ID: &str = "0123456789abcdef";
 const S5: Duration = Duration::from_secs(5);
 
+/// An executable `#!/bin/sh` file at `path`. A child process writes it, so this process never holds it open for
+/// writing: a test thread that forks at that time would keep that descriptor, and an exec of the file would then fail
+/// with "Text file busy".
 fn script(path: &Path, body: &str) -> PathBuf {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut c = Command::new("/bin/sh").args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"]).arg(path).stdin(Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut c.stdin.take().unwrap(), format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success(), "cannot write {}", path.display());
     path.to_path_buf()
 }
 
@@ -651,61 +655,115 @@ fn down_now_stops_the_views_after_a_repair_of_a_gone_base() {
     }
 }
 
-#[test] // `up` with the base gone and a live agent in a view: one line, no new session, the agent's pane stays
+/// A repository `app` whose base `zygo-app` is gone while the view `zygo-view-a` of the workspace still runs; the
+/// state has `phase`. Returns the repository, its workspace id and the store.
+fn gone_base(t: &TempDir, s: &PrivateServer, phase: Phase) -> (PathBuf, String, Store) {
+    let repo = t.path().canonicalize().unwrap().join("app");
+    fs::create_dir(&repo).unwrap();
+    let git = Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").status();
+    assert!(git.unwrap().success());
+    let id = workspace_id(&repo.join(".git"));
+    base_and_view(s, &id);
+    let store = Store::open(&paths(t.path()), &id);
+    store
+        .update(S5, &mut |ws| {
+            ws.name = "app".into();
+            ws.tmux_session = "zygo-app".into();
+            ws.common_dir = repo.join(".git");
+            ws.main_root = repo.clone();
+            ws.loadout = "solo".into();
+            ws.tmux_socket = Some(s.socket().to_path_buf());
+            ws.phase = phase;
+            Ok(())
+        })
+        .unwrap();
+    s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+    (repo, id, store)
+}
+
+/// `zygo up --no-attach` in `repo`: the exit code and stderr.
+fn run_up(t: &Path, s: &PrivateServer, repo: &Path) -> (i32, String) {
+    let o = UpOpts {
+        name: None,
+        loadout: None,
+        reset: false,
+        no_attach: true,
+        cwd: repo.to_path_buf(),
+        zygo: script(&t.join("zygo"), "exec sleep 30"),
+        tmux: s.wrapper().to_path_buf(),
+        tmux_env: None,
+        zygo_session: None,
+        vars: [("PATH".into(), std::env::var_os("PATH").unwrap_or_default())].into(),
+        paths: paths(t),
+        config: Config::default(),
+        default_loadout_set: false,
+        git: None,
+        runtime_dir: None,
+        systemd_run: None,
+        proc_dir: None,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = up::testing::run_with(&o, &mut out, &mut err);
+    (code, String::from_utf8(err).unwrap())
+}
+
+const GONE_VIEWS: &str =
+    "zygo: app: tmux session zygo-app is gone but grouped views still run its panes; close those terminals or run zygo down --now -- app\n";
+
+#[test] // `up` and `attach` with the base gone and a live agent in a view: one line, no new session, the pane stays
 fn up_after_a_repair_of_a_gone_base_refuses_and_keeps_the_live_agent() {
     for from in DEAD.into_iter().chain([Phase::Up]) {
         let Some(s) = srv() else { return };
         let t = TempDir::new().unwrap();
-        let repo = t.path().canonicalize().unwrap().join("app");
-        fs::create_dir(&repo).unwrap();
-        let git = Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").status();
-        assert!(git.unwrap().success());
-        let id = workspace_id(&repo.join(".git"));
-        base_and_view(&s, &id);
-        let store = Store::open(&paths(t.path()), &id);
-        store
-            .update(S5, &mut |ws| {
-                ws.name = "app".into();
-                ws.tmux_session = "zygo-app".into();
-                ws.common_dir = repo.join(".git");
-                ws.main_root = repo.clone();
-                ws.loadout = "solo".into();
-                ws.tmux_socket = Some(s.socket().to_path_buf());
-                ws.phase = from;
-                Ok(())
-            })
-            .unwrap();
-        s.run(&["kill-session", "-t", "=zygo-app:"]).unwrap();
+        let (repo, _, store) = gone_base(&t, &s, from);
         let _live = live_member(t.path(), &store);
         let pane = || s.run(&["list-panes", "-t", "=zygo-view-a:", "-F", "#{pane_pid}|#{pane_dead}"]).unwrap();
         let before = pane();
-        let o = UpOpts {
-            name: None,
-            loadout: None,
-            reset: false,
-            no_attach: true,
-            cwd: repo.clone(),
-            zygo: script(&t.path().join("zygo"), "exit 0"),
-            tmux: s.wrapper().to_path_buf(),
-            tmux_env: None,
-            zygo_session: None,
-            vars: [("PATH".into(), std::env::var_os("PATH").unwrap_or_default())].into(),
-            paths: paths(t.path()),
-            config: Config::default(),
-            default_loadout_set: false,
-            git: None,
-            runtime_dir: None,
-            systemd_run: None,
-            proc_dir: None,
-        };
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = up::testing::run_with(&o, &mut out, &mut err);
-        let err = String::from_utf8(err).unwrap();
-        let line = format!("zygo: app has live agents (pane kaaaaaaaa) but its tmux session cannot be reached at {}\n", s.socket().display());
-        assert_eq!((code, err), (1, line), "{from:?}");
+        assert_eq!(run_up(t.path(), &s, &repo), (1, GONE_VIEWS.to_string()), "{from:?}");
         assert_eq!(sessions(&s), ["other", "zygo-view-a"], "{from:?}");
         assert_eq!(pane(), before, "{from:?}");
         let ws = store.read().unwrap().unwrap();
         assert_eq!((ws.phase, ws.members.len()), (Phase::Up, 1), "{from:?}");
+        // The attach verb says the same.
+        let exe = std::env::current_exe().unwrap();
+        let o = Command::new(exe)
+            .args(["--exact", "attach_in_a_child", "--nocapture", "--include-ignored"])
+            .env("ZYGO_TEST_ATTACH", t.path())
+            .env("ZYGO_TEST_TMUX", s.wrapper())
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&o.stderr).contains(GONE_VIEWS), "{from:?}: {}", String::from_utf8_lossy(&o.stderr));
     }
+}
+
+/// The body of an `attach` whose stderr the parent test reads: `attach` prints to the process streams.
+#[test]
+#[ignore = "run by up_after_a_repair_of_a_gone_base_refuses_and_keeps_the_live_agent"]
+fn attach_in_a_child() {
+    let Some(t) = std::env::var_os("ZYGO_TEST_ATTACH").map(PathBuf::from) else { return };
+    let tmux = PathBuf::from(std::env::var_os("ZYGO_TEST_TMUX").unwrap());
+    assert_eq!(up::attach(&paths(&t), &tmux, None, Some("app"), &t), 1);
+}
+
+#[test] // no live agent and phase `up`: the views of this workspace go before the new base; another's view stays
+fn up_replaces_a_gone_base_and_kills_only_the_views_that_it_owns() {
+    let Some(s) = srv() else { return };
+    let t = TempDir::new().unwrap();
+    let (repo, _, store) = gone_base(&t, &s, Phase::Up);
+    view(&s, "zygo-view-a", "zygo-view-b");
+    s.run(&["set-option", "-t", "=zygo-view-b:", "@zygo-ws", "fedcba9876543210"]).unwrap();
+    let (code, err) = run_up(t.path(), &s, &repo);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sessions(&s), ["other", "zygo-app", "zygo-view-b"], "{err}");
+    assert_eq!(phase(&store), Phase::Up);
+}
+
+#[test] // the same, with no view of another: the new base takes a grouped attach again
+fn up_after_leftover_views_leaves_a_base_that_takes_a_view() {
+    let Some(s) = srv() else { return };
+    let t = TempDir::new().unwrap();
+    let (repo, _, _) = gone_base(&t, &s, Phase::Up);
+    let (code, err) = run_up(t.path(), &s, &repo);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sessions(&s), ["other", "zygo-app"], "{err}");
 }

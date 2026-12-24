@@ -28,7 +28,7 @@ use crate::drain::{self, Idle};
 use crate::enlist;
 use crate::identity::{valid_pane_key, valid_ws_id};
 use crate::mux::{self, check_path, parse_pane_line, Multiplexer, MuxError, SessionAnswer, MIN_VERSION};
-use crate::repair::{check_saved_socket, repair, repair_failure};
+use crate::repair::{check_saved_socket, gone_views_line, owned_views, repair, repair_failure};
 use crate::snapshot::{self, SkipReason, SnapshotOutcome, OP_WAIT};
 use crate::state::{list_all, MemberRecord, MemberState, OpLock, Phase, StateError, Store, Subagent, Workspace};
 use crate::up::{self, check_server, not_owned, socket_is_private, unreachable, Exit};
@@ -592,18 +592,6 @@ fn in_session(answer: &str, session: &str) -> bool {
     name == session || group == session
 }
 
-/// Whether `session` is gone and a grouped view of workspace `id` still holds its windows: a view carries the
-/// `@zygo-ws` of the session that it was made from.
-fn owned_views(mux: &dyn Multiplexer, session: &str, id: &str) -> Result<bool, MuxError> {
-    // Only `attach_grouped` marks a view; a session that the user put in the group has another name.
-    for view in mux.group_views(session)?.iter().filter(|v| v.starts_with("zygo-view-")) {
-        if mux.show_session_option(view, WS_OPTION)?.as_deref() == Some(id) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// The line of a target whose tmux server cannot be reached (round 3, M2).
 fn unreachable_server(name: &str, error: &str) -> String {
     format!(
@@ -675,7 +663,8 @@ fn any_session(opts: &DownOpts, targets: &[Workspace]) -> Result<bool, Exit> {
             SessionAnswer::Exists => any = true,
             // Only `--now` stops the views of a gone session; without it the refusal prints in the foreground.
             SessionAnswer::Gone => {
-                any |= opts.now && owned_views(&mux, &ws.tmux_session, &ws.id).map_err(|e| Exit { code: 1, message: format!("zygo: tmux: {e}") })?;
+                any |= opts.now
+                    && !owned_views(&mux, &ws.tmux_session, &ws.id).map_err(|e| Exit { code: 1, message: format!("zygo: tmux: {e}") })?.is_empty();
             }
             SessionAnswer::Error { message } => return Err(Exit { code: 1, message: format!("zygo: tmux: {message}") }),
         }
@@ -1165,13 +1154,10 @@ impl Run<'_> {
         let mux = up::server(&opts.tmux, ws.tmux_socket.as_deref(), opts.tmux_env.as_deref());
         match mux.session_exists(&ws.tmux_session) {
             SessionAnswer::Gone => {
-                match owned_views(&mux, &ws.tmux_session, &id) {
+                match owned_views(&mux, &ws.tmux_session, &id).map(|v| !v.is_empty()) {
                     // The base session is gone, so nothing can drain the panes: only `--now` stops them.
                     Ok(true) if !opts.now => {
-                        self.e(&format!(
-                            "zygo: {name}: tmux session {s} is gone but grouped views still run its panes; close those terminals or run zygo down --now -- {name}",
-                            s = ws.tmux_session
-                        ));
+                        self.e(&format!("zygo: {}", gone_views_line(&name, &ws.tmux_session)));
                         return self.fail(1);
                     }
                     Ok(true) => {
@@ -1599,7 +1585,7 @@ impl Run<'_> {
                 Err(e) => Some(format!("zygo: tmux: {e}")),
             },
             // The base session ended during the drain; its grouped views would keep the panes alive.
-            SessionAnswer::Gone => match owned_views(&mux, &ws.tmux_session, &id) {
+            SessionAnswer::Gone => match owned_views(&mux, &ws.tmux_session, &id).map(|v| !v.is_empty()) {
                 Ok(true) => mux.kill_session_group(&ws.tmux_session).err().filter(|e| !e.is_gone()).map(|e| format!("zygo: tmux: {e}")),
                 Ok(false) => None,
                 Err(e) => Some(format!("zygo: tmux: {e}")),

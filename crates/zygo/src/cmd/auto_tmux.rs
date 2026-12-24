@@ -352,7 +352,7 @@ mod run {
     use zygo_workspace::identity::{new_pane_key, slug};
     use zygo_workspace::mux::{self, Multiplexer, Mux, NewSession, NewWindow, SessionAnswer};
     use zygo_workspace::state::{MemberState, Phase, StateError, Store, Workspace};
-    use zygo_workspace::{snapshot, up};
+    use zygo_workspace::{repair, snapshot, up};
 
     use super::{forwarded, Adopted, Choice};
     use crate::cmd::member;
@@ -723,6 +723,8 @@ mod run {
                     if let Some(key) = store.live_launcher(ws) {
                         anyhow::bail!("workspace {name} runs on another tmux server (pane {key} is live)");
                     }
+                    // Views that the gone session left would keep a grouped attach to the new one out.
+                    repair::kill_owned_views(&mux, &session, &target.id)?;
                     let spec = NewSession {
                         name: &session,
                         start_dir: cwd,

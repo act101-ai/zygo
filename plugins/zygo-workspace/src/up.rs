@@ -33,7 +33,7 @@ use crate::mux::{
     NewSession, NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
 };
 use crate::pool;
-use crate::repair::{check_saved_socket, repair, repair_failure};
+use crate::repair::{check_saved_socket, gone_views_line, kill_owned_views, owned_views, repair, repair_failure};
 use crate::snapshot;
 use crate::state::{
     list_all, read_state_capped, BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Phase, StateBytes, StateError, Store, Window, Workspace,
@@ -1733,7 +1733,9 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             if let Some(cur) = &ws
                 && let Some(key) = store.live_launcher(cur)
             {
-                return Err(fail(format!("zygo: {}", unreachable(&name, &key, mux6.socket()))));
+                let held = !owned_views(&mux6, &session, &id).map_err(tmux_err)?.is_empty();
+                let line = if held { gone_views_line(&name, &session) } else { unreachable(&name, &key, mux6.socket()) };
+                return Err(fail(format!("zygo: {line}")));
             }
         }
         SessionAnswer::Error { message } => return Err(fail(format!("zygo: tmux: {message}"))),
@@ -1964,6 +1966,10 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     // Round 3 R3-1: a failed `new-session` can still leave a session. Ours (`@zygo-ws` is the id): `phase` stays
     // `building` and the next `up` repairs it (AU67). None: the undo. Another owner's or none: AU63 and the undo. An
     // answer that tells neither keeps `building`; the next `up` asks again.
+    // The views that a gone session left go first; no agent is live here (step 6).
+    if let Err(e) = kill_owned_views(&mux6, &session, &id) {
+        return Err(undo(err, 1, format!("zygo: tmux: {e}")));
+    }
     let first_index = match mux9.new_session(&spec) {
         Ok(i) => i,
         Err(e) => {
@@ -2526,7 +2532,11 @@ fn attach_to(
         SessionAnswer::Exists => {}
         SessionAnswer::Gone => {
             match Store::open(paths, &t.id).live_launcher(&ws) {
-                Some(key) => say(err, &format!("zygo: {}", unreachable(&t.name, &key, Some(&socket)))),
+                Some(key) => match owned_views(&mux, &ws.tmux_session, &t.id) {
+                    Ok(views) if views.is_empty() => say(err, &format!("zygo: {}", unreachable(&t.name, &key, Some(&socket)))),
+                    Ok(_) => say(err, &format!("zygo: {}", gone_views_line(&t.name, &ws.tmux_session))),
+                    Err(e) => say(err, &format!("zygo: tmux: {e}")),
+                },
                 None => say(err, &down),
             }
             return 1;

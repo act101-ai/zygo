@@ -906,3 +906,31 @@ fn forget_pane_and_reset_reach_the_panes_set_aside() {
     assert!(ws.aside_panes.is_empty() && ws.aside_windows.is_empty());
     assert!(!keys(&rig, "zygo-repo").iter().any(|k| k == SAVED));
 }
+
+#[test] // the base session is gone and no agent is live: the wrap kills the leftover views of this workspace only
+fn a_wrap_of_a_gone_base_kills_the_leftover_views_that_it_owns() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, id) = repo(&rig);
+    Store::open(&rig.h.paths, &id)
+        .update(BOUND, &mut |w| {
+            w.name = "repo".into();
+            w.tmux_session = "zygo-repo".into();
+            w.common_dir = dir.join(".git");
+            w.main_root = dir.clone();
+            w.phase = Phase::Up;
+            w.tmux_socket = Some(rig.socket());
+            Ok(())
+        })
+        .unwrap();
+    rig.run(&["new-session", "-d", "-s", "zygo-repo", "sleep 30"]).unwrap();
+    for (view, owner) in [("zygo-view-mine", id.as_str()), ("zygo-view-other", "fedcba9876543210")] {
+        rig.run(&["new-session", "-d", "-t", "=zygo-repo", "-s", view]).unwrap();
+        rig.run(&["set-option", "-t", &format!("={view}:"), "@zygo-ws", owner]).unwrap();
+    }
+    rig.run(&["kill-session", "-t", "=zygo-repo:"]).unwrap();
+    let (t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    let sessions = rig.lines(&["list-sessions", "-F", "#{session_name}"]);
+    assert!(!sessions.iter().any(|s| s == "zygo-view-mine"), "{sessions:?}");
+    assert!(sessions.iter().any(|s| s == "zygo-view-other") && sessions.iter().any(|s| s == "zygo-repo"), "{sessions:?}");
+}
