@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use zygo_config::repo_file::exited_unreaped;
 use zygo_config::repo_file::kill_group;
 
+use crate::env::{REMOVE_ALWAYS, REMOVE_INSIDE_AGENT};
 use crate::identity::{valid_pane_key, valid_ws_id};
 
 use super::{
@@ -643,12 +644,34 @@ impl Multiplexer for Tmux {
             return Err(MuxError::Failed { message: format!("grouped views of an earlier {base} still run; close them first") });
         }
         let owner = self.show_session_option(base, "@zygo-ws")?.filter(|id| valid_ws_id(id));
+        // A window or a split that the user makes in the view takes its environment and hooks from the view.
+        let env = self.call(&["show-environment", "-t", &session_target(base)])?;
+        let hooks = self.call(&["show-hooks", "-t", &session_target(base)])?;
         let (exact_base, exact_view) = (format!("={base}"), session_target(view));
         let mut c = self.command(false, false);
         c.args(["has-session", "-t", &session_target(base), ";", "new-session", "-t", &exact_base, "-s", view]);
         c.args([";", "set-option", "-t", &exact_view, "--", "destroy-unattached", "on"]);
+        // A global `off` would move the terminal to another session when the last window ends.
+        c.args([";", "set-option", "-t", &exact_view, "--", "detach-on-destroy", "on"]);
         if let Some(id) = &owner {
             c.args([";", "set-option", "-t", &exact_view, "--", "@zygo-ws", id]);
+        }
+        for line in env.lines() {
+            if let Some(name) = line.strip_prefix('-') {
+                if REMOVE_ALWAYS.contains(&name) || REMOVE_INSIDE_AGENT.contains(&name) {
+                    c.args([";", "set-environment", "-r", "-t", &exact_view, "--", name]);
+                }
+            } else if let Some(id) = line.strip_prefix("ZYGO_WORKSPACE=").filter(|id| valid_ws_id(id)) {
+                c.args([";", "set-environment", "-t", &exact_view, "--", "ZYGO_WORKSPACE", id]);
+            }
+        }
+        // `show-hooks` prints each command in the form that tmux reads again.
+        for (event, command) in hooks.lines().filter_map(|l| l.split_once(' ')).filter(|(e, c)| e.ends_with(']') && !c.is_empty()) {
+            let command = match command.strip_suffix(';') {
+                Some(head) => format!("{head}\\;"),
+                None => command.to_string(),
+            };
+            c.args([";", "set-hook", "-t", &exact_view, "--", event, &command]);
         }
         c.args([";", "select-window", "-t", &window_target(view, window)]);
         let status = c.status().map_err(|e| MuxError::Spawn { message: e.to_string() })?;

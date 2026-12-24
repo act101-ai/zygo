@@ -296,6 +296,11 @@ fn attach_grouped_attaches_a_view_that_dies_with_the_terminal() {
             f = fifo.display()
         ),
     );
+    // What the view must take from the base (a window made in it is a workspace window).
+    s.run(&["set-environment", "-t", "=zygo-app:", "ZYGO_WORKSPACE", ID]).unwrap();
+    s.run(&["set-environment", "-r", "-t", "=zygo-app:", "ZYGO_PANE"]).unwrap();
+    s.run(&["set-hook", "-t", "=zygo-app:", "after-new-window", "run-shell -b \"true 'a b' ## ;\""]).unwrap();
+    s.run(&["set-option", "-g", "detach-on-destroy", "off"]).unwrap();
     let m = mux::open(control, None);
     let attach = std::thread::spawn(move || m.attach_grouped("zygo-app", "zygo-view-t", 1));
     let show = |target: &str, format: &str| s.run(&["display-message", "-p", "-t", target, format]).unwrap_or_default();
@@ -304,6 +309,14 @@ fn attach_grouped_attaches_a_view_that_dies_with_the_terminal() {
     assert_eq!(s.run(&["show-options", "-qv", "-t", "=zygo-view-t:", "@zygo-ws"]).unwrap(), ID);
     assert_eq!(s.run(&["show-options", "-qv", "-t", "=zygo-app:", "destroy-unattached"]).unwrap(), "off");
     assert_eq!(show("=zygo-app:", "#{window_index}"), "0", "the base keeps its own current window");
+    assert_eq!(s.run(&["show-options", "-qv", "-t", "=zygo-view-t:", "detach-on-destroy"]).unwrap(), "on");
+    let env = |session: &str, name: &str| s.run(&["show-environment", "-t", session, name]).unwrap_or_default();
+    assert_eq!(env("=zygo-view-t:", "ZYGO_WORKSPACE"), format!("ZYGO_WORKSPACE={ID}"));
+    assert_eq!(env("=zygo-view-t:", "ZYGO_PANE"), "-ZYGO_PANE");
+    let hooks = |session: &str| {
+        s.run(&["show-hooks", "-t", session]).unwrap().lines().filter(|l| l.starts_with("after-new-window")).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(hooks("=zygo-view-t:"), hooks("=zygo-app:"));
     s.run(&["detach-client", "-s", "=zygo-view-t"]).unwrap();
     assert_eq!(attach.join().unwrap(), Ok(0));
     wait_for("the view is destroyed", || sessions(&s) == ["zygo-app"]);
