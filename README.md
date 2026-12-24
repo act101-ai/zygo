@@ -137,6 +137,9 @@ On Windows, including Git Bash, set `ZYGO_NERD_FONT=1` after you install the fon
 ### Native Terminal Multiplexing (v0.2.1)
 
 - All coding agents in a workspace are automatically enlisted in a tmux session.
+- `zygo claude`, `zygo agy` and `zygo opencode` start in tmux by default (Linux, macOS), so a closed terminal or a desktop crash does not stop the agent. Each terminal has its own view of the shared session `zygo-<name>`; outside a git repository the session is `zygo-<folder>`. When you detach or close the terminal, the agent continues; `zygo attach` shows the workspace again. A clean exit closes the window; after an error it stays open with a shell.
+- Print, piped and one-shot launches, and launches inside tmux or inside an agent, start directly. `--no-tmux`, or `auto_tmux = false` under `[workspace]` or `[profile.<name>]`, turns the tmux start off; `--tmux` makes a launch fail when tmux cannot be used.
+- An agent without `--name` gets the name `<workspace>-<word>`, for example `zygo-koala`. A new session is a new name and a new mailbox; a session that you resume by its id gets its earlier name and mail back.
 - Workspace loadouts set layout and agent configuration.
 - Workspaces have shared mailboxes (`zygo mail`) for inter-agent communication and cross-machine git sync (`zygo mail sync`).
 - Gracefully pause, restart, and crash-restore your workspaces (`zygo up`, `zygo down`, `zygo restore`).

@@ -104,6 +104,7 @@ capture = false     # opt-in live 0600 friction capture (also [profile.<name>].l
 
 ```toml
 [workspace]
+auto_tmux = true    # start zygo claude/agy/opencode in tmux (also team config, .zygo.toml and [profile.<name>].auto_tmux)
 default_loadout = "solo"
 drain_timeout = "10m"
 
@@ -153,6 +154,7 @@ See [docs/workspace-files.md](workspace-files.md) for repository-defined `.zygo/
 - `zygo claude [flags] [-- <claude-args>...]` — launch Claude Code through zygo (`--learn-capture <on|off>` overrides `learn.capture`).
 - `zygo opencode [flags] [-- <opencode-args>...]` — launch OpenCode through zygo (`--learn-capture <on|off>` overrides `learn.capture`).
 - `zygo agy [flags] [-- <agy-args>...]` — launch Antigravity. Default launch is native (no proxy, native Gemini models); `[user] default_profile` and `[user] transport = "proxy"` alone do not turn the proxy on. Only an explicit `--profile <name>` or a loadout pane `profile` turns on proxy mode (local proxy only; `--server`, `[server] url`, and pane `transport = "local-only"` with `profile` are refused).
+- `--tmux`, `--no-tmux` on `zygo claude`, `zygo agy` and `zygo opencode` — override `auto_tmux` for one launch; `--tmux` exits 1 when tmux cannot be used.
 - `zygo serve [--listen <addr>] [--tls-cert <path> --tls-key <path>]` — run zygo proxy in team server mode.
 
 ### Workspaces, Mail & Recovery
