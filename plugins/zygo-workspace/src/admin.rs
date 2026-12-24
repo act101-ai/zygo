@@ -388,7 +388,7 @@ fn agents(store: &Store, ws: &Workspace) -> (usize, usize, usize) {
         if member_live(store, ws, key) {
             running += 1;
         } else if matches!(m.state, MemberState::Running | MemberState::Resumable) && m.agent_session.is_some() {
-            if ws.panes.iter().any(|p| p.key == *key) {
+            if ws.saved_panes().any(|p| p.key == *key) {
                 saved += 1;
             } else {
                 detached += 1;
@@ -1013,7 +1013,7 @@ fn rename_run(paths: &Paths, tmux: &Path, workspace: Option<&str>, cwd: &Path, k
             m.name_derived = false;
         }
         // A shell pane has no name (`up.rs`, `forget_pane`); only the record is renamed then.
-        if let Some(p) = c.panes.iter_mut().find(|p| p.key == key && p.kind != PaneKind::Shell) {
+        for p in c.panes.iter_mut().chain(&mut c.aside_panes).filter(|p| p.key == key && p.kind != PaneKind::Shell) {
             p.name = Some(new_name.to_string());
         }
         Ok(())
@@ -1118,7 +1118,7 @@ fn forget_pane_run(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, k
                 bail!("pane {key} has a live agent launcher");
             }
             c.members.remove(key);
-            if let Some(p) = c.panes.iter_mut().find(|p| p.key == key)
+            if let Some(p) = c.panes.iter_mut().chain(&mut c.aside_panes).find(|p| p.key == key)
                 && (p.kind != PaneKind::Shell || p.name.is_some())
             {
                 // M§6: the name goes with the record.

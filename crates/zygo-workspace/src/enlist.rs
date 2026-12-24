@@ -133,6 +133,18 @@ pub fn name_candidates(folder: &str) -> Vec<String> {
     out
 }
 
+/// The derived names of a member of the workspace `ws_name` (`ws_id`), in the order of preference (E§5.3): the one
+/// call of [`name_candidates`], for a direct start and for a wrapped launch.
+pub fn derived_names(_ws_name: &str, _ws_id: &str, folder: &str) -> Vec<String> {
+    name_candidates(folder).into_iter().filter(|c| valid_member_name(c)).collect()
+}
+
+/// True when a record or a saved pane of `ws` has the name `n`. A wrapped launch passes over each held name: a pane
+/// member takes no key of a stale record.
+pub fn name_held(store: &Store, ws: &Workspace, n: &str) -> bool {
+    holder(store, ws, n, false).is_some()
+}
+
 fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -145,7 +157,7 @@ fn holder(store: &Store, ws: &Workspace, n: &str, swept: bool) -> Option<(String
         .iter()
         .find(|(_, m)| m.valid_name() == Some(n))
         .map(|(k, m)| (k.clone(), swept && m.direct && store.live_session(m).is_none()))
-        .or_else(|| ws.panes.iter().find(|p| p.valid_name() == Some(n)).map(|p| (p.key.clone(), false)))
+        .or_else(|| ws.saved_panes().find(|p| p.valid_name() == Some(n)).map(|p| (p.key.clone(), false)))
 }
 
 /// True when `new/` of `key` holds no message. An error of the read counts as mail, so nothing is removed.
@@ -157,12 +169,21 @@ fn no_unread(paths: &Paths, ws_id: &str, key: &str) -> bool {
 /// record of a direct member whose launcher is not live. The unread messages of a stale record that are older than
 /// `keep` at `at` (the ULID time of the file name, no file is opened) are deleted; then a stale record with no unread
 /// mail is removed from `ws`, and each other stale record is set to `ended`. A pane member record and a record whose
-/// launcher is live do not change. Returns the removed keys, in key order: the caller removes their maildirs
+/// launcher is live do not change; with `closed`, the record of a pane member that is `ended`, not live and on no
+/// saved pane is stale too (nothing can resume it). Returns the removed keys, in key order: the caller removes their maildirs
 /// (`remove_maildir_held`) after its write.
-fn sweep_held(store: &Store, ws: &mut Workspace, keep: Duration, at: SystemTime) -> Vec<String> {
+fn sweep_held(store: &Store, ws: &mut Workspace, keep: Duration, at: SystemTime, closed: bool) -> Vec<String> {
     let mail = store.dir().join("mail");
     let live = store.live_direct(ws);
-    let stale: Vec<String> = ws.members.iter().filter(|(k, m)| m.direct && !live.contains(*k)).map(|(k, _)| k.clone()).collect();
+    let gone_pane = |k: &String, m: &MemberRecord| {
+        closed
+            && m.state == MemberState::Ended
+            && store.live_session(m).is_none()
+            && !ws.saved_panes().any(|p| p.key == *k)
+            && !ws.fresh_members.contains(k)
+    };
+    let stale: Vec<String> =
+        ws.members.iter().filter(|(k, m)| if m.direct { !live.contains(*k) } else { gone_pane(k, m) }).map(|(k, _)| k.clone()).collect();
     let mut gone = Vec::new();
     for k in stale {
         // Mail older than `[mail] keep` is not handed to a later session: it goes first.
@@ -184,6 +205,16 @@ fn sweep_held(store: &Store, ws: &mut Workspace, keep: Duration, at: SystemTime)
 /// The same for a `now` that `SystemTime` cannot hold: no lock is taken. `Store` holds the sessions directory of its
 /// `Paths`, so `sessions_dir` is not read (the signature is of E§11).
 pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, bound: Duration) -> Vec<String> {
+    sweep_with(store, keep, now, bound, false)
+}
+
+/// [`sweep`] that also removes the record of each closed pane: `ended`, on no saved pane, not live, no unread mail
+/// (auto-tmux M5). A wrapped launch runs it, because each of its clean exits leaves one.
+pub fn sweep_closed(store: &Store, keep: Duration, now: u64, bound: Duration) -> Vec<String> {
+    sweep_with(store, keep, now, bound, true)
+}
+
+fn sweep_with(store: &Store, keep: Duration, now: u64, bound: Duration, closed: bool) -> Vec<String> {
     let Some(at) = UNIX_EPOCH.checked_add(Duration::from_secs(now)) else {
         return Vec::new();
     };
@@ -193,7 +224,7 @@ pub fn sweep(store: &Store, _sessions_dir: &Path, keep: Duration, now: u64, boun
         }
         let mut gone: Vec<String> = Vec::new();
         let written = store.update_existing(bound, &mut |ws| {
-            gone = sweep_held(store, ws, keep, at);
+            gone = sweep_held(store, ws, keep, at, closed);
             Ok(())
         });
         if !matches!(written, Ok(Some(_))) {
@@ -349,7 +380,7 @@ pub fn join_at(
                 created = true;
             }
             if mail_held {
-                gone = sweep_held(&store, ws, keep, SystemTime::now());
+                gone = sweep_held(&store, ws, keep, SystemTime::now(), false);
             }
             if let Some(own) = own.as_deref()
                 && let Some(other) = session_holder(&store, ws, own)
@@ -372,9 +403,8 @@ pub fn join_at(
                         bail!("the name is held");
                     }
                 },
-                None => name_candidates(&folder)
+                None => derived_names(&ws.name, &id, &folder)
                     .into_iter()
-                    .filter(|c| valid_member_name(c))
                     .find_map(|c| match holder(&store, ws, &c, mail_held) {
                         None => Some((None, Some(c))),
                         Some((k, true)) => Some((Some(k), Some(c))),
@@ -384,7 +414,7 @@ pub fn join_at(
             };
             let key = taken_key.unwrap_or_else(|| loop {
                 let k = new_pane_key();
-                if !ws.members.contains_key(&k) && !ws.panes.iter().any(|p| p.key == k) && !ws.fresh_members.contains(&k) {
+                if !ws.members.contains_key(&k) && !ws.saved_panes().any(|p| p.key == k) && !ws.fresh_members.contains(&k) {
                     break k;
                 }
             });

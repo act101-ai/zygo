@@ -61,6 +61,12 @@ pub struct Workspace {
     pub panes: Vec<Pane>,
     #[serde(default)]
     pub members: BTreeMap<String, MemberRecord>,
+    /// The windows and panes that a wrapped launch set aside when it made the session of a `down` or crashed
+    /// workspace (auto-tmux D12); `zygo up` restores them. Absent in a file of an older zygo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside_windows: Vec<Window>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside_panes: Vec<Pane>,
     /// `true` in a state that a launch made (`crate::enlist`, E AU3) and that no person confirmed: `zygo up` (step 8)
     /// and `zygo mail sync` from a terminal clear it. While it is `true` the mail sync of the workspace is off
     /// (E AU13, the sync gate of the plugin `zygo-mail`). Absent means `false`.
@@ -72,6 +78,43 @@ pub struct Workspace {
     pub created: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl Workspace {
+    /// Auto-tmux D12: moves `windows[]` and `panes[]` aside. A moved pane replaces the aside pane with its key.
+    pub fn set_aside(&mut self) {
+        let (windows, panes) = (std::mem::take(&mut self.windows), std::mem::take(&mut self.panes));
+        self.aside_panes.retain(|a| !panes.iter().any(|p| p.key == a.key));
+        append_layout(&mut self.aside_windows, &mut self.aside_panes, windows, panes);
+    }
+
+    /// Auto-tmux D12: puts the aside windows and panes back into `windows[]` and `panes[]`, after the windows that are
+    /// there. An aside pane whose key is in `panes[]` is dropped.
+    pub fn restore_aside(&mut self) {
+        let windows = std::mem::take(&mut self.aside_windows);
+        let mut panes = std::mem::take(&mut self.aside_panes);
+        panes.retain(|a| !self.panes.iter().any(|p| p.key == a.key));
+        append_layout(&mut self.windows, &mut self.panes, windows, panes);
+    }
+
+    /// The panes of the layout and the panes that are set aside.
+    pub fn saved_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().chain(&self.aside_panes)
+    }
+}
+
+/// Appends the windows that `more` has panes in, with indexes after those of `panes`.
+fn append_layout(windows: &mut Vec<Window>, panes: &mut Vec<Pane>, more_windows: Vec<Window>, more: Vec<Pane>) {
+    windows.retain(|w| panes.iter().any(|p| p.window == w.index));
+    let mut next = panes.iter().map(|p| p.window + 1).max().unwrap_or(0);
+    let indexes: std::collections::BTreeSet<u32> = more.iter().map(|p| p.window).collect();
+    for old in indexes {
+        if let Some(w) = more_windows.iter().find(|w| w.index == old) {
+            windows.push(Window { index: next, ..w.clone() });
+        }
+        panes.extend(more.iter().filter(|p| p.window == old).map(|p| Pane { window: next, ..p.clone() }));
+        next += 1;
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -426,6 +469,8 @@ impl Workspace {
             snapshot_seq: 0,
             build_plan: None,
             fresh_members: Vec::new(),
+            aside_windows: Vec::new(),
+            aside_panes: Vec::new(),
             windows: Vec::new(),
             panes: Vec::new(),
             members: BTreeMap::new(),

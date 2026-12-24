@@ -654,3 +654,29 @@ fn enlist_sweep_with_a_time_outside_the_range_changes_nothing() {
     assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, u64::MAX, S5).is_empty());
     assert_eq!(store.read().unwrap().unwrap(), before);
 }
+
+#[test] // auto-tmux M5: an ended pane record on no saved pane goes; on a saved or set-aside pane, or with mail, it stays
+fn enlist_sweep_removes_ended_pane_records_that_no_layout_holds() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let ended = |name: &str| {
+        let mut m = MemberRecord::new(agent());
+        m.state = MemberState::Ended;
+        m.name = Some(name.into());
+        m
+    };
+    let store =
+        state(&p, &[("kaaaaaaaa", ended("gone")), ("kaaaaaaab", ended("saved")), ("kaaaaaaac", ended("aside")), ("kaaaaaaad", ended("mail"))]);
+    store
+        .update(S5, &mut |ws| {
+            ws.panes.push(Pane { key: "kaaaaaaab".into(), ..Pane::default() });
+            ws.aside_panes.push(Pane { key: "kaaaaaaac".into(), ..Pane::default() });
+            Ok(())
+        })
+        .unwrap();
+    post(&p, &store, "mail", T0);
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, S5).is_empty(), "E§5.6 keeps pane records");
+    assert_eq!(enlist::sweep_closed(&store, KEEP, T0, S5), ["kaaaaaaaa"]);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaab", "kaaaaaaac", "kaaaaaaad"]);
+}

@@ -376,8 +376,7 @@ fn under_lock(cur: &mut Workspace, mux: &dyn Multiplexer, rows: &Rows, session: 
         return Locked::Conflict;
     }
     let mut taken: BTreeSet<String> = cur
-        .panes
-        .iter()
+        .saved_panes()
         .map(|p| p.key.clone())
         .chain(cur.members.keys().cloned())
         .chain(rows.iter().filter(|(_, p)| !p.key.is_empty()).map(|(_, p)| p.key.clone()))
