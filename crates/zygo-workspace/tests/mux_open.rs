@@ -6,7 +6,7 @@ use zygo_workspace::mux::{self, Mux};
 #[test] // `open` gives the tmux type with the program, the socket and no start wrapper
 fn mux_open_keeps_the_program_and_the_socket() {
     let m: Mux = mux::open(PathBuf::from("/x/tmux"), Some(PathBuf::from("/x/s")));
-    assert_eq!(format!("{m:?}"), r#"Tmux { program: "/x/tmux", socket: Some("/x/s"), start_wrapper: [] }"#);
+    assert_eq!(format!("{m:?}"), r#"Tmux { program: "/x/tmux", socket: Some("/x/s"), start_wrapper: [], keep_detached: false }"#);
     assert_eq!(mux::open(PathBuf::from("/x/tmux"), None).socket(), None);
 }
 

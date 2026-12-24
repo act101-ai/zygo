@@ -203,13 +203,15 @@ pub struct Tmux {
     /// WS§6.3 item 6: the argument list that goes before the tmux program in [`Multiplexer::new_session`], the only
     /// call that can start a server; empty: none.
     start_wrapper: Vec<OsString>,
+    /// [`Tmux::keeping_detached`].
+    keep_detached: bool,
 }
 
 impl Tmux {
     /// `program` is the tmux program. `socket` is passed as `-S` to every call; `None` passes no `-S`, so tmux (or a
     /// wrapper's own `-S`) chooses the server. Only `mux::open` calls it (FM§6.11.5).
     pub(super) fn new(program: PathBuf, socket: Option<PathBuf>) -> Tmux {
-        Tmux { program, socket, start_wrapper: Vec::new() }
+        Tmux { program, socket, start_wrapper: Vec::new(), keep_detached: false }
     }
 
     /// WS§6.3 item 6: `new_session` starts `wrapper[0]` with the rest of `wrapper`, then the tmux program and its
@@ -217,6 +219,12 @@ impl Tmux {
     /// directly. An empty list: no wrapper.
     pub fn with_start_wrapper(self, wrapper: Vec<OsString>) -> Tmux {
         Tmux { start_wrapper: wrapper, ..self }
+    }
+
+    /// `new_session` with no owner also sets `destroy-unattached off` on the new session, in the same command list, so
+    /// a global `on` does not end the detached session (with an owner it always does).
+    pub fn keeping_detached(self) -> Tmux {
+        Tmux { keep_detached: true, ..self }
     }
 
     pub fn socket(&self) -> Option<&Path> {
@@ -435,6 +443,9 @@ impl Multiplexer for Tmux {
         }
         c.args(["-x", &spec.width.to_string(), "-y", &spec.height.to_string(), "--"]);
         c.args(spec.argv);
+        if spec.owner.is_none() && self.keep_detached {
+            c.args([";", "set-option", "-t", &session_target(spec.name), "--", "destroy-unattached", "off"]);
+        }
         if let Some((id, key)) = spec.owner {
             let target = session_target(spec.name);
             c.args([";", "set-option", "-t", &target, "--", "@zygo-ws", id]);

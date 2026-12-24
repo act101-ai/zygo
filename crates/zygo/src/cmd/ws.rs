@@ -27,6 +27,7 @@ use zygo_workspace::snapshot::{self, SkipReason, SnapshotOutcome, HOOK_WAIT, OP_
 use zygo_workspace::state::{CompactOverride, MemberRecord, Phase, StateError, Store, Workspace};
 use zygo_workspace::up;
 
+use super::auto_tmux::{self, Adopted};
 use super::client::{agy, claude_code, opencode, shim_for};
 use super::member::{self, MemberCtx};
 use super::{cwd_or_exit, op5_exit, print_err, tmux_program, Cmd};
@@ -64,6 +65,9 @@ pub enum WsCmd {
     Wrap {
         #[arg(long = "ws-id")]
         ws_id: Option<String>,
+        /// The caller's environment, written by the launch that made the window
+        #[arg(long = "env-file")]
+        env_file: Option<PathBuf>,
         #[arg(last = true)]
         argv: Vec<String>,
     },
@@ -95,6 +99,22 @@ pub enum WsCmd {
 pub fn dispatch(args: WsArgs) -> i32 {
     if let Some(code) = op5_exit() {
         return code;
+    }
+    // Before `Paths::from_env`: the paths are those of the caller, not of the tmux server.
+    if let WsCmd::Wrap { env_file: Some(file), .. } = &args.sub {
+        match auto_tmux::adopt_env(file) {
+            Adopted::Ready => {}
+            // The launch that made this window gave up.
+            Adopted::Cancelled => {
+                close_window(&Paths::from_env(), None);
+                return 0;
+            }
+            Adopted::Missing => {
+                print_err("zygo: the launch of this window was not completed\n");
+                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+                return exec_shell(zygo_workspace::env::cleaned(std::env::vars_os().collect()), None, &cwd);
+            }
+        }
     }
     let paths = Paths::from_env();
     match args.sub {
@@ -148,7 +168,7 @@ pub fn dispatch(args: WsArgs) -> i32 {
             0
         }
         WsCmd::Run { ws_id, pane, shell } => run_cmd(&paths, &ws_id, &pane, shell),
-        WsCmd::Wrap { ws_id, argv } => wrap_cmd(&paths, ws_id.as_deref(), &argv),
+        WsCmd::Wrap { ws_id, env_file: _, argv } => wrap_cmd(&paths, ws_id.as_deref(), &argv),
     }
 }
 

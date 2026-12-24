@@ -1578,7 +1578,7 @@ fn slice_below_user_manager(path: &str, slice: &str) -> bool {
 }
 
 /// WS§6.3 items 7 and 8: the server of `mux` and the pane `first_pane` are both in `slice`. A tmux error fails it.
-fn cgroup_ok(mux: &Mux, proc_dir: &Path, slice: &str, first_pane: &str) -> bool {
+pub fn cgroup_ok(mux: &Mux, proc_dir: &Path, slice: &str, first_pane: &str) -> bool {
     let Ok(server) = mux.server_pid() else {
         return false;
     };
