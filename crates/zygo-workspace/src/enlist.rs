@@ -638,7 +638,7 @@ pub fn undo(paths: &Paths, e: &Enlisted) -> anyhow::Result<()> {
 
 /// The end of the session of [`join`] (E§5.5), under `mail/lock` held exclusive and then `lock`: the record of `e.key`,
 /// when it is still the direct record of `session`, is removed with its maildir when `new/` holds no message; with
-/// unread mail, or with `mail/lock` not taken, it is set to `ended`, so the next session with that name gets the mail
+/// unread mail, or with `mail/lock` not taken, it is set to `ended`, so a resume of that session gets the mail
 /// and the sweep removes it later. A state that is gone and a record of another session change nothing.
 pub fn leave(paths: &Paths, e: &Enlisted, session: &str) -> anyhow::Result<()> {
     let store = Store::open(paths, &e.ws_id);
@@ -865,7 +865,7 @@ mod tests {
         stale.name_derived = true;
         let store = seed(&p, &f, &[("kaaaaaaaa", stale.clone())]);
         unread_mail(&p, &workspace_id(&f.common_dir), "kaaaaaaaa");
-        let e = join(&p, &f, &start(&[])).unwrap();
+        let e = join(&p, &f, &start(&["--resume", "c-1"])).unwrap();
         assert_eq!((e.key.as_str(), e.previous.clone()), ("kaaaaaaaa", Some(stale.clone())));
         assert_ne!(store.read().unwrap().unwrap().members["kaaaaaaaa"], stale);
         undo(&p, &e).unwrap();
