@@ -35,9 +35,16 @@ fn names_and_routes() {
     assert!(resolve(&other, "../nougat", None).is_err());
     #[cfg(unix)]
     {
-        let h = common::workspace::Harness::no_tmux();
-        cli_delivery(&h);
-        controlled_launch(&h);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let h = common::workspace::Harness::no_tmux();
+                cli_delivery(&h);
+                controlled_launch(&h);
+            });
+            scope.spawn(controlled_other_clients);
+            scope.spawn(loadout_launch);
+            scope.spawn(automatic_tmux_launch);
+        });
     }
 }
 
@@ -68,6 +75,106 @@ fn controlled_launch(h: &common::workspace::Harness) {
             assert!(text.contains("You are agent zygo-nougat in workspace repo"), "{text}");
         }
     }
+}
+
+#[cfg(unix)]
+fn controlled_other_clients() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = common::workspace::Harness::no_tmux();
+    let repo = h.repo();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+    for client in ["opencode", "agy"] {
+        let script = if client == "opencode" {
+            format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.4.3\\n'; exit 0; fi\nprintf '%s' '{{\"input\":{{\"sessionID\":\"ses_identity\"}}}}' | '{}' hook session-start --agent opencode > \"$HOME/{client}-text\"\n", env!("CARGO_BIN_EXE_zygo"))
+        } else {
+            format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '1.6.2\\n'; exit 0; fi\ncmd=$(/usr/bin/python3 -c 'import json,os; print(json.load(open(os.environ[\"ZYGO_SESSION_DIR\"]+\"/agy/.agents/plugins/zygo/hooks.json\"))[\"zygo\"][\"SessionStart\"][0][\"command\"])')\nprintf '%s' '{{\"conversationId\":\"11111111-1111-4111-8111-111111111111\",\"rootConversationId\":\"11111111-1111-4111-8111-111111111111\"}}' | /bin/sh -c \"$cmd\" > \"$HOME/{client}-text\"\n")
+        };
+        let bin = h.root().join("bin").join(client);
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = h.zygo(&[client, "--no-tmux", "--name", "identity"], &[]).current_dir(&repo).output().unwrap();
+        assert!(out.status.success(), "{client}: {}", String::from_utf8_lossy(&out.stderr));
+        let text = std::fs::read_to_string(h.root().join(format!("{client}-text"))).unwrap();
+        assert!(text.contains("You are agent identity in workspace repo"), "{client}: {text}");
+    }
+}
+
+#[cfg(unix)]
+fn loadout_launch() {
+    use common::workspace::{Harness, WS_ID};
+    use std::ffi::{OsStr, OsString};
+    use zygo_workspace::state::{Pane, PaneKind};
+    let h = Harness::no_tmux();
+    let mut m = member("zygo-nougat", false);
+    m.launch.kind = Agent::DEFAULT;
+    h.seed(WS_ID, &mut |w| {
+        w.name = "zygo".into();
+        w.panes = vec![Pane { key: "kaaaaaaaa".into(), cwd: h.repo(), kind: PaneKind::Agent(Agent::DEFAULT), ..Default::default() }];
+        w.members.insert("kaaaaaaaa".into(), m.clone());
+    });
+    let (out, mut env) = h.stub(Agent::DEFAULT, "loadout");
+    let ctl = h.root().join("loadout-control");
+    std::fs::create_dir_all(&ctl).unwrap();
+    std::fs::write(ctl.join("steps"), "exit 0\n").unwrap();
+    env.push(("ZYGO_STUB_CONTROL", OsString::from(&ctl)));
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let result = h.zygo(&["ws", "run", "--ws-id", WS_ID, "--pane", "kaaaaaaaa"], &extra).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let hooks = std::fs::read_to_string(out.join("hooks.jsonl")).unwrap();
+    let first = hooks.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).find(|r| r["event"] == "SessionStart").unwrap();
+    assert!(first["out"].as_str().unwrap().contains("You are agent zygo-nougat in workspace zygo"));
+}
+
+#[cfg(unix)]
+fn automatic_tmux_launch() {
+    use common::workspace::Harness;
+    use std::ffi::{OsStr, OsString};
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let h = Harness::new().expect("tmux 3.2 or later is required");
+    let tmp = tempfile::Builder::new().prefix("identity-tmux-").tempdir_in("/tmp").unwrap();
+    let repo = h.repo();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+    let (out, mut env) = h.stub(Agent::DEFAULT, "automatic");
+    let ctl = h.root().join("automatic-control");
+    std::fs::create_dir_all(&ctl).unwrap();
+    std::fs::write(ctl.join("steps"), "exit 0\n").unwrap();
+    env.push(("ZYGO_STUB_CONTROL", OsString::from(&ctl)));
+    env.push(("TMUX_TMPDIR", tmp.path().into()));
+    env.push(("TERM", "xterm".into()));
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let mut master = 0;
+    let mut slave = 0;
+    let size = libc::winsize { ws_row: 40, ws_col: 120, ws_xpixel: 0, ws_ypixel: 0 };
+    assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &size) }, 0);
+    let (master, slave) = unsafe {
+        libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
+        (std::fs::File::from_raw_fd(master), std::fs::File::from_raw_fd(slave))
+    };
+    let mut cmd = h.zygo(&["claude", "--name", "identity"], &extra);
+    cmd.current_dir(&repo).stdin(Stdio::from(slave.try_clone().unwrap())).stdout(Stdio::from(slave.try_clone().unwrap())).stderr(Stdio::from(slave));
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().unwrap();
+    drop(cmd);
+    let reader = std::thread::spawn(move || {
+        let mut master = master;
+        let mut sink = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut master, &mut sink);
+    });
+    let status = child.wait().unwrap();
+    reader.join().unwrap();
+    assert!(status.success());
+    let hooks = std::fs::read_to_string(out.join("hooks.jsonl")).unwrap();
+    let first = hooks.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).find(|r| r["event"] == "SessionStart").unwrap();
+    assert!(first["out"].as_str().unwrap().contains("You are agent identity in workspace repo"));
 }
 
 #[cfg(unix)]
@@ -117,7 +224,11 @@ fn cli_delivery(h: &common::workspace::Harness) {
     view.save(&sd).unwrap();
     for (input, expected) in [
         (br#"{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SessionStart","source":"startup"}"#.as_slice(), true),
-        (br#"{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SubagentStart","agent_id":"child","agent_type":"worker"}"#.as_slice(), false),
+        (
+            br#"{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SubagentStart","agent_id":"child","agent_type":"worker"}"#
+                .as_slice(),
+            false,
+        ),
     ] {
         let mut hook = h.zygo(&["hook", "session-start"], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
         hook.stdin(Stdio::piped());
@@ -158,6 +269,23 @@ fn cli_delivery(h: &common::workspace::Harness) {
     let out = send("Nougat");
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("ambiguous"));
+    assert_eq!(store::unread(&dir, "kaaaaaaaa").unwrap(), 0);
+    assert_eq!(store::unread(&dir, "kbbbbbbbb").unwrap(), 0);
+    h.store(WS_ID)
+        .update_existing(std::time::Duration::from_secs(1), &mut |w| {
+            w.members.insert("kcccccccc".into(), member("nougat", false));
+            w.members.insert("kdddddddd".into(), member("zygo-truffle", false));
+            Ok(())
+        })
+        .unwrap();
+    let exact = send("nougat");
+    assert!(exact.status.success(), "{}", String::from_utf8_lossy(&exact.stderr));
+    let messages = store::read(&dir, "kcccccccc", 10).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].to, "nougat");
+    assert!(!send("Truffle").status.success());
+    assert!(send("zygo-truffle").status.success());
+    assert_eq!(store::read(&dir, "kdddddddd", 10).unwrap().len(), 1);
     assert_eq!(store::unread(&dir, "kaaaaaaaa").unwrap(), 0);
     assert_eq!(store::unread(&dir, "kbbbbbbbb").unwrap(), 0);
 }
