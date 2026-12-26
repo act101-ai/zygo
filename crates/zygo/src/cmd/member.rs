@@ -198,8 +198,22 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
     let mut after_exit = None;
     if let Some(session) = session {
         let pane = m.pane.clone();
+        let retired = if exit != Exit::NotStarted {
+            match mail::retire(&m.store, &pane, &session) {
+                Ok(()) => true,
+                Err(e) => {
+                    print_err(&format!("zygo: could not retire mail of pane {}: {}\n", pane, zygo_core::esc(&e.to_string())));
+                    false
+                }
+            }
+        } else {
+            true
+        };
         let previous = previous.lock().unwrap_or_else(|e| e.into_inner()).take();
         let r = m.store.update_existing(WRAPPER_WAIT, &mut |ws| {
+            if !retired {
+                anyhow::bail!("mail retirement failed");
+            }
             // Review round 2, finding 5; round 3, finding 12: a hand start whose agent never started puts the record
             // of the key back when nothing else wrote it since.
             if m.hand.is_some() && exit == Exit::NotStarted {
@@ -356,24 +370,40 @@ impl Callback {
         // W-C9 (FIX-32 B3): the line of a live launcher on the key, when the locked write below found one.
         let mut refused: Option<String> = None;
         let written = match &self.hand {
-            None => self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
-                let Some(rec) = ws.members.get_mut(&pane) else { anyhow::bail!("no member record for pane {pane}") };
-                // W-C9: never resume a conversation whose launcher is live; the live rule of the hand start (`conflict`).
-                if let Some(z) = live_session(&sessions, rec) {
-                    let line = Conflict::Live { id: rec.agent_session.clone().unwrap_or(z) }.line(&pane);
-                    refused = Some(line.clone());
-                    anyhow::bail!(line);
+            None => mail::with_exclusive(&self.store, enlist::WAIT, |mail_held| {
+                if !mail_held {
+                    return Err(StateError::Busy);
                 }
-                record_start(rec, &launch, &start);
-                first_pin(rec, pin.as_ref());
-                if let Some(selected) = &self.selected
-                    && zygo_workspace::selection::commit(ws, &pane, session, selected, None, false).is_none()
+                let before = self.store.read()?;
+                if let Some(ws) = &before
+                    && let Some(member) = ws.members.get(&pane)
+                    && live_session(&sessions, member).is_none()
+                    && let Some(owner) = enlist::owner(member)
                 {
-                    let line = "zygo: the selected session identity is already in use; nothing started".to_string();
-                    refused = Some(line.clone());
-                    anyhow::bail!(line);
+                    mail::retire_locked(&self.store, &pane, owner).map_err(StateError::Refused)?;
                 }
-                Ok(())
+                self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
+                    if before.as_ref().is_some_and(|old| !enlist::same_owners(old, ws)) {
+                        anyhow::bail!("workspace members changed during mail retirement");
+                    }
+                    let Some(rec) = ws.members.get_mut(&pane) else { anyhow::bail!("no member record for pane {pane}") };
+                    // W-C9: never resume a conversation whose launcher is live; the live rule of the hand start (`conflict`).
+                    if let Some(z) = live_session(&sessions, rec) {
+                        let line = Conflict::Live { id: rec.agent_session.clone().unwrap_or(z) }.line(&pane);
+                        refused = Some(line.clone());
+                        anyhow::bail!(line);
+                    }
+                    record_start(rec, &launch, &start);
+                    first_pin(rec, pin.as_ref());
+                    if let Some(selected) = &self.selected
+                        && zygo_workspace::selection::commit(ws, &pane, session, selected, None, false).is_none()
+                    {
+                        let line = "zygo: the selected session identity is already in use; nothing started".to_string();
+                        refused = Some(line.clone());
+                        anyhow::bail!(line);
+                    }
+                    Ok(())
+                })
             }),
             Some(h) => match self.hand_write(&start, h, pin.as_ref()) {
                 Ok(ws) => Ok(Some(ws)),
@@ -415,6 +445,9 @@ impl Callback {
         };
         *self.written.lock().unwrap_or_else(|e| e.into_inner()) = ws.members.get(&self.pane).cloned();
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.to_string());
+        if let Some(selected) = &self.selected {
+            mail::restore(&self.store, &self.pane, session, self.launch.kind, selected)?;
+        }
         let mut errors = Vec::new();
         if let Err(e) = results_link(&self.paths, &self.ws_id, &self.pane, sd) {
             errors.push(format!("results link: {e}"));
@@ -462,13 +495,29 @@ impl Callback {
         let live = |r: &MemberRecord| live_session(&sessions, r);
         let mut refused: Option<HandErr> = None;
         let mut previous: Option<MemberRecord> = None;
-        let mut moved: Vec<String> = Vec::new();
         let kind = self.launch.kind;
         let written = mail::with_exclusive(&self.store, enlist::WAIT, |mail_held| {
+            if !mail_held {
+                return Err(StateError::Busy);
+            }
+            let before = self.store.read()?;
+            if let Some(ws) = &before {
+                for (key, member) in &ws.members {
+                    if (key == &self.pane || member.direct)
+                        && live(member).is_none()
+                        && let Some(owner) = enlist::owner(member)
+                    {
+                        mail::retire_locked(&self.store, key, owner).map_err(StateError::Refused)?;
+                    }
+                }
+            }
             let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
+                if before.as_ref().is_some_and(|old| !enlist::same_owners(old, ws)) {
+                    anyhow::bail!("workspace members changed during mail retirement");
+                }
                 previous = ws.members.get(&self.pane).cloned();
                 if let Some((own, _)) = &h.resume {
-                    moved = enlist::take_from_old(ws, kind, own, &self.pane, &|r| live(r).is_some());
+                    enlist::take_from_old(ws, kind, own, &self.pane, &|r| live(r).is_some());
                 }
                 hand_join(ws, &self.pane, &self.launch, start, h, &live).map_err(|e| {
                     let (HandErr::Stop(line) | HandErr::NotSaved(line)) = &e;
@@ -492,9 +541,6 @@ impl Callback {
                 }
                 Ok(())
             });
-            if mail_held && written.as_ref().is_ok_and(Option::is_some) {
-                enlist::move_mail(&self.store, &moved, &self.pane);
-            }
             written
         });
         if written.as_ref().is_ok_and(Option::is_some) {
@@ -638,6 +684,7 @@ pub(crate) fn record_start(rec: &mut MemberRecord, launch: &zygo_workspace::stat
 /// The start fields of [`record_start`] without the launch: `pending`, `config_dir` and `program`. An accepted hand
 /// resume writes only these, so the record keeps its saved launch (review round 2, finding 6(b)).
 pub(crate) fn record_start_fields(rec: &mut MemberRecord, s: &Start) {
+    rec.agent_session = None;
     rec.pending = Some(Pending {
         zygo_session: s.zygo_session.clone(),
         agent_session: s.agent_session.clone(),

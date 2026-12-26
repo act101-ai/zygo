@@ -181,6 +181,17 @@ pub struct Resumed {
     pub held: bool,
 }
 
+/// The launch that currently owns a member, including an unconfirmed start.
+pub fn owner(m: &MemberRecord) -> Option<&str> {
+    m.pending.as_ref().map(|p| p.zygo_session.as_str()).or(m.zygo_session.as_deref())
+}
+
+/// Check that no member was replaced while the mail lock was held.
+pub fn same_owners(before: &Workspace, after: &Workspace) -> bool {
+    before.members.len() == after.members.len()
+        && before.members.iter().all(|(key, member)| after.members.get(key).is_some_and(|current| owner(member) == owner(current)))
+}
+
 /// A record of the agent session `own` of client `kind`.
 fn of_session(m: &MemberRecord, kind: Agent, own: &str) -> bool {
     m.launch.kind == kind && m.agent_session.as_deref() == Some(own)
@@ -321,9 +332,22 @@ fn sweep_with(store: &Store, keep: Duration, now: u64, bound: Duration, closed: 
         if !mail_held {
             return Vec::new();
         }
+        let Ok(Some(ws)) = store.read() else { return Vec::new() };
+        for (key, member) in &ws.members {
+            if store.live_session(member).is_none()
+                && (member.direct || (closed && member.state == MemberState::Ended))
+                && let Some(owner) = owner(member)
+                && crate::mail::retire_locked(store, key, owner).is_err()
+            {
+                return Vec::new();
+            }
+        }
         let mut gone: Vec<String> = Vec::new();
-        let written = store.update_existing(bound, &mut |ws| {
-            gone = sweep_held(store, ws, keep, at, closed);
+        let written = store.update_existing(bound, &mut |current| {
+            if !same_owners(&ws, current) {
+                bail!("workspace members changed during mail retirement");
+            }
+            gone = sweep_held(store, current, keep, at, closed);
             Ok(())
         });
         if !matches!(written, Ok(Some(_))) {
@@ -457,14 +481,30 @@ pub fn join_at(
     let gone_line = format!("no workspace state for {id}");
     let own = own_session(start.kind, &start.args);
     let resume = resume_of(start.kind, &start.args);
-    with_exclusive(&store, mail_wait, |mail_held| {
+    let enlisted = with_exclusive(&store, mail_wait, |mail_held| {
+        if !mail_held {
+            return Err(failed("mail lock busy".into()));
+        }
+        let before = store.read().map_err(|e| failed(e.to_string()))?;
+        if let Some(ws) = &before {
+            for (key, member) in &ws.members {
+                if member.direct
+                    && store.live_session(member).is_none()
+                    && let Some(owner) = owner(member)
+                {
+                    crate::mail::retire_locked(&store, key, owner).map_err(|e| failed(e.to_string()))?;
+                }
+            }
+        }
         let mut out = None;
         let mut held_line = None;
         let mut reason = None;
         let mut gone: Vec<String> = Vec::new();
-        let mut moved: Vec<String> = Vec::new();
         let mut note = None;
         let mut write = |ws: &mut Workspace| {
+            if before.as_ref().is_some_and(|old| !same_owners(old, ws)) {
+                bail!("workspace members changed during mail retirement");
+            }
             gone.clear();
             let mut created = false;
             if ws.name.is_empty() {
@@ -548,7 +588,7 @@ pub fn join_at(
             rec.name = member_name.clone();
             rec.direct = true;
             if let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
-                moved = take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
+                take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
             if let Some(selected) = resume.as_deref() {
@@ -590,11 +630,12 @@ pub fn join_at(
         for k in &gone {
             let _ = remove_maildir_held(&store, k);
         }
-        if mail_held && let Some(e) = &out {
-            move_mail(&store, &moved, &e.key);
-        }
         out.ok_or_else(|| failed("could not write the member record".into()))
-    })
+    })?;
+    if let Some(selected) = resume.as_deref() {
+        crate::mail::restore(&store, &enlisted.key, session, start.kind, selected).map_err(|e| failed(e.to_string()))?;
+    }
+    Ok(enlisted)
 }
 
 /// The commit of the exit write (E§5.5, as `record_exit` of the member wrapper): a `pending` of `session` that no hook
@@ -654,6 +695,7 @@ pub fn undo(paths: &Paths, e: &Enlisted) -> anyhow::Result<()> {
 /// and the sweep removes it later. A state that is gone and a record of another session change nothing.
 pub fn leave(paths: &Paths, e: &Enlisted, session: &str) -> anyhow::Result<()> {
     let store = Store::open(paths, &e.ws_id);
+    crate::mail::retire(&store, &e.key, session)?;
     with_exclusive(&store, WAIT, |mail_held| {
         let (mut own, mut removed) = (false, false);
         let written = store.update_existing(WAIT, &mut |ws| {

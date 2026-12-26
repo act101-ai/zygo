@@ -157,6 +157,11 @@ pub fn bind_identity(dir: &SessionDir, paths: &Paths, agent_session: &str) -> an
     if result.is_none() {
         bail!("identity workspace missing");
     }
+    if !fork {
+        let kind =
+            store.read()?.and_then(|ws| ws.members.get(&member.pane).map(|m| m.launch.kind)).ok_or_else(|| anyhow!("identity member missing"))?;
+        crate::mail::restore(&store, &member.pane, &view.session, kind, agent_session)?;
+    }
     match fs::remove_file(sidecar) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
