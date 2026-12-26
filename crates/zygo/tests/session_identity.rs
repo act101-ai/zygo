@@ -867,9 +867,168 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
     assert!(!granted(&target_id, &source_id));
     let output = command(&source, &["mail", "pairs"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    use std::io::Write;
+    use zygo_core::session_dir::SessionDir;
+    use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
+    use zygo_workspace::mail::{mail_dir, store};
+    use zygo_workspace::state::{MemberState, Phase, Store};
+    std::fs::create_dir_all(root.join(".local/state")).unwrap();
+    std::fs::create_dir_all(paths.data_dir.join("state")).unwrap();
+    std::os::unix::fs::symlink(paths.data_dir.join("state"), root.join(".local/state/zygo")).unwrap();
+    let source_store = Store::open(&paths, &source_id);
+    let target_store = Store::open(&paths, &target_id);
+    let source_key = "kaaaaaaaa";
+    let target_key = "kbbbbbbbb";
+    let seed = |store: &Store, repo: &std::path::Path, name: &str, key: &str, full: &str, owner: &str, native: &str| {
+        store.update(bound, &mut |w| {
+            w.name = name.into();
+            w.common_dir = repo.join(".git").canonicalize().unwrap();
+            w.main_root = repo.into();
+            w.phase = Phase::Up;
+            let mut m = member(full, true);
+            m.state = MemberState::Running;
+            m.zygo_session = Some(owner.into());
+            m.agent_session = Some(native.into());
+            m.direct = true;
+            w.members.insert(key.into(), m);
+            Ok(())
+        }).unwrap();
+    };
+    seed(&source_store, &source, "zygo", source_key, "zygo-cobra", "source-session", "00000000-0000-4000-8000-000000000001");
+    seed(&target_store, &target, "tools", target_key, "tools-nougat", "target-session", "00000000-0000-4000-8000-000000000002");
+    let source_session = SessionDir::new(root.join("source-session"));
+    let target_session = SessionDir::new(root.join("target-session"));
+    let setup_session = |sd: &SessionDir, ws: &str, key: &str, name: &str| {
+        sd.create().unwrap();
+        SessionView {
+            session: sd.root.file_name().unwrap().to_string_lossy().into_owned(),
+            agent: Agent::DEFAULT,
+            transport: zygo_core::Transport::LocalOnly,
+            mail: true,
+            workspace: Some(ViewWorkspace {
+                member: Member { ws_id: ws.into(), pane: key.into(), name: Some(name.into()), direct: true, ..Default::default() },
+                ..Default::default()
+            }),
+            ..Default::default()
+        }.save(sd).unwrap();
+        let mut active = zygo_plugins::testing::default_set_active(&paths, &["mail"]).unwrap();
+        active.plugins.retain(|plugin| plugin.name == "zygo-mail");
+        assert_eq!(active.plugins.len(), 1);
+        active.save(sd).unwrap();
+    };
+    let built = zygo_plugins::testing::built_plugins_dir();
+    let market = zygo_plugins::testing::MARKETPLACE;
+    let files = [".claude-plugin/plugin.json", "zygo/plugin.toml", "zygo/plugin.wasm"].map(String::from);
+    let staged = zygo_plugins::store::stage(
+        &paths.plugin_store, market, &built.join("zygo-mail"), &files, &Default::default(), std::time::Instant::now() + bound,
+    ).unwrap();
+    zygo_plugins::store::swap_in(&paths.plugin_store, &staged).unwrap();
+    let mut manifest = zygo_plugins::store::Manifest::default();
+    manifest.marketplaces.insert(market.into(), zygo_plugins::store::PinEntry {
+        source: built.to_string_lossy().into_owned(), git_ref: zygo_plugins::testing::TAG.into(), ..Default::default()
+    });
+    manifest.plugins.push(staged.entry.clone());
+    zygo_plugins::store::write_manifest(&paths.plugin_store, &manifest).unwrap();
+    let digest = staged.entry.digest.as_deref().unwrap();
+    zygo_plugins::approve::approve_in(&paths.approvals_file, market, "zygo-mail", digest).unwrap();
+    std::fs::write(&paths.config_file, zygo_plugins::testing::default_set_config(&built, &["zygo-mail".into()])).unwrap();
+    let cache = zygo_plugin_host::session::cache_dir(&paths);
+    std::fs::create_dir_all(&cache).unwrap();
+    let cached = zygo_plugin_host::cache::file_name(digest);
+    let shared_dir = built.with_file_name("plugins-cwasm");
+    if !shared_dir.join(&cached).is_file() {
+        let host = zygo_plugin_host::Host::new(zygo_plugin_host::HostOpts {
+            log: std::sync::Arc::new(zygo_plugin_host::MemoryLog::default()), epoch: zygo_plugin_host::Epoch::Manual,
+        }).unwrap();
+        let part = zygo_plugins::zygo_part::read(&paths.plugin_store, &staged.entry).unwrap().unwrap();
+        let plugin = zygo_plugin_host::PluginSource {
+            marketplace: market.into(), manifest: part.manifest, wasm: part.wasm, digest: part.digest,
+        };
+        zygo_plugin_host::cache::Cache::new(&shared_dir).precompile(&host, &plugin).unwrap();
+    }
+    std::fs::copy(shared_dir.join(&cached), cache.join(&cached)).unwrap();
+    setup_session(&source_session, &source_id, source_key, "zygo-cobra");
+    setup_session(&target_session, &target_id, target_key, "tools-nougat");
+    let body = source.join("review.txt");
+    std::fs::write(&body, "review body").unwrap();
+    let send = command(&source, &["mail", "send", "Nougat@ws:tools", "--subject", "Review", "--file", "review.txt"])
+        .env("ZYGO_SESSION_DIR", &source_session.root).env("ZYGO_WORKSPACE", &source_id).env("ZYGO_PANE", source_key).output().unwrap();
+    assert!(send.status.success(), "{}", String::from_utf8_lossy(&send.stderr));
+    let dir = mail_dir(&paths, &target_id);
+    assert_eq!(store::unread(&dir, target_key).unwrap(), 0);
+    assert_eq!(peer::intake(&target_store, bound).unwrap(), 1);
+    assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
+    let mut hook = command(&target, &["hook", "prompt"])
+        .env("ZYGO_SESSION_DIR", &target_session.root).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    hook.stdin.take().unwrap().write_all(br#"{"session_id":"00000000-0000-4000-8000-000000000002","hook_event_name":"UserPromptSubmit","prompt":"check"}"#).unwrap();
+    let notification = hook.wait_with_output().unwrap();
+    assert!(notification.status.success());
+    assert!(String::from_utf8_lossy(&notification.stdout).to_lowercase().contains("mail"));
+    let messages = store::read(&dir, target_key, 10).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].from, "zygo-cobra@ws:zygo");
+    assert_eq!(messages[0].body, "review body");
+
+    let mut mcp = command(&source, &["mcp", "--agent", "claude-code"])
+        .env("ZYGO_SESSION_DIR", &source_session.root).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    mcp.stdin.take().unwrap().write_all(concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_send\",\"arguments\":{\"to\":\"Nougat@ws:tools\",\"subject\":\"tool\",\"body\":\"tool body\"}}}\n"
+    ).as_bytes()).unwrap();
+    let tool = mcp.wait_with_output().unwrap();
+    assert!(tool.status.success());
+    assert!(String::from_utf8_lossy(&tool.stdout).contains("sent"), "{}", String::from_utf8_lossy(&tool.stdout));
+    assert_eq!(peer::intake(&target_store, bound).unwrap(), 1);
+    let messages = store::read(&dir, target_key, 10).unwrap();
+    assert!(messages.iter().any(|m| m.from == "zygo-cobra@ws:zygo" && m.body == "tool body"));
+    let send_from = |repo: &std::path::Path, session: &SessionDir, ws: &str, key: &str, to: &str, subject: &str| {
+        command(repo, &["mail", "send", to, "--subject", subject]).env("ZYGO_SESSION_DIR", &session.root)
+            .env("ZYGO_WORKSPACE", ws).env("ZYGO_PANE", key).output().unwrap()
+    };
+    let reverse = send_from(&target, &target_session, &target_id, target_key, "Cobra@ws:zygo", "denied reply");
+    assert!(!reverse.status.success());
+    assert_eq!(store::unread(&mail_dir(&paths, &source_id), source_key).unwrap(), 0);
+    let output = terminal(&source, &["mail", "pair", "../tools", "--both"], "yes");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(granted(&target_id, &source_id));
+    let reverse = send_from(&target, &target_session, &target_id, target_key, "Cobra@ws:zygo", "reply");
+    assert!(reverse.status.success(), "{}", String::from_utf8_lossy(&reverse.stderr));
+    assert_eq!(peer::intake(&source_store, bound).unwrap(), 1);
+    assert!(store::read(&mail_dir(&paths, &source_id), source_key, 10).unwrap().iter().any(|m| m.from == "tools-nougat@ws:tools"));
+
+    let replacement = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "replacement");
+    assert!(replacement.status.success(), "{}", String::from_utf8_lossy(&replacement.stderr));
+    target_store.update_existing(bound, &mut |w| {
+        let member = w.members.get_mut(target_key).unwrap();
+        member.zygo_session = Some("replacement-owner".into());
+        member.agent_session = Some("00000000-0000-4000-8000-000000000003".into());
+        Ok(())
+    }).unwrap();
+    assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
+    assert_eq!(store::unread(&dir, target_key).unwrap(), 0);
+    target_store.update_existing(bound, &mut |w| {
+        let member = w.members.get_mut(target_key).unwrap();
+        member.zygo_session = Some("target-session".into());
+        member.agent_session = Some("00000000-0000-4000-8000-000000000002".into());
+        Ok(())
+    }).unwrap();
+    let pending = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "revoked");
+    assert!(pending.status.success(), "{}", String::from_utf8_lossy(&pending.stderr));
     let output = terminal(&source, &["mail", "unpair", "../tools"], "yes");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     assert!(!granted(&source_id, &target_id));
+    assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
+    assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
+    assert_eq!(store::unread(&dir, target_key).unwrap(), 0);
+    let denied = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "denied");
+    assert!(!denied.status.success());
+    let local = send_from(&source, &source_session, &source_id, source_key, "all", "local broadcast");
+    assert!(local.status.success(), "{}", String::from_utf8_lossy(&local.stderr));
+    let sync = send_from(&source, &source_session, &source_id, source_key, "Nougat@remote", "machine sync");
+    assert!(!sync.status.success());
+    assert!(!String::from_utf8_lossy(&sync.stderr).contains("@ws:"));
 }
 
 #[cfg(unix)]
