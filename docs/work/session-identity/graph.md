@@ -24,7 +24,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | N1 | Agents see their name and receive mail under either spelling | — | DONE | judgment | e0731efcd; acceptance pass |
-| N2 | All three clients resume the selected identity before first display | N1 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N2; attempts=1 |
+| N2 | All three clients resume the selected identity before first display | N1 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N2; attempts=2 |
 | N3 | Only the original conversation recovers unread mail | N2 | TODO | judgment | size=13 |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
 | N5 | Launch and resume in the selected Git checkout | N4 | TODO | judgment | size=13 |
@@ -45,3 +45,5 @@
 | 2026-12-26 | N1 attempt 3: stopped at 10s without a result. Launch fixtures still load unrelated plugins; terminal reader can wait indefinitely. Limit plugin selection and bound waits. Testing budget spent; further checks require operator approval. |
 | 2026-12-26 | N2 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-26 | N2 attempt 1: default plugin setup used the executable deadline before controlled clients launched. Use isolated homes without marketplace sync and check first callback output and launch binding. |
+| 2026-12-26 | N2 attempt 2: keep failed: acceptance exit 101 |
+| 2026-12-26 | N2 attempt 2: workspace validation refused zygo-app after renaming the fixture repo. Derive tmux_session from the final workspace name before saving it. |
