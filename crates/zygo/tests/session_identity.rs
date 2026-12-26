@@ -35,17 +35,16 @@ fn names_and_routes() {
     assert!(resolve(&other, "../nougat", None).is_err());
     #[cfg(unix)]
     {
-        cli_delivery();
-        controlled_launch();
+        let h = common::workspace::Harness::no_tmux();
+        cli_delivery(&h);
+        controlled_launch(&h);
     }
 }
 
 #[cfg(unix)]
-fn controlled_launch() {
-    use common::workspace::Harness;
+fn controlled_launch(h: &common::workspace::Harness) {
     use std::ffi::{OsStr, OsString};
     use std::process::Command;
-    let h = Harness::no_tmux();
     let repo = h.repo();
     let init = Command::new("git").args(["init", "-q"]).current_dir(&repo).output().unwrap();
     assert!(init.status.success());
@@ -62,7 +61,8 @@ fn controlled_launch() {
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
         let hooks = std::fs::read_to_string(out.join("hooks.jsonl")).unwrap();
         let records: Vec<serde_json::Value> = hooks.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        let text = records.iter().filter(|r| r["event"] == "SessionStart").filter_map(|r| r["out"].as_str()).collect::<String>();
+        let first = records.iter().find(|r| r["event"] == "SessionStart").expect("first session event");
+        let text = first["out"].as_str().expect("first session text");
         assert!(text.contains("You are agent ") && text.contains(" in workspace repo"), "{text}");
         if case == "explicit" {
             assert!(text.contains("You are agent zygo-nougat in workspace repo"), "{text}");
@@ -71,12 +71,11 @@ fn controlled_launch() {
 }
 
 #[cfg(unix)]
-fn cli_delivery() {
-    use common::workspace::{Harness, WS_ID};
+fn cli_delivery(h: &common::workspace::Harness) {
+    use common::workspace::WS_ID;
     use std::ffi::OsStr;
     use zygo_workspace::mail::{mail_dir, store};
 
-    let h = Harness::no_tmux();
     h.seed(WS_ID, &mut |w| {
         w.name = "zygo".into();
         w.tmux_session = "zygo-zygo".into();
@@ -113,6 +112,23 @@ fn cli_delivery() {
     let output = hook.wait_with_output().unwrap();
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("You are agent Nougat in workspace zygo"));
+    let mut view = SessionView::load(&sd).unwrap();
+    view.mail = false;
+    view.save(&sd).unwrap();
+    for (input, expected) in [
+        (br#"{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SessionStart","source":"startup"}"#.as_slice(), true),
+        (br#"{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SubagentStart","agent_id":"child","agent_type":"worker"}"#.as_slice(), false),
+    ] {
+        let mut hook = h.zygo(&["hook", "session-start"], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
+        hook.stdin(Stdio::piped());
+        let mut hook = hook.spawn().unwrap();
+        hook.stdin.take().unwrap().write_all(input).unwrap();
+        let out = hook.wait_with_output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).contains("You are agent Nougat in workspace zygo"), expected);
+    }
+    view.mail = true;
+    view.save(&sd).unwrap();
     let mut mcp = h.zygo(&["mcp", "--agent", "claude-code"], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
     mcp.stdin(Stdio::piped());
     let mut mcp = mcp.spawn().unwrap();
