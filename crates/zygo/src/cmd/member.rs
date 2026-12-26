@@ -445,8 +445,15 @@ impl Callback {
         };
         *self.written.lock().unwrap_or_else(|e| e.into_inner()) = ws.members.get(&self.pane).cloned();
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.to_string());
-        if let Some(selected) = &self.selected {
-            mail::restore(&self.store, &self.pane, session, self.launch.kind, selected)?;
+        if let Some(selected) = &self.selected
+            && let Err(err) = mail::restore(&self.store, &self.pane, session, self.launch.kind, selected)
+        {
+            if let Err(cleanup) = mail::retire(&self.store, &self.pane, session) {
+                // Keep the owner record so a later retirement can retry the partial move.
+                *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return Err(anyhow::anyhow!("{err}; could not clean up failed launch: {cleanup}"));
+            }
+            return Err(err);
         }
         let mut errors = Vec::new();
         if let Err(e) = results_link(&self.paths, &self.ws_id, &self.pane, sd) {

@@ -632,8 +632,14 @@ pub fn join_at(
         }
         out.ok_or_else(|| failed("could not write the member record".into()))
     })?;
-    if let Some(selected) = resume.as_deref() {
-        crate::mail::restore(&store, &enlisted.key, session, start.kind, selected).map_err(|e| failed(e.to_string()))?;
+    if let Some(selected) = resume.as_deref()
+        && let Err(err) = crate::mail::restore(&store, &enlisted.key, session, start.kind, selected)
+    {
+        let message = match leave(paths, &enlisted, session) {
+            Ok(()) => err.to_string(),
+            Err(cleanup) => format!("{err}; could not clean up failed launch: {cleanup}"),
+        };
+        return Err(failed(message));
     }
     Ok(enlisted)
 }
