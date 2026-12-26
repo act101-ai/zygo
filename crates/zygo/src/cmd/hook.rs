@@ -144,6 +144,7 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     zygo_hooks::workspace::check_folder(&sd)?;
     let paths = Paths::from_env();
     let ctx = HookCtx { session_dir: &sd, paths: &paths };
+    zygo_hooks::workspace::peer_preflight(event, &input.raw, &sd, &paths);
     let output = match plugin_texts(WORKSPACE, event, input, &ctx) {
         Some(texts) => workspace_output(event, texts, &ctx),
         None if ActiveSet::load(&sd).is_none() && zygo_hooks::workspace::read_view(&sd).ok().flatten().is_some_and(|v| v.workspace.is_some()) => {

@@ -231,6 +231,24 @@ fn unread_mail(c: &Ctx) -> usize {
     unread_ids(c).len()
 }
 
+/// Intake staged peer mail before a member hook reads its inbox.
+pub fn peer_preflight(event: &str, payload: &Value, dir: &SessionDir, paths: &Paths) {
+    if !["prompt", "stop", "session", "message", "mail-wake"].contains(&event) || !main_loop(payload) {
+        return;
+    }
+    if let Ok(Some(c)) = member(event, dir, paths) {
+        peer_intake(&c);
+    }
+}
+
+fn peer_intake(c: &Ctx) {
+    if c.view.mail {
+        if let Err(e) = zygo_workspace::mail::peer::intake(&c.store, Duration::from_secs(2)) {
+            c.store.log_error(&format!("workspace hook {}: peer intake: {e:#}", c.event));
+        }
+    }
+}
+
 /// The ids of the unread messages of the member, oldest first, by the rules of `unread_mail` (an error or mail off:
 /// none).
 fn unread_ids(c: &Ctx) -> Vec<String> {
@@ -554,6 +572,9 @@ pub fn session_start_with_sync(
         SessionText::PerRequest | SessionText::Unavailable => false,
     };
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, log) else { return Ok(Some(text.to_string())) };
+    if main_loop(payload) && matches!(view.agent.spec().session_text, SessionText::StartHook) {
+        peer_intake(&c);
+    }
     let inputs = view.workspace.as_ref().and_then(|w| w.resume_note.as_ref());
     // M§8a item 1: item 8 after the mechanics text, before the resume note, from `workspace.json` read at this start,
     // with the S§10.4 clause when sync is on and the member cache is not empty.
@@ -562,7 +583,8 @@ pub fn session_start_with_sync(
     let mut built = || {
         c.store.read().ok().flatten().and_then(|ws| {
             let remote = mail.get().map(|p| p.remote(&c.ws_id)).unwrap_or_default();
-            crate::mail::session_item_for(&ws, &c.pane, view.agent, &remote)
+            let (peers, incoming) = zygo_workspace::mail::peer::discovery(paths, &c.ws_id, Duration::from_secs(2)).unwrap_or_default();
+            crate::mail::session_item_with_peers(&ws, &c.pane, view.agent, &remote, &peers, incoming)
         })
     };
     // FX-9: OpenCode calls this per model request; the main-loop SessionStart of M§8a item 1 is the first request of
