@@ -63,3 +63,4 @@
 | 2026-12-26 | N4 attempt 3: host rejected an absolute program path at the first CLI send (0.75s). Request the declared zygo verb; the host pins the running binary. Rights and timeout unchanged. |
 | 2026-12-26 | N4 attempt 4: keep failed: acceptance exit 101 |
 | 2026-12-26 | N4 attempt 4: CLI, hook and tool succeeded; test wrongly expected two staged messages with limit one. Assert overflow refusal, intake one, then stage behind full inbox. Use positive contention bound and lowercase machine-sync member. |
+| 2026-12-26 | N5 attempt 1: use the existing selection callback; bind_identity commits the conversation and clears its marker before a later hook can reject a saved checkout mismatch. Validate inside the same update before commit. |
