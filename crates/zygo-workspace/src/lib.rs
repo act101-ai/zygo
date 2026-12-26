@@ -2,6 +2,7 @@
 pub mod activity;
 pub mod admin;
 pub mod args;
+pub mod checkout;
 pub mod down;
 pub mod drain;
 pub mod enlist;
