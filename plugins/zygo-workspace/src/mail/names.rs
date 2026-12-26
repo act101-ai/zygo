@@ -17,7 +17,11 @@ pub struct Target {
 
 /// Every member in key order, each with its valid name (a stored name that fails AU84 reads as none).
 pub fn members(ws: &Workspace) -> Vec<Target> {
-    ws.members.iter().map(|(key, rec)| Target { key: key.clone(), name: rec.valid_name().map(String::from) }).collect()
+    ws.members
+        .iter()
+        .filter(|(_, rec)| rec.state != crate::state::MemberState::Ended && !super::retired(rec))
+        .map(|(key, rec)| Target { key: key.clone(), name: rec.valid_name().map(String::from) })
+        .collect()
 }
 
 /// The targets of `to` (M§8): `all` is every member but the sender; a pane key that is a member is that member;

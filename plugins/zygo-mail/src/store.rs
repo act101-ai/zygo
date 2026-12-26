@@ -105,6 +105,11 @@ pub struct Record {
     /// The zygo session of the member's launcher (the wake looks for a live one).
     #[serde(default)]
     pub zygo_session: Option<String>,
+    /// Ended records remain for recovery but are not mail recipients.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub mail_retired: Option<String>,
     /// The start that is not committed yet: its session is tried first by the wake.
     #[serde(default)]
     pub pending: Option<Pending>,
@@ -127,6 +132,16 @@ pub struct Launch {
 }
 
 impl Record {
+    pub fn addressable(&self) -> bool {
+        let owner = self.pending.as_ref().map(|p| p.zygo_session.as_str()).or(self.zygo_session.as_deref());
+        self.state != "ended" && !(self.mail_retired.is_some() && self.mail_retired.as_deref() == owner)
+    }
+
+    pub fn active(&self, session: &str) -> bool {
+        let owner = self.pending.as_ref().map(|p| p.zygo_session.as_str()).or(self.zygo_session.as_deref());
+        self.addressable() && owner == Some(session)
+    }
+
     /// The stored name when it is a valid member name (AU84).
     pub fn valid_name(&self) -> Option<&str> {
         self.name.as_deref().filter(|n| valid_member_name(n))

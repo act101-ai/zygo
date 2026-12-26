@@ -642,6 +642,7 @@ pub fn undo(paths: &Paths, e: &Enlisted) -> anyhow::Result<()> {
 /// and the sweep removes it later. A state that is gone and a record of another session change nothing.
 pub fn leave(paths: &Paths, e: &Enlisted, session: &str) -> anyhow::Result<()> {
     let store = Store::open(paths, &e.ws_id);
+    crate::mail::retire(&store, &e.key, session)?;
     with_exclusive(&store, WAIT, |mail_held| {
         let (mut own, mut removed) = (false, false);
         let written = store.update_existing(WAIT, &mut |ws| {

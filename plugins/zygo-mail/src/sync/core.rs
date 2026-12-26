@@ -596,7 +596,7 @@ impl Delivery {
 
     /// [`deliver`] to `key` when `key` has a member record in the read under the lock; else `NoRecord`.
     pub fn deliver(&self, key: &str, label: &str, msg: &Message, max_unread: u32) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(|m| m.addressable()) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         deliver(&self.mail_dir, key, label, msg, max_unread)
@@ -605,7 +605,7 @@ impl Delivery {
     /// [`deliver_staged`] to `key` when `key` has a member record in the read under the lock; else `NoRecord`, and
     /// the staged file stays for the caller.
     pub fn deliver_staged(&self, key: &str, id: &str, staged: &Path, max_unread: u32) -> Result<bool, MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(|m| m.addressable()) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         deliver_staged(&self.mail_dir, key, id, staged, max_unread)
@@ -613,7 +613,7 @@ impl Delivery {
 
     /// Makes `mail/<key>/` and its three folders when `key` has a member record in the read under the lock.
     pub fn make_maildir(&self, key: &str) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(|m| m.addressable()) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         let md = maildir(&self.mail_dir, key)?;

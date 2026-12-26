@@ -50,6 +50,10 @@ pub trait Host {
     fn wake_own(&self, p: &store::Paths<'_>, ws: &store::Workspace, key: &str, own: wake::Own, budget_ms: Option<u32>) -> wake::Outcome;
     /// `member.get`.
     fn member(&self) -> Option<Member>;
+    /// The trusted launch identifier; absent only for test hosts.
+    fn launch_session(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The default of `[mail] max_unread` (`zygo_config::MailConfig`).
@@ -161,6 +165,13 @@ mod component {
 
         fn member(&self) -> Option<Member> {
             member::get().map(|f| Member { workspace: f.workspace, pane: f.pane, direct: f.direct, mail: f.mail })
+        }
+
+        fn launch_session(&self) -> Option<String> {
+            let id = invocation::root_path("session")
+                .and_then(|root| Path::new(&root).parent()?.parent()?.file_name()?.to_str().map(str::to_owned))
+                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()));
+            Some(id.unwrap_or_default())
         }
     }
 

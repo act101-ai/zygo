@@ -93,7 +93,7 @@ pub fn call(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &str) 
     let v = match name {
         "mail_send" => send(host, &p, &sp, &m, &args)?,
         "mail_read" => read(host, &p, &m, &args)?,
-        "mail_list" => list_tool(&p, &sp, &m, &args)?,
+        "mail_list" => list_tool(host, &p, &sp, &m, &args)?,
         _ => return Err(format!("zygo-mail has no tool {name}")),
     };
     Ok(v.to_string())
@@ -151,9 +151,19 @@ fn read(host: &dyn Host, p: &Paths<'_>, m: &Member, args: &Value) -> Result<Valu
     Ok(json!({"messages": msgs}))
 }
 
-fn list_tool(p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Member, args: &Value) -> Result<Value, String> {
+fn list_tool(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Member, args: &Value) -> Result<Value, String> {
     object(args, &[])?;
+    let _lock = if host.launch_session().is_some() {
+        Some(host.lock(&p.lock_path("mail/lock"), false, store::MAIL_LOCK_WAIT_MS)?.ok_or_else(|| "mail lock busy".to_string())?)
+    } else {
+        None
+    };
     let ws = workspace(p)?;
+    if let Some(session) = host.launch_session() {
+        if !ws.members.get(&m.pane).is_some_and(|r| r.active(&session)) {
+            return Err("zygo: not the active mailbox owner".to_string());
+        }
+    }
     let dir = p.mail_dir();
     let unread = store::unread(&dir, &m.pane).map_err(|e| e.to_string())?;
     let messages: Vec<Value> = store::list(&dir, &m.pane)

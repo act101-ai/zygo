@@ -20,7 +20,11 @@ pub struct Target {
 
 /// Every member in key order, each with its valid name.
 pub fn members(ws: &Workspace) -> Vec<Target> {
-    ws.members.iter().map(|(key, rec)| Target { key: key.clone(), name: rec.valid_name().map(String::from) }).collect()
+    ws.members
+        .iter()
+        .filter(|(_, rec)| rec.addressable())
+        .map(|(key, rec)| Target { key: key.clone(), name: rec.valid_name().map(String::from) })
+        .collect()
 }
 
 /// The targets of `to` (M§8): `all` is every member but the sender; a pane key that is a member is that member;
@@ -134,6 +138,11 @@ pub fn send(
         Ok(None) => return Err(MailError::NoWorkspace),
         Err(e) => return Err(MailError::Io(e)),
     };
+    if let (Some(key), Some(session)) = (sender_key, host.launch_session()) {
+        if !ws.members.get(key).is_some_and(|r| r.active(&session)) {
+            return Err(MailError::NoRecord { key: key.to_string() });
+        }
+    }
     let targets = resolve(&ws, to, sender_key)?;
     let from = sender(&ws, sender_key);
     let max_unread = host.max_unread();
@@ -180,6 +189,12 @@ pub fn read(host: &dyn Host, p: &Paths<'_>, key: &str, max: usize) -> Result<Vec
         Err(e) if e.starts_with("not found:") || e.starts_with("moved:") => return Ok(Vec::new()),
         Err(e) => return Err(MailError::Io(e)),
     };
+    if let Some(session) = host.launch_session() {
+        let ws = p.read_workspace().map_err(MailError::Io)?.ok_or(MailError::NoWorkspace)?;
+        if !ws.members.get(key).is_some_and(|r| r.active(&session)) {
+            return Err(MailError::NoRecord { key: key.to_string() });
+        }
+    }
     store::read_held(&mail, key, max, host.now_ms())
 }
 
