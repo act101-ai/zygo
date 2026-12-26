@@ -13,6 +13,7 @@ pub mod mux;
 pub mod names;
 pub mod pool;
 pub mod repair;
+pub mod selection;
 pub mod snapshot;
 pub mod state;
 pub mod up;
