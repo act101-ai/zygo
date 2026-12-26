@@ -36,3 +36,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-26 | Graph created from design.md. All six slices extend crates/zygo/tests/session_identity.rs. This shared file orders them even where the product paths differ. Sizes: identity 21, mail 33, checkout and return 21; total 75. |
+| 2026-12-26 | N1 attempt 1: core routing, command and tool delivery passed but 21.58s exceeded 10s and launch cases were missing; cold plugin compilation. Reuse the populated cache and add controlled clients, automatic tmux and loadouts. |
