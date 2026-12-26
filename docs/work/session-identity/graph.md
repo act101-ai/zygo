@@ -53,3 +53,4 @@
 | 2026-12-26 | N3 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-26 | N3 attempt 1: replace three invalid test workspace ids with distinct 16-digit lowercase hex ids and mark both test member factories Running. The store rejected the fixture before mail delivery. |
 | 2026-12-26 | N4 attempt 1: no edits or runs; live intake timing unmeasured, not disproved. Host allows bounded zygo mail. Write the missing test first and check deadlines with controlled Git, hooks and plugin execution. |
+| 2026-12-26 | N4 red: wrong checkout selected zero; corrected checkout ran one, hit 10s before help. Full marketplace setup was still approving plugins. Use isolated repositories and only mail assets for the command/tool scenario. |
