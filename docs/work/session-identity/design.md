@@ -53,7 +53,7 @@ Explain `pair --both` for replies. Show the workspace in the sender address. Use
 
 `--worktree [name]` requests a linked Git checkout. Before creating a named checkout, use Git's registered worktrees for the repository to find it under the main checkout's `.worktrees` and `.claude/worktrees`. Reuse a single match without resetting the branch or files. If both match, show both paths and how to launch from the desired checkout. A directory alone is not proof of a worktree.
 
-For creation, pass the request to the client when its current mode supports it. Native creation follows client conventions. Otherwise Zygo uses Git to create under `.worktrees`, using the agent slug when no name is given. This fallback costs a Git operation and gives the same launch option to clients without it. Never create a second checkout when reusing one. Keep the original workspace identity. Save the actual checkout and resume there. If it is missing, report its path instead of silently resuming elsewhere. Do not remove worktrees on exit.
+For a new unnamed checkout, generate a name in the form `<adjective>-<slug>`, choosing the adjective from a list containing only positive, motivating adjectives: for agent `zygo-cobra`, for example, `smiling-cobra` ([decision D8](decisions.md)). Preserve an explicit name. Pass the name to the client for native creation when its current mode supports it. Otherwise Zygo uses Git to create under `.worktrees` with the same name. This fallback costs a Git operation and gives the same launch option to clients without it. Never create a second checkout when reusing one. Keep the original workspace identity. Save the actual checkout and resume there. If it is missing, report its path instead of silently resuming elsewhere. Do not remove worktrees on exit.
 
 ### Return to the caller
 
@@ -73,7 +73,7 @@ Each proposed command selects one test. Check its result and that it ran, not ju
 | `resume_before_first_text` | Controlled clients capture launch arguments and the first identity for name, native identifier, delayed picker, continue, explicit name and fork. Cover agy aliases, repeated flags, values and `--`. |
 | `unread_only_on_same_resume` | Read one of two messages, detach, then exit. The inactive address disappears. Reuse the name and receive neither message. Resume the original and recover only its unread message. Exercise exit during delivery and a stale exit after replacement. |
 | `paired_cli_and_agent_delivery` | In two local repositories, follow help, send by command and agent tool, verify notification, sender and body at destination. Check reverse refusal, two-way replies, revocation before intake, local broadcast and unchanged sync routing. |
-| `worktree_create_reuse_resume` | In a temporary repository check both roots, ambiguity, unchanged local edits, native and fallback creation, working directory, workspace identity and resume with present and missing checkouts. |
+| `worktree_create_reuse_resume` | In a temporary repository check both roots, ambiguity, unchanged local edits, explicit names and generated `<adjective>-<slug>` names from a list containing only positive, motivating adjectives for native and fallback creation, working directory, workspace identity and resume with present and missing checkouts. |
 | `exit_in_calling_terminal` | Capture two terminals sharing a workspace. Exit one and detach the other. Only the correct caller sees the exit line after closure. Check a failed launch and direct output separately. |
 
 ```sh
