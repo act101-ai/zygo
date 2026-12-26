@@ -59,6 +59,82 @@ fn resume_before_first_text() {
     assert_eq!(zygo_workspace::selection::effective(agy, &args), (true, Some("new".into()), false));
     let args = ["--conversation", "old", "--", "--resume", "new"].map(str::to_owned);
     assert_eq!(zygo_workspace::selection::effective(agy, &args), (true, Some("old".into()), false));
+    #[cfg(unix)]
+    std::thread::scope(|scope| {
+        scope.spawn(saved_resume_launch);
+    });
+}
+
+#[cfg(unix)]
+fn saved_resume_launch() {
+    use common::workspace::{Harness, WS_ID};
+    use std::ffi::{OsStr, OsString};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    use zygo_workspace::state::Identity;
+
+    let h = Harness::no_tmux();
+    std::fs::write(&h.paths.config_file, common::workspace::NO_MARKETPLACE).unwrap();
+    let repo = h.repo();
+    let mut init = Command::new("git").args(["init", "-q"]).current_dir(&repo).spawn().unwrap();
+    let started = Instant::now();
+    loop {
+        if let Some(status) = init.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        if started.elapsed() >= Duration::from_secs(2) {
+            let _ = init.kill();
+            let _ = init.wait();
+            panic!("git init exceeded two seconds");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let native = "11111111-1111-4111-8111-111111111111";
+    h.seed(WS_ID, &mut |w| {
+        w.name = "repo".into();
+        w.identities.push(Identity {
+            kind: Agent::DEFAULT,
+            agent_session: native.into(),
+            name: "repo-nougat".into(),
+            name_derived: true,
+            key: "kaaaaaaaa".into(),
+            last_used: 0,
+        });
+    });
+    let (out, mut env) = h.stub(Agent::DEFAULT, "resume-saved");
+    let ctl = h.root().join("resume-control");
+    std::fs::create_dir_all(&ctl).unwrap();
+    std::fs::write(ctl.join("steps"), "exit 0\n").unwrap();
+    env.push(("ZYGO_STUB_CONTROL", OsString::from(&ctl)));
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let mut child = h.zygo(&["claude", "--no-tmux", "--resume", "Nougat"], &extra)
+        .current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "controlled resume failed: {status}");
+            break;
+        }
+        if start.elapsed() >= Duration::from_secs(6) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("controlled resume exceeded six seconds");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let args: Vec<String> = serde_json::from_slice(&std::fs::read(out.join("argv.json")).unwrap()).unwrap();
+    let selections: Vec<_> = args.windows(2).filter(|p| p[0] == "--resume").collect();
+    assert_eq!(selections.len(), 1, "{args:?}");
+    assert_eq!(selections[0][1], native);
+    let hooks = std::fs::read_to_string(out.join("hooks.jsonl")).unwrap();
+    let first = hooks.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|r| r["event"] == "SessionStart").expect("first session callback");
+    assert_eq!(first["input"]["session_id"], native);
+    let text = first["out"].as_str().unwrap();
+    assert!(text.contains("You are agent Nougat in workspace repo"), "{text}");
+    let ws = h.store(WS_ID).read().unwrap().unwrap();
+    assert!(ws.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native && i.name == "repo-nougat"));
 }
 
 #[cfg(unix)]
