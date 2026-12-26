@@ -1105,13 +1105,26 @@ fn forget_pane_run(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, k
         has_cache |= pane_cache(paths, &id, sub, key).map_err(|r| cannot(&r))?.is_some();
     }
     let has_mail = pane_maildir(paths, &id, key).map_err(|r| cannot(&r))?.is_some();
-    if cur.members.contains_key(key) {
-        // D18-D20: the live check under `lock`, on the record as read there; the record and `panes[].kind` in one write.
+    if let Some(member) = cur.members.get(key) {
+        if member_live(&store, &cur, key) {
+            return Err(format!("zygo: pane {key} of {label} has a live agent launcher; it is not forgotten"));
+        }
+        let owner = member.zygo_session.clone();
+        let pending = member.pending.as_ref().map(|p| p.zygo_session.clone());
+        if let Some(session) = owner.as_deref() {
+            mail::retire(&store, key, session).map_err(|e| cannot(&e))?;
+        } else if has_mail {
+            return Err(cannot(&"mail has no launch owner"));
+        }
+        // Recheck the launch after retirement, before removing its record.
         let mut live = false;
         let written = store.update(snapshot::OP_WAIT, &mut |c| {
             live = false;
-            if !c.members.contains_key(key) {
-                return Ok(());
+            let Some(current) = c.members.get(key) else {
+                bail!("pane {key} changed while it was being forgotten");
+            };
+            if current.zygo_session != owner || current.pending.as_ref().map(|p| &p.zygo_session) != pending.as_ref() {
+                bail!("pane {key} changed while it was being forgotten");
             }
             if member_live(&store, c, key) {
                 live = true;
