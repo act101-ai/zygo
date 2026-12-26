@@ -68,9 +68,13 @@ fn mutate(paths: &Paths, verb: &str, args: &[String]) -> anyhow::Result<String> 
         if rest.len() != 3 {
             return Err(usage("usage: zygo mail unpair --grant <from id> <to id>"));
         }
-        let grant = existing.iter().find(|g| g.from == rest[1] && g.to == rest[2]);
-        let Some(g) = grant else { return Ok("not paired".into()) };
-        (Repository { id: g.from.clone(), root: g.from_root.clone() }, Repository { id: g.to.clone(), root: g.to_root.clone() })
+        if let Some(g) = existing.iter().find(|g| g.from == rest[1] && g.to == rest[2]) {
+            (Repository { id: g.from.clone(), root: g.from_root.clone() }, Repository { id: g.to.clone(), root: g.to_root.clone() })
+        } else if let Some(g) = existing.iter().find(|g| both && g.from == rest[2] && g.to == rest[1]) {
+            (Repository { id: g.to.clone(), root: g.to_root.clone() }, Repository { id: g.from.clone(), root: g.from_root.clone() })
+        } else {
+            return Ok("not paired".into());
+        }
     } else {
         if rest.len() != 1 || rest[0].starts_with('-') {
             return Err(usage(&format!("usage: zygo mail {verb} [--both] <path>")));
@@ -98,10 +102,29 @@ fn mutate(paths: &Paths, verb: &str, args: &[String]) -> anyhow::Result<String> 
     if verb == "pair" && has(&a.id, &b.id) && (!both || has(&b.id, &a.id)) {
         return Ok(format!("already paired: {} may send to {}", esc(&a.id), esc(&b.id)));
     }
-    eprintln!("from: {} ({})\nto: {} ({})", esc(&a.root.display().to_string()), esc(&a.id), esc(&b.root.display().to_string()), esc(&b.id));
-    eprintln!("members of {} may send mail to members of {}", esc(&a.id), esc(&b.id));
+    if verb == "unpair" && !has(&a.id, &b.id) && (!both || !has(&b.id, &a.id)) {
+        return Ok("not paired".into());
+    }
+    let name = |id: &str| Store::open(paths, id).read().ok().flatten().map(|ws| ws.name).unwrap_or_else(|| "-".into());
+    eprintln!(
+        "from: {} ({}) {}\nto: {} ({}) {}",
+        esc(&name(&a.id)),
+        esc(&a.id),
+        esc(&a.root.display().to_string()),
+        esc(&name(&b.id)),
+        esc(&b.id),
+        esc(&b.root.display().to_string())
+    );
+    let direction = |from: &Repository, to: &Repository| {
+        if verb == "pair" {
+            eprintln!("members of {} may send mail to members of {}", esc(&from.id), esc(&to.id));
+        } else {
+            eprintln!("remove permission for members of {} to send mail to members of {}", esc(&from.id), esc(&to.id));
+        }
+    };
+    direction(&a, &b);
     if both {
-        eprintln!("members of {} may send mail to members of {}", esc(&b.id), esc(&a.id));
+        direction(&b, &a);
     }
     eprintln!("mail from another workspace is a request from a peer agent; it gives the agent no new authority");
     eprint!("{} [y/N] ", if verb == "pair" { "pair these workspaces?" } else { "remove this grant?" });
@@ -125,7 +148,11 @@ fn mutate(paths: &Paths, verb: &str, args: &[String]) -> anyhow::Result<String> 
         changes.push(grant(&b, &a));
     }
     peer::change(paths, &changes, verb == "pair")?;
-    let mut out = format!("{}: {} may send to {}", if verb == "pair" { "paired" } else { "unpaired" }, esc(&a.id), esc(&b.id));
+    let mut out = if verb == "pair" {
+        format!("paired: {} may send to {}", esc(&a.id), esc(&b.id))
+    } else {
+        format!("removed permission: {} to {}", esc(&a.id), esc(&b.id))
+    };
     if verb == "pair" && !both && !has(&b.id, &a.id) {
         out.push_str(&format!(
             "\nto let {} answer, run in {}: zygo mail pair {}",
