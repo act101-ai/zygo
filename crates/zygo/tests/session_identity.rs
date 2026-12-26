@@ -223,7 +223,7 @@ fn saved_resume_launch(deadline: std::time::Instant) {
     let stderr = std::fs::File::create(&stderr_path).unwrap();
     let diagnostic = || std::fs::read_to_string(&stderr_path).unwrap_or_default();
     let mut child = h
-        .zygo(&["claude", "--no-tmux", "--resume", "Nougat"], &extra)
+        .zygo(&["claude", "--no-tmux", "--", "--resume", "Nougat"], &extra)
         .current_dir(&repo)
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr))
@@ -356,7 +356,7 @@ printf '%s' "$ZYGO_SESSION_DIR" > "$IDENTITY_OUT/session-dir"
     let stderr_path = out.join("stderr");
     let stderr = std::fs::File::create(&stderr_path).unwrap();
     let mut child = h
-        .zygo(&[client, "--no-tmux", "--continue"], &[("IDENTITY_OUT", out.as_os_str()), ("IDENTITY_STATE", state.as_os_str())])
+        .zygo(&[client, "--no-tmux", "--", "--continue"], &[("IDENTITY_OUT", out.as_os_str()), ("IDENTITY_STATE", state.as_os_str())])
         .current_dir(&repo)
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr))
