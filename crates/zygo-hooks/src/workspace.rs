@@ -246,67 +246,6 @@ fn unread_ids(c: &Ctx) -> Vec<String> {
     }
 }
 
-/// A missing sidecar means that no selection is waiting. Read errors fail closed.
-pub fn identity_pending(dir: &SessionDir) -> bool {
-    match fs::read(dir.identity_selection_json()) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-            .ok()
-            .and_then(|v| v.get("pending").and_then(Value::as_bool))
-            .unwrap_or(true),
-    }
-}
-
-/// Bind the first authoritative main conversation before producing identity text.
-pub fn bind_identity(dir: &SessionDir, paths: &Paths, agent_session: &str) -> anyhow::Result<bool> {
-    if !identity_pending(dir) {
-        return Ok(true);
-    }
-    check_folder(dir)?;
-    let sidecar = dir.identity_selection_json();
-    let data: Value = serde_json::from_slice(&fs::read(&sidecar)?)?;
-    let pending = data.get("pending").and_then(Value::as_bool).ok_or_else(|| anyhow!("invalid identity selection"))?;
-    let explicit = match data.get("explicit") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s.as_str()),
-        _ => bail!("invalid explicit identity"),
-    };
-    let fork = data.get("fork").and_then(Value::as_bool).ok_or_else(|| anyhow!("invalid identity fork"))?;
-    if !pending {
-        return Ok(true);
-    }
-    let view = SessionView::load(dir)?;
-    let member = &view.workspace.as_ref().ok_or_else(|| anyhow!("identity selection has no workspace"))?.member;
-    if !valid_ws_id(&member.ws_id) || !valid_pane_key(&member.pane) {
-        bail!("invalid identity workspace member");
-    }
-    let store = Store::open(paths, &member.ws_id);
-    let result = store.update_existing(snapshot::HOOK_WAIT, &mut |ws| {
-        let identity = zygo_workspace::selection::commit(ws, &member.pane, &view.session, agent_session, explicit, fork)
-            .ok_or_else(|| anyhow!("identity selection refused"))?;
-        let mut current = SessionView::load(dir)?;
-        if current.session != view.session {
-            bail!("session changed during identity selection");
-        }
-        let current_member = &mut current.workspace.as_mut().ok_or_else(|| anyhow!("identity workspace missing"))?.member;
-        if current_member.ws_id != member.ws_id || current_member.pane != member.pane {
-            bail!("workspace changed during identity selection");
-        }
-        current_member.name = Some(identity.name);
-        current.save(dir)?;
-        Ok(())
-    })?;
-    if result.is_none() {
-        bail!("identity workspace missing");
-    }
-    match fs::remove_file(sidecar) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// The main loop: the input object has no `agent_id` key (W§9.1, the test of W§8.3; D5).
 fn main_loop(p: &Value) -> bool {
     !p.as_object().is_some_and(|o| o.contains_key("agent_id"))

@@ -209,12 +209,6 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8], 
     };
     let Some(id) = id else { return (None, None) }; // no id key: a notification, no reply
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
-    if method == "tools/call" && session.is_some_and(|sd| match std::fs::metadata(sd.identity_selection_json()) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        _ => true,
-    }) {
-        return (Some(error(id, -32602, "Session identity is not resolved")), None);
-    }
     if agent.spec().id == "agy" && method == "tools/call" {
         let allowed = session
             .and_then(|sd| {
@@ -227,6 +221,17 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8], 
         if !allowed {
             return (Some(error(id, -32602, "Invalid params: AGY identity rejected")), None);
         }
+        if let Some(sd) = session
+            && zygo_workspace::selection::identity_pending(sd)
+        {
+            let root = params.pointer("/_meta/antigravity.google~1root_conversation_id").and_then(Value::as_str).unwrap_or_default();
+            if zygo_workspace::selection::bind_identity(sd, &zygo_core::paths::Paths::from_env(), &root.to_ascii_lowercase()).is_err() {
+                return (Some(error(id, -32602, "Session identity is not resolved")), None);
+            }
+        }
+    }
+    if method == "tools/call" && session.is_some_and(zygo_workspace::selection::identity_pending) {
+        return (Some(error(id, -32602, "Session identity is not resolved")), None);
     }
     let (reply, called) = dispatch(agent, tools, defs, id, method, &params);
     (Some(reply), called)

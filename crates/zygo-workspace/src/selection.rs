@@ -1,8 +1,13 @@
 //! Resolve a native conversation selection against the workspace's saved identities.
 
-use zygo_core::{agent_name, ids::valid_member_name, Agent};
+use std::fs;
 
-use crate::state::{Identity, MemberState, Workspace, IDENTITIES_MAX};
+use anyhow::{anyhow, bail};
+use serde_json::Value;
+use zygo_core::{agent_name, ids::valid_member_name, paths::Paths, session_dir::SessionDir, session_view::SessionView, Agent};
+
+use crate::identity::{valid_pane_key, valid_ws_id};
+use crate::state::{Identity, MemberState, Store, Workspace, IDENTITIES_MAX};
 
 /// Resolve an exact name or native identifier before trying generated aliases.
 /// An ambiguous result contains the native identifiers for a retry.
@@ -93,4 +98,68 @@ pub fn commit(ws: &mut Workspace, key: &str, zygo_session: &str, agent_session: 
     let excess = ws.identities.len().saturating_sub(IDENTITIES_MAX);
     ws.identities.drain(..excess);
     Some(identity)
+}
+
+/// A missing sidecar means that no selection is waiting. Read errors fail closed.
+pub fn identity_pending(dir: &SessionDir) -> bool {
+    match fs::read(dir.identity_selection_json()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.get("pending").and_then(Value::as_bool)).unwrap_or(true),
+    }
+}
+
+/// Bind the first authoritative main conversation before producing identity text.
+pub fn bind_identity(dir: &SessionDir, paths: &Paths, agent_session: &str) -> anyhow::Result<bool> {
+    if !identity_pending(dir) {
+        return Ok(true);
+    }
+    if !dir.root.is_absolute() || !fs::symlink_metadata(&dir.root)?.file_type().is_dir() {
+        bail!("invalid session folder");
+    }
+    let _lock = crate::state::lock_file(&dir.root.join("identity-selection.lock"), crate::snapshot::HOOK_WAIT)?
+        .ok_or_else(|| anyhow!("identity selection lock busy"))?;
+    if !identity_pending(dir) {
+        return Ok(true);
+    }
+    let sidecar = dir.identity_selection_json();
+    let data: Value = serde_json::from_slice(&fs::read(&sidecar)?)?;
+    let pending = data.get("pending").and_then(Value::as_bool).ok_or_else(|| anyhow!("invalid identity selection"))?;
+    let explicit = match data.get("explicit") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.as_str()),
+        _ => bail!("invalid explicit identity"),
+    };
+    let fork = data.get("fork").and_then(Value::as_bool).ok_or_else(|| anyhow!("invalid identity fork"))?;
+    if !pending {
+        return Ok(true);
+    }
+    let view = SessionView::load(dir)?;
+    let member = &view.workspace.as_ref().ok_or_else(|| anyhow!("identity selection has no workspace"))?.member;
+    if !valid_ws_id(&member.ws_id) || !valid_pane_key(&member.pane) {
+        bail!("invalid identity workspace member");
+    }
+    let store = Store::open(paths, &member.ws_id);
+    let result = store.update_existing(crate::snapshot::HOOK_WAIT, &mut |ws| {
+        let identity = commit(ws, &member.pane, &view.session, agent_session, explicit, fork).ok_or_else(|| anyhow!("identity selection refused"))?;
+        let mut current = SessionView::load(dir)?;
+        if current.session != view.session {
+            bail!("session changed during identity selection");
+        }
+        let current_member = &mut current.workspace.as_mut().ok_or_else(|| anyhow!("identity workspace missing"))?.member;
+        if current_member.ws_id != member.ws_id || current_member.pane != member.pane {
+            bail!("workspace changed during identity selection");
+        }
+        current_member.name = Some(identity.name);
+        current.save(dir)?;
+        Ok(())
+    })?;
+    if result.is_none() {
+        bail!("identity workspace missing");
+    }
+    match fs::remove_file(sidecar) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e.into()),
+    }
 }

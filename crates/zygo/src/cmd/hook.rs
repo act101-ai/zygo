@@ -482,19 +482,22 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
             }
             bytes
         };
+        if (name == STATUSLINE || name == "guard") && zygo_workspace::selection::identity_pending(&sd) {
+            return 0;
+        }
         if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE, name == "guard") {
             return 0;
         }
         record_agy_proxy_mode(&sd, &Paths::from_env(), &bytes, name == STATUSLINE);
-        if name != STATUSLINE && name != "guard" && zygo_hooks::workspace::identity_pending(&sd) {
+        if name != STATUSLINE && name != "guard" && zygo_workspace::selection::identity_pending(&sd) {
             let Some(id) = agy_main_conversation_id(&bytes, false) else { return 0 };
-            if zygo_hooks::workspace::bind_identity(&sd, &Paths::from_env(), &id).is_err() {
+            if zygo_workspace::selection::bind_identity(&sd, &Paths::from_env(), &id).is_err() {
                 return 0;
             }
         }
         agy_stdin = Some(bytes);
     }
-    if name != "session-start" && session_dir_from_env().is_some_and(|sd| zygo_hooks::workspace::identity_pending(&sd)) {
+    if name != "session-start" && session_dir_from_env().is_some_and(|sd| zygo_workspace::selection::identity_pending(&sd)) {
         return 0;
     }
     // The session folder of the plugin hooks, read only for a hook that can have them (not `token`, `statusline`).
@@ -547,7 +550,11 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         // has no plugin hooks, as its output is not a hook reply. A stdin that does not parse already gave the core
         // hook's error line, so the plugin hooks do not run on it. The member hook ran its plugin hooks itself.
         match plugin_sd() {
-            Some(sd) if !zygo_hooks::workspace::identity_pending(&sd) && ![WORKSPACE, WORK].contains(&hook.name) && HookInput::parse(agent, &stdin).is_ok() => {
+            Some(sd)
+                if !zygo_workspace::selection::identity_pending(&sd)
+                    && ![WORKSPACE, WORK].contains(&hook.name)
+                    && HookInput::parse(agent, &stdin).is_ok() =>
+            {
                 (with_plugins(core, guarded_plugins(name, agent, &event, &sd, &stdin).unwrap_or(HookOutput::None)), code)
             }
             _ => (core, code),
