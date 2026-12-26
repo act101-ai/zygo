@@ -58,3 +58,4 @@
 | 2026-12-26 | N4 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-26 | N4 attempt 1: integration test used private Store::state_file; use dir().join("workspace.json") and check both stores, errors and usage without hiding read failures. |
 | 2026-12-26 | N4 attempt 2: keep failed: acceptance exit 101 |
+| 2026-12-26 | N4 attempt 2: plugin rejected the help example in 0.70s. Both peer parsers checked stored lowercase syntax on queries. Check address shape separately and preserve case for generated aliases in the usual resolver. |
