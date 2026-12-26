@@ -61,12 +61,16 @@ fn resume_before_first_text() {
     assert_eq!(zygo_workspace::selection::effective(agy, &args), (true, Some("old".into()), false));
     #[cfg(unix)]
     std::thread::scope(|scope| {
-        scope.spawn(saved_resume_launch);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+        scope.spawn(move || saved_resume_launch(deadline));
+        for client in ["opencode", "agy"] {
+            scope.spawn(move || delayed_resume_launch(client, deadline));
+        }
     });
 }
 
 #[cfg(unix)]
-fn saved_resume_launch() {
+fn saved_resume_launch(deadline: std::time::Instant) {
     use common::workspace::{Harness, WS_ID};
     use std::ffi::{OsStr, OsString};
     use std::process::{Command, Stdio};
@@ -83,7 +87,7 @@ fn saved_resume_launch() {
             assert!(status.success());
             break;
         }
-        if started.elapsed() >= Duration::from_secs(2) {
+        if Instant::now() >= deadline || started.elapsed() >= Duration::from_secs(2) {
             let _ = init.kill();
             let _ = init.wait();
             panic!("git init exceeded two seconds");
@@ -108,18 +112,21 @@ fn saved_resume_launch() {
     std::fs::write(ctl.join("steps"), "exit 0\n").unwrap();
     env.push(("ZYGO_STUB_CONTROL", OsString::from(&ctl)));
     let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let stderr_path = h.root().join("resume-stderr");
+    let stderr = std::fs::File::create(&stderr_path).unwrap();
+    let diagnostic = || std::fs::read_to_string(&stderr_path).unwrap_or_default();
     let mut child = h.zygo(&["claude", "--no-tmux", "--resume", "Nougat"], &extra)
-        .current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        .current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::from(stderr)).spawn().unwrap();
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "controlled resume failed: {status}");
+            assert!(status.success(), "controlled resume failed: {status}: {}", diagnostic());
             break;
         }
-        if start.elapsed() >= Duration::from_secs(6) {
+        if Instant::now() >= deadline || start.elapsed() >= Duration::from_secs(6) {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("controlled resume exceeded six seconds");
+            panic!("controlled resume timed out: {}", diagnostic());
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -135,6 +142,107 @@ fn saved_resume_launch() {
     assert!(text.contains("You are agent Nougat in workspace repo"), "{text}");
     let ws = h.store(WS_ID).read().unwrap().unwrap();
     assert!(ws.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native && i.name == "repo-nougat"));
+}
+
+#[cfg(unix)]
+fn delayed_resume_launch(client: &str, deadline: std::time::Instant) {
+    use common::workspace::{Harness, WS_ID};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    use zygo_workspace::state::Identity;
+
+    let h = Harness::no_tmux();
+    std::fs::write(&h.paths.config_file, common::workspace::NO_MARKETPLACE).unwrap();
+    let repo = h.repo();
+    let mut init = Command::new("git").args(["init", "-q"]).current_dir(&repo).spawn().unwrap();
+    loop {
+        if let Some(status) = init.try_wait().unwrap() {
+            assert!(status.success(), "{client}: git init failed");
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = init.kill();
+            let _ = init.wait();
+            panic!("{client}: git init timed out");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let kind: Agent = client.parse().unwrap();
+    let native = if client == "agy" { "11111111-1111-4111-8111-111111111111" } else { "ses_identity" };
+    h.seed(WS_ID, &mut |w| {
+        w.name = "repo".into();
+        w.identities.push(Identity {
+            kind,
+            agent_session: native.into(),
+            name: "repo-nougat".into(),
+            name_derived: true,
+            key: "kaaaaaaaa".into(),
+            last_used: 0,
+        });
+    });
+    let out = h.root().join("delayed");
+    std::fs::create_dir_all(&out).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", h.root().join("bin/env")).unwrap();
+    let callback = if client == "opencode" {
+        format!("printf '%s' '{{\"input\":{{\"sessionID\":\"{native}\"}}}}' | '{}' hook session-start --agent opencode", env!("CARGO_BIN_EXE_zygo"))
+    } else {
+        format!("cmd=$(/usr/bin/python3 -c 'import json,os; print(json.load(open(os.environ[\"ZYGO_SESSION_DIR\"]+\"/agy/.agents/plugins/zygo/hooks.json\"))[\"zygo\"][\"SessionStart\"][0][\"command\"])')\nprintf '%s' '{{\"conversationId\":\"{native}\",\"rootConversationId\":\"{native}\"}}' | /bin/sh -c \"$cmd\"")
+    };
+    let script = format!(r##"#!/bin/sh
+set -e
+if [ "$1" = --version ]; then printf '%s\n' '{}'; exit 0; fi
+printf '%s\n' "$@" > "$IDENTITY_OUT/args"
+printf '%s' "$ZYGO_SESSION_DIR" > "$IDENTITY_OUT/session-dir"
+/bin/cp "$ZYGO_SESSION_DIR/view.json" "$IDENTITY_OUT/before-view"
+printf '{{}}' | '{}' hook statusline > "$IDENTITY_OUT/before-status"
+{} > "$IDENTITY_OUT/context"
+/bin/cp "$ZYGO_SESSION_DIR/view.json" "$IDENTITY_OUT/after-view"
+printf '{{}}' | '{}' hook statusline > "$IDENTITY_OUT/after-status"
+/bin/cp "$IDENTITY_STATE" "$IDENTITY_OUT/state"
+"##, if client == "agy" { "1.6.2" } else { "2.4.3" }, env!("CARGO_BIN_EXE_zygo"), callback, env!("CARGO_BIN_EXE_zygo"));
+    let bin = h.root().join("bin").join(client);
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let state = h.paths.workspaces_dir().join(WS_ID).join("workspace.json");
+    let stderr_path = out.join("stderr");
+    let stderr = std::fs::File::create(&stderr_path).unwrap();
+    let mut child = h.zygo(&[client, "--no-tmux", "--continue"], &[
+        ("IDENTITY_OUT", out.as_os_str()),
+        ("IDENTITY_STATE", state.as_os_str()),
+    ]).current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::from(stderr)).spawn().unwrap();
+    let diagnostic = || std::fs::read_to_string(&stderr_path).unwrap_or_default();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "{client}: {status}: {}", diagnostic());
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{client}: launch timed out: {}", diagnostic());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap_or_else(|e| panic!("{client}: {name}: {e}: {}", diagnostic()));
+    let args = read("args");
+    assert!(args.lines().any(|arg| arg == "--continue" || arg == "-c"), "{client}: {args}: {}", diagnostic());
+    let before: serde_json::Value = serde_json::from_str(&read("before-view")).unwrap();
+    assert!(before.pointer("/workspace/member/name").is_none_or(|name| name.is_null()), "{client}: {before}: {}", diagnostic());
+    let before_status = read("before-status");
+    assert!(!before_status.contains("Nougat") && !before_status.contains("repo-nougat"), "{client}: {before_status}: {}", diagnostic());
+    let context = read("context");
+    assert!(context.contains("You are agent Nougat in workspace repo"), "{client}: {context}: {}", diagnostic());
+    let after: serde_json::Value = serde_json::from_str(&read("after-view")).unwrap();
+    assert_eq!(after.pointer("/workspace/member/name").and_then(|v| v.as_str()), Some("repo-nougat"), "{client}: {after}: {}", diagnostic());
+    let after_status = read("after-status");
+    assert!(after_status.contains("Nougat"), "{client}: {after_status}: {}", diagnostic());
+    let session_dir = read("session-dir");
+    let session = std::path::Path::new(&session_dir).file_name().unwrap().to_str().unwrap();
+    assert_ne!(session, native);
+    let saved: Workspace = serde_json::from_str(&read("state")).unwrap();
+    assert!(saved.members.values().any(|m| m.zygo_session.as_deref() == Some(session) && m.agent_session.as_deref() == Some(native) && m.name.as_deref() == Some("repo-nougat")), "{client}: {saved:?}: {}", diagnostic());
+    assert!(saved.identities.iter().any(|i| i.kind == kind && i.agent_session == native && i.name == "repo-nougat"), "{client}: {saved:?}: {}", diagnostic());
 }
 
 #[cfg(unix)]
