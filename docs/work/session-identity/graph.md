@@ -56,3 +56,4 @@
 | 2026-12-26 | N4 red: wrong checkout selected zero; corrected checkout ran one, hit 10s before help. Full marketplace setup was still approving plugins. Use isolated repositories and only mail assets for the command/tool scenario. |
 | 2026-12-26 | N4 integration: one failed at session_identity.rs:866 in 0.14s. Pairing precedes workspace creation; align test state paths before pairing, check saved directions first, then verify live grants after seeding valid records. |
 | 2026-12-26 | N4 attempt 1: keep failed: acceptance exit 101 |
+| 2026-12-26 | N4 attempt 1: integration test used private Store::state_file; use dir().join("workspace.json") and check both stores, errors and usage without hiding read failures. |
