@@ -493,11 +493,12 @@ use sha2::{Digest, Sha256};
 fn owner_path(mail: &Path, kind: Agent, session: &str) -> anyhow::Result<std::path::PathBuf> {
     let identity = serde_json::to_vec(&(kind, session))?;
     let digest = Sha256::digest(identity);
-    Ok(mail.join("retained").join(format!("{digest:x}")))
+    let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(mail.join("retained").join(name))
 }
 
 // Links first, then removes the original. A retry can safely finish an interrupted move.
-fn move_unread(from: &Path, to: &Path, read: Option<&Path>, state_dir: &Path, point: &'static str) -> anyhow::Result<()> {
+fn move_unread(from: &Path, to: &Path, read: Option<&Path>) -> anyhow::Result<()> {
     if !store::real_dir(from)? {
         return Ok(());
     }
@@ -519,7 +520,6 @@ fn move_unread(from: &Path, to: &Path, read: Option<&Path>, state_dir: &Path, po
             Err(e) => return Err(e.into()),
         }
         fs::remove_file(entry.path())?;
-        super::fire_point(state_dir, point).map_err(anyhow::Error::msg)?;
     }
     Ok(())
 }
@@ -565,7 +565,7 @@ pub fn retire_locked(store: &Store, key: &str, zygo_session: &str) -> anyhow::Re
     let id = native.unwrap_or_else(|| format!("\0launch:{zygo_session}"));
     let target = owner_path(&mail, kind, &id)?;
     store::make_dir_in_place(&target)?;
-    move_unread(&mail.join(key).join("new"), &target, None, store.dir(), "mail_retire_after_move").context("retain unread mail")
+    move_unread(&mail.join(key).join("new"), &target, None).context("retain unread mail")
 }
 
 /// Restore unread mail only to the same committed native conversation.
