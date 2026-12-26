@@ -121,11 +121,13 @@ fn unread_only_on_same_resume() {
     drop(after_exit);
 
     // Remove the old member, reuse its key and name, and reject a stale exit.
-    store.update(MAIL_LOCK_WAIT, &mut |ws| {
-        ws.members.remove(KEY);
-        ws.members.insert(KEY.into(), record("replacement-launch", Some("replacement-conversation")));
-        Ok(())
-    }).unwrap();
+    store
+        .update(MAIL_LOCK_WAIT, &mut |ws| {
+            ws.members.remove(KEY);
+            ws.members.insert(KEY.into(), record("replacement-launch", Some("replacement-conversation")));
+            Ok(())
+        })
+        .unwrap();
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
     mail::retire(&store, KEY, OLD).unwrap();
     let replacement = store.read().unwrap().unwrap();
@@ -135,11 +137,13 @@ fn unread_only_on_same_resume() {
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
 
     // The pending selection has no confirmed native identity and must start empty.
-    store.update(MAIL_LOCK_WAIT, &mut |ws| {
-        ws.members.remove(KEY);
-        ws.members.insert(KEY.into(), record("resume-launch", None));
-        Ok(())
-    }).unwrap();
+    store
+        .update(MAIL_LOCK_WAIT, &mut |ws| {
+            ws.members.remove(KEY);
+            ws.members.insert(KEY.into(), record("resume-launch", None));
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(mail::recipient(&store.read().unwrap().unwrap(), KEY), None);
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
     let other_kind: Agent = "opencode".parse().unwrap();
@@ -215,10 +219,12 @@ fn unread_move_retry() {
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
     assert!(!mail::active(&store.read().unwrap().unwrap(), KEY, "pane-launch"));
 
-    store.update(MAIL_LOCK_WAIT, &mut |ws| {
-        ws.members.insert(KEY.into(), record("pane-resume"));
-        Ok(())
-    }).unwrap();
+    store
+        .update(MAIL_LOCK_WAIT, &mut |ws| {
+            ws.members.insert(KEY.into(), record("pane-resume"));
+            Ok(())
+        })
+        .unwrap();
     hook(store.dir(), "mail_restore_after_move", Some(Box::new(|| Err("injected move failure".into()))));
     let failed = mail::restore(&store, KEY, "pane-resume", Agent::DEFAULT, NATIVE);
     hook(store.dir(), "mail_restore_after_move", None);
