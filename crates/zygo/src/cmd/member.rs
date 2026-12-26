@@ -104,6 +104,25 @@ pub(crate) enum HandErr {
 /// call (WS§6.1).
 pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit) {
     let kind = adapter.agent();
+    let mut saved_launch = m.launch.clone();
+    // Hand starts already resolved their arguments; an agent session supplied by ws run is already a native ID.
+    if m.hand.is_none() && opts.agent_session.is_none()
+        && let Ok(Some(ws)) = m.store.read()
+    {
+        let original = opts.args.clone();
+        let confirmed = zygo_workspace::selection::effective(kind, &opts.args).1.is_some_and(|id| {
+            ws.identities.iter().any(|identity| identity.kind == kind && identity.agent_session == id)
+        });
+        if !confirmed
+            && let Err(line) = super::client::resolve_selection(&ws, kind, &mut opts.args)
+        {
+            print_err(&format!("{line}\n"));
+            return (LaunchOutcome { code: 2, signal: None, spawned: false, received: false, ran: None }, Exit::NotStarted);
+        }
+        if opts.args != original {
+            saved_launch.args = opts.args.clone();
+        }
+    }
     let (resuming, argument, fork) = zygo_workspace::selection::effective(kind, &opts.args);
     let selected = if fork {
         None
@@ -155,7 +174,7 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
         ws_id: m.ws_id.clone(),
         pane: m.pane.clone(),
         store: m.store.clone(),
-        launch: m.launch.clone(),
+        launch: saved_launch,
         hand: m.hand.clone(),
         selected,
         pre,
