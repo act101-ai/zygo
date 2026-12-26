@@ -1402,3 +1402,40 @@ fn cli_delivery(h: &common::workspace::Harness) {
     assert_eq!(store::unread(&dir, "kaaaaaaaa").unwrap(), 0);
     assert_eq!(store::unread(&dir, "kbbbbbbbb").unwrap(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn worktree_create_reuse_resume() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = ResumeHome::new();
+    let repo = h.repo();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+    let client = h.root().join("bin/claude");
+    for args in [vec!["config", "user.name", "Test"], vec!["config", "user.email", "test@example.invalid"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    }
+    std::fs::write(&client, "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.1.0\\n'; exit 0; fi\npwd > \"$HOME/client-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/client-args\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --worktree ]; then shift; git worktree add -qb \"native-$1\" \".claude/worktrees/$1\" || exit 1; break; fi\n  shift\ndone\n").unwrap();
+    std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&repo).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let args = std::fs::read_to_string(h.root().join("client-args")).unwrap();
+    assert!(args.contains("--worktree\nnamed-checkout\n"), "{args}");
+    assert_eq!(std::fs::read_to_string(h.root().join("client-cwd")).unwrap().trim(), repo.to_str().unwrap());
+    let checkout = repo.join(".claude/worktrees/named-checkout");
+    assert!(checkout.join(".git").is_file());
+    std::fs::write(checkout.join("untracked"), "keep me").unwrap();
+    let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&repo).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(std::fs::read_to_string(h.root().join("client-cwd")).unwrap().trim(), checkout.to_str().unwrap());
+    let args = std::fs::read_to_string(h.root().join("client-args")).unwrap();
+    assert!(!args.contains("--worktree"), "{args}");
+    assert_eq!(std::fs::read_to_string(checkout.join("untracked")).unwrap(), "keep me");
+    let second = repo.join(".worktrees/named-checkout");
+    assert!(std::process::Command::new("git").args(["worktree", "add", "-qb", "second"]).arg(&second).current_dir(&repo).status().unwrap().success());
+    std::fs::remove_file(h.root().join("client-cwd")).unwrap();
+    let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&checkout).output().unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains(checkout.to_str().unwrap()) && error.contains(second.to_str().unwrap()), "{error}");
+    assert!(!h.root().join("client-cwd").exists());
+}
