@@ -50,6 +50,17 @@ fn names_and_routes() {
     }
 }
 
+#[test]
+fn resume_before_first_text() {
+    let agy: Agent = "agy".parse().unwrap();
+    let args = ["--conversation", "old", "--continue"].map(str::to_owned);
+    assert_eq!(zygo_workspace::selection::effective(agy, &args), (true, None, false));
+    let args = ["--continue", "--conversation=new"].map(str::to_owned);
+    assert_eq!(zygo_workspace::selection::effective(agy, &args), (true, Some("new".into()), false));
+    let args = ["--conversation", "old", "--", "--resume", "new"].map(str::to_owned);
+    assert_eq!(zygo_workspace::selection::effective(agy, &args), (true, Some("old".into()), false));
+}
+
 #[cfg(unix)]
 fn controlled_launch(h: &common::workspace::Harness) {
     use std::ffi::{OsStr, OsString};
