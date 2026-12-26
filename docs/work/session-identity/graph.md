@@ -42,3 +42,4 @@
 | 2026-12-26 | N1 attempt 2: keep failed: acceptance exit 101 |
 | 2026-12-26 | N1 attempt 2: loadout renamed the workspace without changing its tmux session. Match the seeded session to the workspace, bound the terminal wait and limit plugin loading. Align long generated aliases with the generator. |
 | 2026-12-26 | N1 attempt 3: keep failed: acceptance exit 101 |
+| 2026-12-26 | N1 attempt 3: stopped at 10s without a result. Launch fixtures still load unrelated plugins; terminal reader can wait indefinitely. Limit plugin selection and bound waits. Testing budget spent; further checks require operator approval. |
