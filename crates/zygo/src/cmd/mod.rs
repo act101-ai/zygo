@@ -30,6 +30,7 @@ pub mod learn;
 pub mod loadout;
 pub mod ls;
 pub mod mail;
+mod mail_pair;
 pub mod marketplace;
 pub mod mcp;
 pub mod member;
@@ -830,6 +831,16 @@ fn proxy_status(dir: &std::path::Path, bound: std::time::Duration) -> Result<Str
 
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
+    let mut args = std::env::args_os();
+    let _ = args.next();
+    if args.next().is_some_and(|s| s == "mail") {
+        let args: Option<Vec<String>> = args.map(|s| s.into_string().ok()).collect();
+        if let Some(args) = args {
+            if let Some(code) = mail_pair::dispatch(&args) {
+                return code;
+            }
+        }
+    }
     zygo_plugin_host::session::set_proxy_status(std::sync::Arc::new(proxy_status));
     let parsed =
         cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)).map_err(|e| e.format(&mut cli_command())));

@@ -1,6 +1,7 @@
 //! Multiplexer trait and the tmux test gate. Owner: node W3 (W§13).
 
 pub(crate) mod tmux;
+pub use tmux::queue_mail_wake;
 
 /// The tmux test gate and the private test server (W§19). Only the `test-hooks` feature builds it.
 #[cfg(feature = "test-hooks")]

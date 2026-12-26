@@ -120,6 +120,14 @@ fn verb_result(r: Result<VerbOut, String>) -> anyhow::Result<String> {
 /// `/zygo:mail [ls [<name>]]` (D2): lists only; any other args are a usage error and read nothing.
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     op5()?;
+    if args.first().is_some_and(|a| a == "pair" || a == "unpair") {
+        return Err(anyhow!("Run zygo mail pair or zygo mail unpair in your own terminal."));
+    }
+    if args == ["pairs"] {
+        let cwd = std::env::current_dir().map_err(|e| anyhow!(cwd_error(&e)))?;
+        let ws = workspace_of(&ctx.paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), SLASH_GIT_BOUND)?;
+        return super::mail_pair::list_for(&ctx.paths, &ws.id);
+    }
     let name = match args {
         [] => None,
         [l] if l == "ls" => None,
