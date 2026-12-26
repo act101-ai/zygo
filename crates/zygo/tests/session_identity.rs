@@ -60,24 +60,27 @@ fn unread_only_on_same_resume() {
     use zygo_workspace::mail::{self, store as messages, Delivery, Message, MAIL_LOCK_WAIT};
 
     const KEY: &str = "kaaaaaaaa";
+    const WORKSPACE: &str = "1111111111111111";
+    const OTHER: &str = "2222222222222222";
     const ID: &str = "original-conversation";
-    const OLD: &str = "original-launch";
+    const OLD: &str = "originallaunch";
     let h = ResumeHome::new();
-    let store = h.store("workspace");
+    let store = h.store(WORKSPACE);
     let mail_dir = store.dir().join("mail");
     let record = |launch: &str, native: Option<&str>| {
         let mut m = member("repo-nougat", true);
         m.zygo_session = Some(launch.into());
         m.agent_session = native.map(str::to_owned);
         m.direct = true;
+        m.state = zygo_workspace::state::MemberState::Running;
         m
     };
-    h.seed("workspace", &mut |ws| {
+    h.seed(WORKSPACE, &mut |ws| {
         ws.members.insert(KEY.into(), record(OLD, Some(ID)));
     });
     let ws = store.read().unwrap().unwrap();
     assert!(mail::active(&ws, KEY, OLD));
-    assert!(!mail::active(&ws, KEY, "stale-launch"));
+    assert!(!mail::active(&ws, KEY, "stalelaunch"));
     assert_eq!(mail::recipient(&ws, KEY), Some((Agent::DEFAULT, ID.into())));
     assert_eq!(mail::recipient(&ws, "../invalid"), None);
     assert!(mail::retire(&store, "../invalid", OLD).is_err());
@@ -104,7 +107,7 @@ fn unread_only_on_same_resume() {
     // Keep the delivery lock while exit starts. The accepted send belongs to OLD.
     let race = Message::new("cli", "repo-nougat", "during", "accepted", SystemTime::now()).unwrap();
     let (started_tx, started_rx) = mpsc::channel();
-    let other = h.store("workspace");
+    let other = h.store(WORKSPACE);
     let exit = std::thread::spawn(move || {
         started_tx.send(()).unwrap();
         mail::retire(&other, KEY, OLD)
@@ -124,43 +127,43 @@ fn unread_only_on_same_resume() {
     store
         .update(MAIL_LOCK_WAIT, &mut |ws| {
             ws.members.remove(KEY);
-            ws.members.insert(KEY.into(), record("replacement-launch", Some("replacement-conversation")));
+            ws.members.insert(KEY.into(), record("replacementlaunch", Some("replacement-conversation")));
             Ok(())
         })
         .unwrap();
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
     mail::retire(&store, KEY, OLD).unwrap();
     let replacement = store.read().unwrap().unwrap();
-    assert!(mail::active(&replacement, KEY, "replacement-launch"));
+    assert!(mail::active(&replacement, KEY, "replacementlaunch"));
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
-    let _ = mail::restore(&store, KEY, "replacement-launch", Agent::DEFAULT, ID);
+    let _ = mail::restore(&store, KEY, "replacementlaunch", Agent::DEFAULT, ID);
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
 
     // The pending selection has no confirmed native identity and must start empty.
     store
         .update(MAIL_LOCK_WAIT, &mut |ws| {
             ws.members.remove(KEY);
-            ws.members.insert(KEY.into(), record("resume-launch", None));
+            ws.members.insert(KEY.into(), record("resumelaunch", None));
             Ok(())
         })
         .unwrap();
     assert_eq!(mail::recipient(&store.read().unwrap().unwrap(), KEY), None);
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
     let other_kind: Agent = "opencode".parse().unwrap();
-    let _ = mail::restore(&store, KEY, "resume-launch", other_kind, ID);
+    let _ = mail::restore(&store, KEY, "resumelaunch", other_kind, ID);
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
-    h.seed("other", &mut |ws| {
-        ws.members.insert(KEY.into(), record("other-launch", Some(ID)));
+    h.seed(OTHER, &mut |ws| {
+        ws.members.insert(KEY.into(), record("otherlaunch", Some(ID)));
     });
-    let other_store = h.store("other");
-    let _ = mail::restore(&other_store, KEY, "other-launch", Agent::DEFAULT, ID);
+    let other_store = h.store(OTHER);
+    let _ = mail::restore(&other_store, KEY, "otherlaunch", Agent::DEFAULT, ID);
     assert!(messages::list(&other_store.dir().join("mail"), KEY).unwrap().is_empty());
     let dir = SessionDir::new(h.root().join("late-session"));
     dir.create().unwrap();
     let mut view = SessionView::default();
-    view.session = "resume-launch".into();
+    view.session = "resumelaunch".into();
     view.workspace = Some(ViewWorkspace {
-        member: Member { ws_id: "workspace".into(), pane: KEY.into(), direct: true, ..Member::default() },
+        member: Member { ws_id: WORKSPACE.into(), pane: KEY.into(), direct: true, ..Member::default() },
         ..ViewWorkspace::default()
     });
     view.save(&dir).unwrap();
@@ -174,7 +177,7 @@ fn unread_only_on_same_resume() {
     let ids: std::collections::BTreeSet<_> = restored.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, [unread.as_str(), race.id.as_str()].into_iter().collect());
     assert!(!ids.contains(read[0].id.as_str()));
-    mail::restore(&store, KEY, "resume-launch", Agent::DEFAULT, ID).unwrap();
+    mail::restore(&store, KEY, "resumelaunch", Agent::DEFAULT, ID).unwrap();
     assert_eq!(messages::list(&mail_dir, KEY).unwrap().len(), 2);
     unread_move_retry();
 }
@@ -187,19 +190,21 @@ fn unread_move_retry() {
     use zygo_workspace::up::testing::hook;
 
     const KEY: &str = "kbbbbbbbb";
+    const PARTIAL: &str = "3333333333333333";
     const NATIVE: &str = "pane-conversation";
     let h = ResumeHome::new();
-    let store = h.store("partial");
+    let store = h.store(PARTIAL);
     let mail_dir = store.dir().join("mail");
     let record = |owner: &str| {
         let mut m = member("repo-pane", false);
         m.zygo_session = Some(owner.into());
         m.agent_session = Some(NATIVE.into());
         m.direct = false;
+        m.state = zygo_workspace::state::MemberState::Running;
         m
     };
-    h.seed("partial", &mut |ws| {
-        ws.members.insert(KEY.into(), record("pane-launch"));
+    h.seed(PARTIAL, &mut |ws| {
+        ws.members.insert(KEY.into(), record("panelaunch"));
     });
     let first = Message::new("cli", "repo-pane", "one", "one", SystemTime::now()).unwrap();
     let second = Message::new("cli", "repo-pane", "two", "two", SystemTime::now()).unwrap();
@@ -210,27 +215,27 @@ fn unread_move_retry() {
     drop(delivery);
 
     hook(store.dir(), "mail_retire_after_move", Some(Box::new(|| Err("injected move failure".into()))));
-    let failed = mail::retire(&store, KEY, "pane-launch");
+    let failed = mail::retire(&store, KEY, "panelaunch");
     hook(store.dir(), "mail_retire_after_move", None);
     assert!(failed.is_err());
     assert!(store.read().unwrap().unwrap().members.contains_key(KEY));
     assert_eq!(messages::list(&mail_dir, KEY).unwrap().len(), 1);
-    mail::retire(&store, KEY, "pane-launch").unwrap();
+    mail::retire(&store, KEY, "panelaunch").unwrap();
     assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
-    assert!(!mail::active(&store.read().unwrap().unwrap(), KEY, "pane-launch"));
+    assert!(!mail::active(&store.read().unwrap().unwrap(), KEY, "panelaunch"));
 
     store
         .update(MAIL_LOCK_WAIT, &mut |ws| {
-            ws.members.insert(KEY.into(), record("pane-resume"));
+            ws.members.insert(KEY.into(), record("paneresume"));
             Ok(())
         })
         .unwrap();
     hook(store.dir(), "mail_restore_after_move", Some(Box::new(|| Err("injected move failure".into()))));
-    let failed = mail::restore(&store, KEY, "pane-resume", Agent::DEFAULT, NATIVE);
+    let failed = mail::restore(&store, KEY, "paneresume", Agent::DEFAULT, NATIVE);
     hook(store.dir(), "mail_restore_after_move", None);
     assert!(failed.is_err());
     assert_eq!(messages::list(&mail_dir, KEY).unwrap().len(), 1);
-    mail::restore(&store, KEY, "pane-resume", Agent::DEFAULT, NATIVE).unwrap();
+    mail::restore(&store, KEY, "paneresume", Agent::DEFAULT, NATIVE).unwrap();
     let restored: BTreeSet<_> = messages::list(&mail_dir, KEY).unwrap().into_iter().map(|m| m.id).collect();
     assert_eq!(restored, expected);
     assert_eq!(messages::read(&mail_dir, KEY, 10).unwrap().len(), 2);
