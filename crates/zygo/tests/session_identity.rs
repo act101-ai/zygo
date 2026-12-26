@@ -54,6 +54,7 @@ fn names_and_routes() {
 fn controlled_launch(h: &common::workspace::Harness) {
     use std::ffi::{OsStr, OsString};
     use std::process::Command;
+    std::fs::write(&h.paths.config_file, common::workspace::NO_MARKETPLACE).unwrap();
     let repo = h.repo();
     let init = Command::new("git").args(["init", "-q"]).current_dir(&repo).output().unwrap();
     assert!(init.status.success());
@@ -87,6 +88,7 @@ fn controlled_launch(h: &common::workspace::Harness) {
 fn controlled_other_clients() {
     use std::os::unix::fs::PermissionsExt;
     let h = common::workspace::Harness::no_tmux();
+    std::fs::write(&h.paths.config_file, common::workspace::NO_MARKETPLACE).unwrap();
     let repo = h.repo();
     std::os::unix::fs::symlink("/usr/bin/env", h.root().join("bin/env")).unwrap();
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
@@ -113,6 +115,7 @@ fn loadout_launch() {
     use std::ffi::{OsStr, OsString};
     use zygo_workspace::state::{Pane, PaneKind};
     let h = Harness::no_tmux();
+    std::fs::write(&h.paths.config_file, common::workspace::NO_MARKETPLACE).unwrap();
     let mut m = member("zygo-nougat", false);
     m.launch.kind = Agent::DEFAULT;
     h.seed(WS_ID, &mut |w| {
@@ -138,10 +141,11 @@ fn loadout_launch() {
 fn automatic_tmux_launch() {
     use common::workspace::Harness;
     use std::ffi::{OsStr, OsString};
-    use std::os::fd::FromRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     let h = Harness::new().expect("tmux 3.2 or later is required");
+    std::fs::write(&h.paths.config_file, common::workspace::NO_MARKETPLACE).unwrap();
     let tmp = tempfile::Builder::new().prefix("identity-tmux-").tempdir_in("/tmp").unwrap();
     let repo = h.repo();
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
@@ -173,14 +177,50 @@ fn automatic_tmux_launch() {
     }
     let mut child = cmd.spawn().unwrap();
     drop(cmd);
-    let reader = std::thread::spawn(move || {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reader_finished = finished.clone();
+    let flags = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0 && unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } == 0);
+    std::thread::spawn(move || {
+        use std::io::Read;
         let mut master = master;
-        let mut sink = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut master, &mut sink);
+        let mut screen = Vec::new();
+        let mut buf = [0; 4096];
+        loop {
+            match master.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => screen.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if reader_finished.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(screen);
     });
-    let status = common::workspace::wait_child(&mut child, "automatic tmux launch");
-    reader.join().unwrap();
-    assert!(status.success());
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
+            let _ = child.wait();
+            panic!("automatic tmux launch did not exit in time");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    finished.store(true, std::sync::atomic::Ordering::Relaxed);
+    let screen = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+    if screen.is_err() {
+        unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
+    }
+    let screen = screen.expect("automatic tmux terminal reader did not finish in time");
+    assert!(status.success(), "{}", String::from_utf8_lossy(&screen));
     let hooks = std::fs::read_to_string(out.join("hooks.jsonl")).unwrap();
     let first = hooks.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).find(|r| r["event"] == "SessionStart").unwrap();
     assert!(first["out"].as_str().unwrap().contains("You are agent identity in workspace repo"));
