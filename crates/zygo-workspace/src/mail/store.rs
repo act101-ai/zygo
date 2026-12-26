@@ -187,8 +187,13 @@ pub mod peer_delivery {
             let path = root.join(&source).join(file_name(&id));
             let binding = root.join(&source).join(format!("{id}.owner"));
             if !peer::granted(store.paths(), &source, &own.id, remaining(deadline)?)? {
-                let _ = fs::remove_file(&path);
+                match fs::remove_file(&path) {
+                    Ok(()) => sync_dir(path.parent().expect("staged path has a parent"))?,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
                 let _ = fs::remove_file(&binding);
+                let _ = sync_dir(path.parent().expect("staged path has a parent"));
                 store.log_error(&format!("peer mail dropped: no grant: {id} from {source}"));
                 continue;
             }
@@ -204,8 +209,13 @@ pub mod peer_delivery {
                     && recipient(own, key).as_ref() == Some(owner)
             });
             if !checked {
-                let _ = fs::remove_file(&path);
+                match fs::remove_file(&path) {
+                    Ok(()) => sync_dir(path.parent().expect("staged path has a parent"))?,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
                 let _ = fs::remove_file(&binding);
+                let _ = sync_dir(path.parent().expect("staged path has a parent"));
                 store.log_error(&format!("peer mail dropped: invalid recipient or message: {id} from {source}"));
                 continue;
             }
@@ -215,7 +225,13 @@ pub mod peer_delivery {
                     if new {
                         delivered += 1;
                     }
-                    let _ = fs::remove_file(&binding);
+                    // The delivery helper can leave the staged name after an interrupted remove.
+                    // Keep its binding so the next intake can safely deduplicate it.
+                    if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+                        let _ = sync_dir(path.parent().expect("staged path has a parent"));
+                        let _ = fs::remove_file(&binding);
+                        let _ = sync_dir(path.parent().expect("staged path has a parent"));
+                    }
                 }
                 Err(MailError::Full { .. }) => continue,
                 Err(e) => return Err(e.into()),
