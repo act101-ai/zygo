@@ -179,6 +179,8 @@ pub struct LaunchOpts {
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
+    /// Requested linked checkout; an empty name requests a generated name.
+    pub worktree: Option<String>,
     pub paths: Paths,
     /// `Some`: this launch is a workspace member (workspaces design AU58, AU102).
     pub member: Option<Member>,
@@ -273,6 +275,7 @@ impl LaunchOpts {
             yolo: false,
             env,
             cwd,
+            worktree: None,
             paths,
             member: None,
             enlist: false,
@@ -1006,7 +1009,8 @@ impl Launcher {
             *heartbeat =
                 client.try_clone().ok().map(|hc| Heartbeat::start(hc, session.clone(), heartbeat_every(&opts), Box::new(move |m| beat_out.line(m))));
         }
-        let guard = Finish { sd: sd.clone(), end: Some(end), paths: &opts.paths, _pid: pid };
+        let finish_paths = opts.paths.clone();
+        let guard = Finish { sd: sd.clone(), end: Some(end), paths: &finish_paths, _pid: pid };
         if transport == zygo_core::Transport::LocalOnly
             && let Err(e) = (SessionView { session: session.clone(), transport, ..Default::default() }).save(&sd)
         {
@@ -1142,6 +1146,13 @@ impl Launcher {
                     out.line(&line);
                 }
             }
+        }
+        if let Err(e) = select_checkout(adapter.agent(), &mut opts) {
+            out.line(&format!("zygo: {e}"));
+            if let Some(e) = &enlisted {
+                let _ = zygo_workspace::enlist::undo(&opts.paths, e);
+            }
+            return signals::or_stopped(1);
         }
         let (resuming, selected, fork) = zygo_workspace::selection::effective(adapter.agent(), &opts.args);
         if opts.member.is_some() && resuming && selected.is_none() {
@@ -1334,6 +1345,57 @@ impl Launcher {
         }
         code
     }
+}
+
+/// Resolve a saved checkout or prepare a new one after the member name is known.
+fn select_checkout(agent: Agent, opts: &mut LaunchOpts) -> anyhow::Result<()> {
+    opts.env.0.retain(|(key, _)| key != "ZYGO_CHECKOUT_REQUESTED");
+    let workspace = opts.member.as_ref().and_then(|member| zygo_workspace::state::Store::open(&opts.paths, &member.ws_id).read().ok().flatten());
+    let main = workspace.as_ref().map(|ws| ws.main_root.clone()).or_else(|| opts.enlist_at.as_ref().map(|found| found.main_root.clone()));
+    let (resuming, selected, fork) = zygo_workspace::selection::effective(agent, &opts.args);
+    let selected = selected.or_else(|| match &opts.agent_session {
+        Some(AgentSession::Resume(id)) => Some(id.clone()),
+        _ => None,
+    });
+    if !fork && (resuming || selected.is_some()) {
+        if let (Some(ws), Some(id), Some(main)) = (workspace.as_ref(), selected.as_deref(), main.as_ref())
+            && let Some(path) = zygo_workspace::checkout::saved(ws, agent, id)
+        {
+            opts.cwd = zygo_workspace::checkout::verify(main, &path)
+                .map_err(|e| anyhow::anyhow!("saved checkout {} is unavailable: {e}", path.display()))?;
+        }
+        return Ok(());
+    }
+    let Some(request) = opts.worktree.take() else { return Ok(()) };
+    let main = main.ok_or_else(|| anyhow::anyhow!("--worktree requires a Git workspace"))?;
+    let name = if request.is_empty() {
+        let agent_name = opts
+            .member
+            .as_ref()
+            .and_then(|member| member.name.as_deref())
+            .or(opts.enlist_name.as_deref())
+            .ok_or_else(|| anyhow::anyhow!("cannot generate a checkout name without an agent name"))?;
+        zygo_workspace::checkout::generated(agent_name)
+    } else {
+        request
+    };
+    let verb = agent.spec().verb;
+    let native =
+        (verb == "claude" && !agent.spec().is_print(&opts.args)) || (verb == "opencode" && opts.args.first().is_some_and(|arg| arg == "run"));
+    match zygo_workspace::checkout::prepare(&main, &name, native)? {
+        Some(path) => opts.cwd = path,
+        None if verb == "claude" => {
+            let at = opts.args.iter().position(|arg| arg == "--").unwrap_or(opts.args.len());
+            opts.args.splice(at..at, ["--worktree".to_string(), name]);
+            opts.cwd = main;
+        }
+        None => {
+            opts.args.insert(1, format!("--worktree={name}"));
+            opts.cwd = main;
+        }
+    }
+    opts.env.0.push(("ZYGO_CHECKOUT_REQUESTED".into(), "1".into()));
+    Ok(())
 }
 
 fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) -> (bool, Option<String>) {

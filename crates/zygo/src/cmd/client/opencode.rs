@@ -48,6 +48,9 @@ pub(crate) struct LaunchOpenCode {
     pub(crate) yolo: bool,
     #[arg(long)]
     pub(crate) name: Option<String>,
+    /// Start in a linked checkout, with an optional name.
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    pub(crate) worktree: Option<String>,
     /// R§7.4: the saved pin of a `ws run` start; never a flag.
     #[arg(skip)]
     pub(crate) definition: Option<zygo_config::repo_def::Pin>,
@@ -125,6 +128,7 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
     let role_effort = parse_role_effort_flags(this_client().spec().verb, &a.role_effort)?;
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = a.rest.clone();
+    o.worktree = a.worktree.clone();
     o.profile = a.profile.clone();
     o.server = a.server.clone();
     o.transport = a.transport;
@@ -174,6 +178,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
         compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         name: None,
+        worktree: None,
         definition: l.definition.clone(),
         tmux: false,
         no_tmux: false,
@@ -254,6 +259,7 @@ mod tests {
             learn_capture: None,
             yolo: true,
             name: None,
+            worktree: None,
             definition: None,
             tmux: false,
             no_tmux: false,

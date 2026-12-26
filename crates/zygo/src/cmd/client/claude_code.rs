@@ -59,6 +59,9 @@ pub(crate) struct Launch {
     /// Member name in a workspace pane (M§6)
     #[arg(long)]
     pub(crate) name: Option<String>,
+    /// Start in a linked checkout, with an optional name.
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    pub(crate) worktree: Option<String>,
     /// R§7.4: the saved pin of a `ws run` start; never a flag.
     #[arg(skip)]
     pub(crate) definition: Option<zygo_config::repo_def::Pin>,
@@ -174,6 +177,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     }
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = l.rest.clone();
+    o.worktree = l.worktree.clone();
     o.profile = l.profile.clone();
     o.pool_member = l.pool_member;
     o.server = l.server.clone();
@@ -228,6 +232,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         yolo: l.yolo,
         config_dir: if resumed { None } else { l.config_dir.clone() },
         name: None,
+        worktree: None,
         definition: l.definition.clone(),
         pool_member: l.pool,
         tmux: false,
@@ -364,6 +369,7 @@ mod tests {
             yolo: true,
             config_dir: None,
             name: None,
+            worktree: None,
             definition: None,
             pool_member: true,
             tmux: false,

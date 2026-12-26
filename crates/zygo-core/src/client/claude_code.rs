@@ -161,7 +161,7 @@ const ARG_FLAGS: &[ArgFlag] = &[
     flag(&["-d", "--debug"], Arity::Optional, ArgClass::Keep),
     flag(&["--prompt-suggestions"], Arity::Optional, ArgClass::Keep),
     flag(&["--remote-control"], Arity::Optional, ArgClass::Keep),
-    flag(&["-w", "--worktree"], Arity::Optional, ArgClass::Keep),
+    flag(&["-w", "--worktree"], Arity::Optional, ArgClass::Remove),
     // hidden in 2.1.331 (fixtures/claude-code/options-2.1.331.txt), kept with the value: a plain setting (FIX-31 D4)
     flag(&["--thinking"], Arity::Required, ArgClass::Keep), // plain setting: enabled, adaptive or disabled
     flag(&["--thinking-display"], Arity::Required, ArgClass::Keep), // plain setting: a choice
