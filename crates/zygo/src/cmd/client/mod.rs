@@ -57,6 +57,49 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
     SHIMS.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
 }
 
+/// Translate the effective saved name to its native identifier in the selected workspace.
+/// Unknown identifiers and selectors without an identifier stay as typed.
+pub(crate) fn resolve_selection(
+    ws: &zygo_workspace::state::Workspace,
+    kind: Agent,
+    args: &mut Vec<String>,
+) -> Result<(), String> {
+    let (_, Some(query), _) = zygo_workspace::selection::effective(kind, args) else { return Ok(()) };
+    let Some(occurrence) = zygo_workspace::args::occurrences(kind, args)
+        .into_iter()
+        .rev()
+        .find(|o| matches!(o.name, "--resume" | "--conversation" | "--session" | "--continue"))
+    else {
+        return Ok(());
+    };
+    let replace = |args: &mut Vec<String>, id: &str| {
+        let index = occurrence.tokens.end - 1;
+        if occurrence.tokens.len() > 1 {
+            args[index] = id.to_string();
+        } else if let Some(prefix) = args[index].strip_suffix(&query) {
+            args[index] = format!("{prefix}{id}");
+        }
+    };
+    match zygo_workspace::selection::saved(ws, kind, &query) {
+        Ok(Some(identity)) => replace(args, &identity.agent_session),
+        Ok(None) => {}
+        Err(ids) => {
+            let retries = ids
+                .iter()
+                .map(|id| {
+                    let mut retry = args.clone();
+                    replace(&mut retry, id);
+                    let words = retry.iter().map(|v| super::member::shell_word(std::ffi::OsStr::new(v))).collect::<Vec<_>>().join(" ");
+                    format!("  zygo {} -- {words}", kind.spec().verb)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(format!("zygo {}: selection `{}` is ambiguous; retry with a session identifier:\n{retries}", kind.spec().verb, zygo_core::esc(&query)));
+        }
+    }
+    Ok(())
+}
+
 /// PS§6.11: the approval question of an interactive launch of the client `spec`, for each shim. `term` gives the
 /// terminal state (`ZYGO_TEST_ASSUME_TTY=1` under `test-hooks`, else stdin and stderr); the answer is read from the
 /// process's terminal.
