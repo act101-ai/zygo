@@ -95,6 +95,25 @@ fn lock_error(e: String) -> MailError {
     }
 }
 
+/// Check a session member against state read under the mail lock. An operator has no member marker.
+pub(crate) fn check_caller(host: &dyn Host, p: &Paths<'_>, ws: &Workspace, key: Option<&str>) -> Result<(), MailError> {
+    if let (Some(member), Some(session)) = (host.member(), host.launch_session()) {
+        if member.workspace != p.id || key.is_some_and(|k| k != member.pane) || !ws.members.get(&member.pane).is_some_and(|r| r.active(&session)) {
+            return Err(MailError::NoRecord { key: member.pane });
+        }
+    }
+    Ok(())
+}
+
+/// Take the mail lock and validate the caller against the current workspace.
+pub(crate) fn checked_mail(host: &dyn Host, p: &Paths<'_>, key: Option<&str>) -> Result<(crate::Held, Workspace), MailError> {
+    store::make_dir(&p.mail_dir(), false).map_err(|e| if e.kind() == ErrorKind::NotFound { MailError::NoWorkspace } else { e.into() })?;
+    let held = host.lock(&p.lock_path("mail/lock"), false, MAIL_LOCK_WAIT_MS).map_err(lock_error)?.ok_or(MailError::Busy)?;
+    let ws = p.read_workspace().map_err(MailError::Io)?.ok_or(MailError::NoWorkspace)?;
+    check_caller(host, p, &ws, key)?;
+    Ok((held, ws))
+}
+
 /// Sends one message to each target of `to` (M§5, M§8; `zygo_workspace::mail::send`): the limits, then `mail/lock`
 /// shared and the state read under it, then the resolve and one file for each target. `now` (ms) is the send time,
 /// read by the caller before the send (the core reads its clock before `send`).
@@ -138,11 +157,7 @@ pub fn send(
         Ok(None) => return Err(MailError::NoWorkspace),
         Err(e) => return Err(MailError::Io(e)),
     };
-    if let (Some(key), Some(session)) = (sender_key, host.launch_session()) {
-        if !ws.members.get(key).is_some_and(|r| r.active(&session)) {
-            return Err(MailError::NoRecord { key: key.to_string() });
-        }
-    }
+    check_caller(host, p, &ws, sender_key)?;
     let targets = resolve(&ws, to, sender_key)?;
     let from = sender(&ws, sender_key);
     let max_unread = host.max_unread();
@@ -189,12 +204,8 @@ pub fn read(host: &dyn Host, p: &Paths<'_>, key: &str, max: usize) -> Result<Vec
         Err(e) if e.starts_with("not found:") || e.starts_with("moved:") => return Ok(Vec::new()),
         Err(e) => return Err(MailError::Io(e)),
     };
-    if let Some(session) = host.launch_session() {
-        let ws = p.read_workspace().map_err(MailError::Io)?.ok_or(MailError::NoWorkspace)?;
-        if !ws.members.get(key).is_some_and(|r| r.active(&session)) {
-            return Err(MailError::NoRecord { key: key.to_string() });
-        }
-    }
+    let ws = p.read_workspace().map_err(MailError::Io)?.ok_or(MailError::NoWorkspace)?;
+    check_caller(host, p, &ws, Some(key))?;
     store::read_held(&mail, key, max, host.now_ms())
 }
 

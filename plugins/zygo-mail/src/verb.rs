@@ -90,21 +90,39 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
     };
     match a.as_slice() {
         ["ls", _] => {
+            let (_lock, ws) = match mail::checked_mail(host, &p, None) {
+                Ok(pair) => pair,
+                Err(e) => return Output::err(e.to_string(), 1),
+            };
             let mut text = ls_members(&p, &ws);
+            drop(_lock);
             if let Some(l) = cli::sync_line(&sync_paths, &ws) {
                 text.push('\n');
                 text.push_str(&l);
             }
             Output::out(text)
         }
-        ["ls", _, member, shown] => match one_member(&ws, member, shown, "ls") {
-            Ok(key) => match store::list(&p.mail_dir(), &key) {
-                Ok(l) if l.is_empty() => Output::out("no new messages".into()),
-                Ok(l) => Output::out(l.iter().map(|s| format!("{} {} {}", esc(&s.id), esc(&s.from), esc(&s.subject))).collect::<Vec<_>>().join("\n")),
-                Err(e) => Output::err(e.to_string(), 1),
-            },
-            Err(o) => o,
-        },
+        ["ls", _, member, shown] => {
+            let (_lock, current) = match mail::checked_mail(host, &p, None) {
+                Ok(pair) => pair,
+                Err(e) => return Output::err(e.to_string(), 1),
+            };
+            match one_member(&current, member, shown, "ls") {
+                Ok(key) => {
+                    if let Err(e) = mail::check_caller(host, &p, &current, Some(&key)) {
+                        return Output::err(e.to_string(), 1);
+                    }
+                    match store::list(&p.mail_dir(), &key) {
+                        Ok(l) if l.is_empty() => Output::out("no new messages".into()),
+                        Ok(l) => Output::out(
+                            l.iter().map(|s| format!("{} {} {}", esc(&s.id), esc(&s.from), esc(&s.subject))).collect::<Vec<_>>().join("\n"),
+                        ),
+                        Err(e) => Output::err(e.to_string(), 1),
+                    }
+                }
+                Err(o) => o,
+            }
+        }
         ["key", _, member, verb] => match one_member(&ws, member, member, verb) {
             Ok(key) => Output::out(key),
             Err(o) => o,
@@ -118,6 +136,12 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
             let pane = (*pane != "-").then_some(*pane);
             let mut to = to.to_string();
             if to.contains('@') {
+                {
+                    let (_lock, _) = match mail::checked_mail(host, &p, pane) {
+                        Ok(pair) => pair,
+                        Err(e) => return Output::err(e.to_string(), 1),
+                    };
+                }
                 match cli::route(&sync_paths, &ws, pane, &to, subject, body, "mail send") {
                     Err(e) => return Output::err(format!("{e}\n"), 1),
                     Ok(Route::Sent { id, to }) => {

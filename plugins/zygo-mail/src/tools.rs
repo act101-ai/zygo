@@ -111,6 +111,9 @@ fn send(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Membe
     // child starts with no gap (S§8.1 row 1).
     let mut to = to.to_string();
     if to.contains('@') {
+        {
+            let (_lock, _) = mail::checked_mail(host, p, Some(&m.pane)).map_err(|e| e.to_string())?;
+        }
         match cli::route(sp, &ws, Some(&m.pane), &to, subject, body, "mail_send")? {
             Route::Sent { id, to } => return Ok(json!({"sent": [{"id": id, "to": to}], "refused": []})),
             Route::Local(n) => to = n,
@@ -153,17 +156,7 @@ fn read(host: &dyn Host, p: &Paths<'_>, m: &Member, args: &Value) -> Result<Valu
 
 fn list_tool(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Member, args: &Value) -> Result<Value, String> {
     object(args, &[])?;
-    let _lock = if host.launch_session().is_some() {
-        Some(host.lock(&p.lock_path("mail/lock"), false, store::MAIL_LOCK_WAIT_MS)?.ok_or_else(|| "mail lock busy".to_string())?)
-    } else {
-        None
-    };
-    let ws = workspace(p)?;
-    if let Some(session) = host.launch_session() {
-        if !ws.members.get(&m.pane).is_some_and(|r| r.active(&session)) {
-            return Err("zygo: not the active mailbox owner".to_string());
-        }
-    }
+    let (_lock, ws) = mail::checked_mail(host, p, Some(&m.pane)).map_err(|e| e.to_string())?;
     let dir = p.mail_dir();
     let unread = store::unread(&dir, &m.pane).map_err(|e| e.to_string())?;
     let messages: Vec<Value> = store::list(&dir, &m.pane)
@@ -172,6 +165,7 @@ fn list_tool(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &
         .map(|s| json!({"id": s.id, "from": s.from, "subject": s.subject}))
         .collect();
     let members: Vec<Value> = mail::members(&ws).into_iter().map(|t| json!({"key": t.key, "name": t.name})).collect();
+    drop(_lock);
     // S§10.4: the remote addresses of the member cache.
     let remote = cli::remote_addresses(sp, &ws);
     Ok(json!({"unread": unread, "messages": messages, "members": members, "remote": remote}))
