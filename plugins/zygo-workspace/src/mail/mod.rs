@@ -102,6 +102,9 @@ pub enum MailError {
     UnknownTarget {
         known: Vec<String>,
     },
+    AmbiguousTarget {
+        choices: Vec<String>,
+    },
     /// `mail/lock` stayed held for the whole bound (M§5 P1).
     Busy,
     /// The workspace has no state folder or no `workspace.json` (M§5 P1).
@@ -133,6 +136,11 @@ impl fmt::Display for MailError {
             MailError::UnknownTarget { known } => {
                 write!(f, "zygo: unknown target; known names: {}", known.join(", "))
             }
+            MailError::AmbiguousTarget { choices } => write!(
+                f,
+                "zygo: ambiguous target; nothing sent; choices: {}; retry with zygo mail send <pane-key> --subject <subject> --file <file>",
+                choices.join(", ")
+            ),
             MailError::Busy => write!(f, "zygo: mail is busy; try again"),
             MailError::NoWorkspace => write!(f, "zygo: the workspace has no state; nothing sent"),
             MailError::NoRecord { key } => write!(f, "zygo: pane {key} has no member record; nothing delivered"),

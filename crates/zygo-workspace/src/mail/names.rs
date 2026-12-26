@@ -25,11 +25,27 @@ pub fn resolve(ws: &Workspace, to: &str, sender_key: Option<&str>) -> Result<Vec
     if to == "all" {
         return Ok(all.into_iter().filter(|t| Some(t.key.as_str()) != sender_key).collect());
     }
-    let found: Vec<Target> = if valid_pane_key(to) && ws.members.contains_key(to) {
+    let mut found: Vec<Target> = if valid_pane_key(to) && ws.members.contains_key(to) {
         all.iter().filter(|t| t.key == to).cloned().collect()
     } else {
         all.iter().filter(|t| t.name.as_deref() == Some(to)).cloned().collect()
     };
+    if found.is_empty() {
+        found = all
+            .iter()
+            .filter(|t| {
+                ws.members
+                    .get(&t.key)
+                    .is_some_and(|rec| t.name.as_deref().is_some_and(|name| zygo_core::agent_name::matches(&ws.name, name, rec.name_derived, to)))
+            })
+            .cloned()
+            .collect();
+    }
+    if found.len() > 1 {
+        return Err(MailError::AmbiguousTarget {
+            choices: found.iter().map(|t| format!("{} ({})", t.name.as_deref().unwrap_or(&t.key), t.key)).collect(),
+        });
+    }
     if found.is_empty() {
         let known: BTreeSet<String> = all.into_iter().filter_map(|t| t.name).collect();
         return Err(MailError::UnknownTarget { known: known.into_iter().collect() });

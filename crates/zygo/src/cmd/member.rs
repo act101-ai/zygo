@@ -1200,7 +1200,7 @@ pub(crate) fn hand_start(
             print_err(&format!("{}\n", enlist::name_gone_line(&r.name)));
             renew = true;
         } else {
-            (marker, derived, back) = (Some(r.name), true, Some((own.clone(), r.name_derived)));
+            (marker, derived, back) = (Some(r.name), r.name_derived, Some((own.clone(), r.name_derived)));
         }
     }
     // Else the pane's own name, which the user chose.

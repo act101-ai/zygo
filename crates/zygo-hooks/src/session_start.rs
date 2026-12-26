@@ -106,7 +106,23 @@ fn text_of(dir: &SessionDir, paths: &Paths, v: &SessionView, co: Option<&Checkou
     } else {
         Vec::new()
     };
-    build_with(&v, &sentences)
+    let text = build_with(&v, &sentences);
+    let identity = v.workspace.as_ref().and_then(|view| {
+        let ws = zygo_workspace::state::Store::open(paths, &view.member.ws_id).read().ok().flatten()?;
+        if !zygo_workspace::identity::valid_name(&ws.name) {
+            return None;
+        }
+        let record = ws.members.get(&view.member.pane)?;
+        let name = record.valid_name()?;
+        if view.member.name.as_deref() != Some(name) {
+            return None;
+        }
+        Some(format!("You are agent {} in workspace {}", zygo_core::agent_name::display(&ws.name, name, record.name_derived), ws.name))
+    });
+    match identity {
+        Some(line) => format!("{line}\n\n{text}"),
+        None => text,
+    }
 }
 
 /// `mechanics(v)` with the session overrides of the module toggles applied (T-C5) and the sentences of the

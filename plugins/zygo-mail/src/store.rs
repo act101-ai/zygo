@@ -55,6 +55,7 @@ pub enum MailError {
     Full { label: String, max: u32 },
     Duplicate { id: String },
     UnknownTarget { known: Vec<String> },
+    AmbiguousTarget { choices: Vec<String> },
     Busy,
     NoWorkspace,
     NoRecord { key: String },
@@ -72,6 +73,11 @@ impl std::fmt::Display for MailError {
             MailError::Duplicate { id } => write!(f, "zygo: message {id} was already delivered"),
             MailError::UnknownTarget { known } if known.is_empty() => write!(f, "zygo: unknown target; known names: none"),
             MailError::UnknownTarget { known } => write!(f, "zygo: unknown target; known names: {}", known.join(", ")),
+            MailError::AmbiguousTarget { choices } => write!(
+                f,
+                "zygo: ambiguous target; nothing sent; choices: {}; retry with zygo mail send <pane-key> --subject <subject> --file <file>",
+                choices.join(", ")
+            ),
             MailError::Busy => write!(f, "zygo: mail is busy; try again"),
             MailError::NoWorkspace => write!(f, "zygo: the workspace has no state; nothing sent"),
             MailError::NoRecord { key } => write!(f, "zygo: pane {key} has no member record; nothing delivered"),
