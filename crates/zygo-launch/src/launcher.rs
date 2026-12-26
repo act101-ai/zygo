@@ -378,7 +378,9 @@ impl Launcher {
         // The tokens of a member pre-assign that this launch added to `opts.args`; a `NotMember` callback removes them
         // (AU34; M3 diff review round 2, finding 3). A user's own session argument is never in this range.
         let mut preassigned: Option<std::ops::Range<usize>> = None;
-        if let Some(s) = &opts.agent_session {
+        if let Some(s) = &opts.agent_session
+            && !(matches!(s, AgentSession::Resume(_)) && zygo_workspace::selection::effective(adapter.agent(), &opts.args).0)
+        {
             let extra = match s {
                 AgentSession::Preassign(id) => adapter.preassign_args(id),
                 AgentSession::Resume(id) => adapter.resume_args(id),
@@ -1141,7 +1143,7 @@ impl Launcher {
                 }
             }
         }
-        let (resuming, selected, fork) = zygo_workspace::selection::effective(adapter.agent(), &orig_args);
+        let (resuming, selected, fork) = zygo_workspace::selection::effective(adapter.agent(), &opts.args);
         if opts.member.is_some() && resuming && selected.is_none() {
             let data = serde_json::json!({ "pending": true, "explicit": opts.enlist_name, "fork": fork });
             if let Err(e) = zygo_core::session_dir::write_atomic(&sd.identity_selection_json(), data.to_string().as_bytes()) {
@@ -1335,29 +1337,15 @@ impl Launcher {
 }
 
 fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) -> (bool, Option<String>) {
-    if let Some(AgentSession::Resume(id)) = session {
+    if !zygo_workspace::selection::effective(agent, args).0
+        && let Some(AgentSession::Resume(id)) = session
+    {
         return (true, Some(id.clone()));
     }
     let client = agent.spec().id;
     if client == "agy" {
-        let mut iter = args.iter();
-        while let Some(arg) = iter.next() {
-            if arg == "--" {
-                break;
-            }
-            if arg == "--continue" || arg == "-c" {
-                return (true, None);
-            }
-            let value = if arg == "--conversation" { iter.next().map(String::as_str) } else { arg.strip_prefix("--conversation=") };
-            if let Some(val) = value {
-                let id = Some(val).filter(|id| native_id(client, id)).map(str::to_owned);
-                return (true, id);
-            }
-            if arg == "--conversation" {
-                return (true, None);
-            }
-        }
-        return (false, None);
+        let (resume, id, _) = zygo_workspace::selection::effective(agent, args);
+        return (resume, id.filter(|id| native_id(client, id)));
     }
     for occurrence in zygo_workspace::args::occurrences(agent, args) {
         if occurrence.name == "--continue" {

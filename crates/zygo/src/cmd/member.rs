@@ -104,7 +104,24 @@ pub(crate) enum HandErr {
 /// call (WS§6.1).
 pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit) {
     let kind = adapter.agent();
-    opts.member = Some(Member { ws_id: m.ws_id.clone(), pane: m.pane.clone(), name: m.name.clone(), ..Default::default() });
+    let (resuming, argument, fork) = zygo_workspace::selection::effective(kind, &opts.args);
+    let selected = if fork {
+        None
+    } else if resuming {
+        argument
+    } else {
+        match &opts.agent_session {
+            Some(AgentSession::Resume(id)) => Some(id.clone()),
+            _ => None,
+        }
+    };
+    let explicit = m.hand.as_ref().and_then(|h| h.name.clone());
+    let name = explicit.clone().or_else(|| {
+        selected.as_deref().and_then(|id| {
+            m.store.read().ok().flatten().and_then(|ws| zygo_workspace::selection::saved(&ws, kind, id).ok().flatten()).map(|i| i.name)
+        })
+    }).or_else(|| m.name.clone());
+    opts.member = Some(Member { ws_id: m.ws_id.clone(), pane: m.pane.clone(), name, ..Default::default() });
     opts.enlist_name = m.hand.as_ref().and_then(|h| h.name.clone());
     // R§7.4 "The repository of a member launch" (FX-39 R1): every definition step of a member launch runs at the main
     // worktree of its workspace. A state read that fails, or a record with no main worktree, leaves it none: a launch
@@ -140,6 +157,7 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
         store: m.store.clone(),
         launch: m.launch.clone(),
         hand: m.hand.clone(),
+        selected,
         pre,
         config_dir,
         seen: seen.clone(),
@@ -277,6 +295,7 @@ struct Callback {
     store: Store,
     launch: zygo_workspace::state::Launch,
     hand: Option<HandJoin>,
+    selected: Option<String>,
     pre: Option<String>,
     config_dir: Option<PathBuf>,
     seen: Arc<Mutex<Option<String>>>,
@@ -326,8 +345,12 @@ impl Callback {
                 }
                 record_start(rec, &launch, &start);
                 first_pin(rec, pin.as_ref());
-                if let Some(selected) = enlist::resume_of(launch.kind, &launch.args) {
-                    zygo_workspace::selection::commit(ws, &pane, session, &selected, None, false);
+                if let Some(selected) = &self.selected
+                    && zygo_workspace::selection::commit(ws, &pane, session, selected, None, false).is_none()
+                {
+                    let line = "zygo: the selected session identity is already in use; nothing started".to_string();
+                    refused = Some(line.clone());
+                    anyhow::bail!(line);
                 }
                 Ok(())
             }),
@@ -439,8 +462,12 @@ impl Callback {
                     }
                     first_pin(r, pin);
                 }
-                if let Some(selected) = enlist::resume_of(self.launch.kind, &self.launch.args) {
-                    zygo_workspace::selection::commit(ws, &self.pane, &start.zygo_session, &selected, h.name.as_deref(), false);
+                if let Some(selected) = &self.selected
+                    && zygo_workspace::selection::commit(ws, &self.pane, &start.zygo_session, selected, h.name.as_deref(), false).is_none()
+                {
+                    let line = "zygo: the selected session identity is already in use; nothing started".to_string();
+                    refused = Some(HandErr::Stop(line.clone()));
+                    anyhow::bail!(line);
                 }
                 Ok(())
             });
@@ -2832,6 +2859,7 @@ mod tests {
             store,
             launch: Launch::new("claude-code".parse().unwrap()),
             hand: None,
+            selected: None,
             pre: None,
             config_dir: None,
             seen: Arc::default(),

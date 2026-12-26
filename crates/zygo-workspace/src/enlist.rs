@@ -548,7 +548,10 @@ pub fn join_at(
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
             if let Some(selected) = resume.as_deref() {
-                crate::selection::commit(ws, &key, session, selected, name, false);
+                if crate::selection::commit(ws, &key, session, selected, name, false).is_none() {
+                    held_line = Some("zygo: the selected session identity is already in use; nothing started".to_string());
+                    bail!("the selected session identity is already in use");
+                }
                 rec = ws.members.get(&key).cloned().unwrap_or(rec);
             }
             let member_name = rec.name.clone();
