@@ -25,7 +25,7 @@
 |----|------|---------|-------|------------|------|
 | N1 | Agents see their name and receive mail under either spelling | — | DONE | judgment | e0731efcd; acceptance pass |
 | N2 | All three clients resume the selected identity before first display | N1 | DONE | judgment | 1b8dbb060; acceptance pass |
-| N3 | Only the original conversation recovers unread mail | N2 | TODO | judgment | size=13 |
+| N3 | Only the original conversation recovers unread mail | N2 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N3; attempts=0 |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
 | N5 | Launch and resume in the selected Git checkout | N4 | TODO | judgment | size=13 |
 | N6 | Only the matching terminal reports a clean window exit | N5 | TODO | judgment | size=8 |
