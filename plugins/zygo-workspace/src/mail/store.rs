@@ -381,6 +381,29 @@ pub fn drop_unread_older(mail_dir: &Path, key: &str, keep: Duration, now: System
 /// are not pane keys (such as `sync/`) are never touched. A `cur/` or `tmp/` that is not a real folder is skipped,
 /// and a symlink in one is deleted itself, never its target. Every error is ignored.
 pub fn sweep(mail_dir: &Path, keep: Duration, now: SystemTime) {
+    // Only partial and outgoing peer writes expire. Staged messages never expire.
+    let peer = mail_dir.join("peer");
+    let incoming = peer.join("in");
+    if real_dir(mail_dir).unwrap_or(false) && real_dir(&peer).unwrap_or(false) {
+        let mut dirs = vec![peer.join("out")];
+        if real_dir(&incoming).unwrap_or(false) {
+            dirs.push(incoming.join("tmp"));
+        }
+        for dir in dirs {
+            if !real_dir(&dir).unwrap_or(false) {
+                continue;
+            }
+            let Ok(files) = fs::read_dir(dir) else { continue };
+            for file in files.flatten() {
+                let Ok(meta) = fs::symlink_metadata(file.path()) else { continue };
+                if (meta.is_file() || meta.is_symlink())
+                    && meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > TMP_MAX_AGE)
+                {
+                    let _ = fs::remove_file(file.path());
+                }
+            }
+        }
+    }
     let Ok(entries) = fs::read_dir(mail_dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name();
