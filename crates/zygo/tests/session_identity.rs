@@ -172,6 +172,63 @@ fn unread_only_on_same_resume() {
     assert!(!ids.contains(read[0].id.as_str()));
     mail::restore(&store, KEY, "resume-launch", Agent::DEFAULT, ID).unwrap();
     assert_eq!(messages::list(&mail_dir, KEY).unwrap().len(), 2);
+    unread_move_retry();
+}
+
+#[cfg(unix)]
+fn unread_move_retry() {
+    use std::collections::BTreeSet;
+    use std::time::SystemTime;
+    use zygo_workspace::mail::{self, store as messages, Delivery, Message, MAIL_LOCK_WAIT};
+    use zygo_workspace::up::testing::hook;
+
+    const KEY: &str = "kbbbbbbbb";
+    const NATIVE: &str = "pane-conversation";
+    let h = ResumeHome::new();
+    let store = h.store("partial");
+    let mail_dir = store.dir().join("mail");
+    let record = |owner: &str| {
+        let mut m = member("repo-pane", false);
+        m.zygo_session = Some(owner.into());
+        m.agent_session = Some(NATIVE.into());
+        m.direct = false;
+        m
+    };
+    h.seed("partial", &mut |ws| {
+        ws.members.insert(KEY.into(), record("pane-launch"));
+    });
+    let first = Message::new("cli", "repo-pane", "one", "one", SystemTime::now()).unwrap();
+    let second = Message::new("cli", "repo-pane", "two", "two", SystemTime::now()).unwrap();
+    let expected: BTreeSet<_> = [first.id.clone(), second.id.clone()].into_iter().collect();
+    let delivery = Delivery::begin(&store, MAIL_LOCK_WAIT).unwrap();
+    delivery.deliver(KEY, "repo-pane", &first, 500).unwrap();
+    delivery.deliver(KEY, "repo-pane", &second, 500).unwrap();
+    drop(delivery);
+
+    hook(store.dir(), "mail_retire_after_move", Some(Box::new(|| Err("injected move failure".into()))));
+    let failed = mail::retire(&store, KEY, "pane-launch");
+    hook(store.dir(), "mail_retire_after_move", None);
+    assert!(failed.is_err());
+    assert!(store.read().unwrap().unwrap().members.contains_key(KEY));
+    assert_eq!(messages::list(&mail_dir, KEY).unwrap().len(), 1);
+    mail::retire(&store, KEY, "pane-launch").unwrap();
+    assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
+    assert!(!mail::active(&store.read().unwrap().unwrap(), KEY, "pane-launch"));
+
+    store.update(MAIL_LOCK_WAIT, &mut |ws| {
+        ws.members.insert(KEY.into(), record("pane-resume"));
+        Ok(())
+    }).unwrap();
+    hook(store.dir(), "mail_restore_after_move", Some(Box::new(|| Err("injected move failure".into()))));
+    let failed = mail::restore(&store, KEY, "pane-resume", Agent::DEFAULT, NATIVE);
+    hook(store.dir(), "mail_restore_after_move", None);
+    assert!(failed.is_err());
+    assert_eq!(messages::list(&mail_dir, KEY).unwrap().len(), 1);
+    mail::restore(&store, KEY, "pane-resume", Agent::DEFAULT, NATIVE).unwrap();
+    let restored: BTreeSet<_> = messages::list(&mail_dir, KEY).unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(restored, expected);
+    assert_eq!(messages::read(&mail_dir, KEY, 10).unwrap().len(), 2);
+    assert!(messages::list(&mail_dir, KEY).unwrap().is_empty());
 }
 
 #[test]
