@@ -140,14 +140,14 @@ impl ResumeHome {
     fn seed(&self, id: &str, f: &mut dyn FnMut(&mut Workspace)) {
         self.store(id)
             .update(std::time::Duration::from_secs(5), &mut |w| {
-                w.name = "app".into();
-                w.tmux_session = "zygo-app".into();
+                w.name = "repo".into();
                 w.common_dir = self.repo().join(".git");
                 w.main_root = self.repo();
                 w.loadout = "solo".into();
                 w.phase = zygo_workspace::state::Phase::Up;
                 w.tmux_socket = Some(self.root().join("tmux/s"));
                 f(w);
+                w.tmux_session = format!("zygo-{}", w.name);
                 Ok(())
             })
             .unwrap();
@@ -204,7 +204,6 @@ fn saved_resume_launch(deadline: std::time::Instant) {
     let ws_id = zygo_workspace::identity::workspace_id(&repo.join(".git").canonicalize().unwrap());
     let native = "11111111-1111-4111-8111-111111111111";
     h.seed(&ws_id, &mut |w| {
-        w.name = "repo".into();
         w.identities.push(Identity {
             kind: Agent::DEFAULT,
             agent_session: native.into(),
@@ -310,7 +309,6 @@ fn delayed_resume_launch(client: &str, deadline: std::time::Instant) {
     let kind: Agent = client.parse().unwrap();
     let native = if client == "agy" { "11111111-1111-4111-8111-111111111111" } else { "ses_identity" };
     h.seed(&ws_id, &mut |w| {
-        w.name = "repo".into();
         w.identities.push(Identity {
             kind,
             agent_session: native.into(),
