@@ -23,7 +23,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| N1 | Agents see their name and receive mail under either spelling | — | IN-PROGRESS | judgment | wt .worktrees/session-identity/N1; attempts=3 |
+| N1 | Agents see their name and receive mail under either spelling | — | DONE | judgment | e0731efcd; acceptance pass |
 | N2 | All three clients resume the selected identity before first display | N1 | TODO | judgment | size=13 |
 | N3 | Only the original conversation recovers unread mail | N2 | TODO | judgment | size=13 |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
