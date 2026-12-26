@@ -23,7 +23,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| N1 | Agents see their name and receive mail under either spelling | — | IN-PROGRESS | judgment | wt .worktrees/session-identity/N1; attempts=2 |
+| N1 | Agents see their name and receive mail under either spelling | — | IN-PROGRESS | judgment | wt .worktrees/session-identity/N1; attempts=3 |
 | N2 | All three clients resume the selected identity before first display | N1 | TODO | judgment | size=13 |
 | N3 | Only the original conversation recovers unread mail | N2 | TODO | judgment | size=13 |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
@@ -41,3 +41,4 @@
 | 2026-12-26 | N1 attempt 1: isolated agy shell lacked env. Supply env in the private bin and overlap independent launches. Local alias routing also changed sync lookup and invalidated the duplicate-name test. Isolate sync and correct the local test. |
 | 2026-12-26 | N1 attempt 2: keep failed: acceptance exit 101 |
 | 2026-12-26 | N1 attempt 2: loadout renamed the workspace without changing its tmux session. Match the seeded session to the workspace, bound the terminal wait and limit plugin loading. Align long generated aliases with the generator. |
+| 2026-12-26 | N1 attempt 3: keep failed: acceptance exit 101 |
