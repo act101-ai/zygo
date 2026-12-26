@@ -113,7 +113,7 @@ pub fn change(paths: &Paths, grants: &[Grant], add: bool) -> Result<()> {
     if serde_json::to_vec(&data)? == before {
         return Ok(());
     }
-    let tmp = dir.join(format!(".mail-pairs-{}.tmp", ulid::Ulid::new()));
+    let tmp = dir.join(format!(".mail-pairs-{}.tmp", ulid::Ulid::from_datetime(std::time::SystemTime::now())));
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
