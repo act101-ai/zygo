@@ -52,3 +52,4 @@
 | 2026-12-26 | N3 attempt 1: premise failed. Delayed identity confirmation belongs to selection::bind_identity outside the file list. Add selection.rs to restore only after commitment. |
 | 2026-12-26 | N3 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-26 | N3 attempt 1: replace three invalid test workspace ids with distinct 16-digit lowercase hex ids and mark both test member factories Running. The store rejected the fixture before mail delivery. |
+| 2026-12-26 | N4 attempt 1: no edits or runs; live intake timing unmeasured, not disproved. Host allows bounded zygo mail. Write the missing test first and check deadlines with controlled Git, hooks and plugin execution. |
