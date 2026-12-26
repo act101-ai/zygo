@@ -1411,10 +1411,13 @@ fn worktree_create_reuse_resume() {
     let repo = h.repo();
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
     let client = h.root().join("bin/claude");
-    for args in [vec!["config", "user.name", "Test"], vec!["config", "user.email", "test@example.invalid"], vec!["commit", "--allow-empty", "-qm", "initial"]] {
+    std::fs::write(repo.join("tracked"), "original").unwrap();
+    for args in [vec!["config", "user.name", "Test"], vec!["config", "user.email", "test@example.invalid"], vec!["add", "tracked"], vec!["commit", "-qm", "initial"]] {
         assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
     }
-    std::fs::write(&client, "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.1.0\\n'; exit 0; fi\npwd > \"$HOME/client-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/client-args\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --worktree ]; then shift; git worktree add -qb \"native-$1\" \".claude/worktrees/$1\" || exit 1; break; fi\n  shift\ndone\n").unwrap();
+    let native = "11111111-1111-4111-8111-111111111111";
+    let script = format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '{}'; exit 0; fi\npwd > \"$HOME/client-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/client-args\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --worktree ]; then shift; git worktree add -qb \"native-$1\" \".claude/worktrees/$1\" || exit 1; cd \".claude/worktrees/$1\" || exit 1; break; fi\n  shift\ndone\nprintf '{{\"session_id\":\"{native}\",\"cwd\":\"%s\"}}' \"$PWD\" | '{}' hook session-start >/dev/null\n", zygo_config::builtin::min_agent_version(Agent::DEFAULT), env!("CARGO_BIN_EXE_zygo"));
+    std::fs::write(&client, script).unwrap();
     std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
     let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&repo).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
@@ -1423,13 +1426,46 @@ fn worktree_create_reuse_resume() {
     assert_eq!(std::fs::read_to_string(h.root().join("client-cwd")).unwrap().trim(), repo.to_str().unwrap());
     let checkout = repo.join(".claude/worktrees/named-checkout");
     assert!(checkout.join(".git").is_file());
+    let ws_id = zygo_workspace::identity::workspace_id(&repo.join(".git").canonicalize().unwrap());
+    let ws = h.store(&ws_id).read().unwrap().expect("workspace after native callback");
+    assert_eq!(ws.main_root, repo);
+    assert_eq!(zygo_workspace::checkout::saved(&ws, Agent::DEFAULT, native).as_deref(), Some(checkout.as_path()));
     std::fs::write(checkout.join("untracked"), "keep me").unwrap();
+    std::fs::write(checkout.join("tracked"), "dirty").unwrap();
     let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&repo).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert_eq!(std::fs::read_to_string(h.root().join("client-cwd")).unwrap().trim(), checkout.to_str().unwrap());
     let args = std::fs::read_to_string(h.root().join("client-args")).unwrap();
     assert!(!args.contains("--worktree"), "{args}");
     assert_eq!(std::fs::read_to_string(checkout.join("untracked")).unwrap(), "keep me");
+    assert_eq!(std::fs::read_to_string(checkout.join("tracked")).unwrap(), "dirty");
+
+    h.seed(&ws_id, &mut |w| {
+        if !w.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native) {
+            w.identities.push(zygo_workspace::state::Identity {
+                kind: Agent::DEFAULT, agent_session: native.into(), name: "repo-cobra".into(),
+                name_derived: true, key: "kaaaaaaaa".into(), last_used: 0,
+            });
+        }
+        let identity = w.identities.iter_mut().find(|i| i.kind == Agent::DEFAULT && i.agent_session == native).unwrap();
+        identity.name = "repo-cobra".into();
+        identity.name_derived = true;
+        w.members.clear();
+        zygo_workspace::checkout::remember(w, Agent::DEFAULT, "other-session", &checkout).unwrap();
+    });
+    let ws = h.store(&ws_id).read().unwrap().unwrap();
+    assert_eq!(ws.main_root, repo);
+    assert_eq!(zygo_workspace::checkout::saved(&ws, Agent::DEFAULT, native).as_deref(), Some(checkout.as_path()));
+    for selection in ["repo-cobra", native] {
+        let result = h.zygo(&["claude", "--no-tmux", "--", "--resume", selection], &[]).current_dir(&repo).output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(std::fs::read_to_string(h.root().join("client-cwd")).unwrap().trim(), checkout.to_str().unwrap());
+        let args = std::fs::read_to_string(h.root().join("client-args")).unwrap();
+        assert!(!args.contains("--worktree"), "{args}");
+    }
+    let ws = h.store(&ws_id).read().unwrap().unwrap();
+    assert_eq!(ws.main_root, repo);
+    assert_eq!(zygo_workspace::checkout::saved(&ws, Agent::DEFAULT, native).as_deref(), Some(checkout.as_path()));
     let second = repo.join(".worktrees/named-checkout");
     assert!(std::process::Command::new("git").args(["worktree", "add", "-qb", "second"]).arg(&second).current_dir(&repo).status().unwrap().success());
     std::fs::remove_file(h.root().join("client-cwd")).unwrap();
@@ -1438,4 +1474,40 @@ fn worktree_create_reuse_resume() {
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(error.contains(checkout.to_str().unwrap()) && error.contains(second.to_str().unwrap()), "{error}");
     assert!(!h.root().join("client-cwd").exists());
+
+    std::fs::rename(&checkout, repo.join("moved-checkout")).unwrap();
+    let result = h.zygo(&["claude", "--no-tmux", "--", "--resume", native], &[]).current_dir(&repo).output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains(checkout.to_str().unwrap()));
+    assert!(!h.root().join("client-cwd").exists());
+
+    let blocked = repo.join(".worktrees/occupied");
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::write(blocked.join("keep"), "untouched").unwrap();
+    for (client, version) in [("opencode", "2.4.3"), ("agy", "1.6.2")] {
+        let path = h.root().join("bin").join(client);
+        let script = format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '{version}\\n'; exit 0; fi\npwd > \"$HOME/{client}-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/{client}-args\"\nfor arg in \"$@\"; do\n case \"$arg\" in --worktree=*) name=${{arg#--worktree=}}; git worktree add -qb \"native-$name\" \".worktrees/$name\" || exit 1;; esac\ndone\n");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let result = h.zygo(&[client, "--no-tmux", "--name", "zygo-cobra", "--worktree"], &[]).current_dir(&repo).output().unwrap();
+        assert!(result.status.success(), "{client}: {}", String::from_utf8_lossy(&result.stderr));
+        let cwd = std::fs::read_to_string(h.root().join(format!("{client}-cwd"))).unwrap();
+        let args = std::fs::read_to_string(h.root().join(format!("{client}-args"))).unwrap();
+        let name = if client == "opencode" {
+            assert_eq!(cwd.trim(), repo.to_str().unwrap());
+            args.lines().find_map(|arg| arg.strip_prefix("--worktree=")).expect("native creation name").to_owned()
+        } else {
+            assert!(!args.contains("--worktree"), "{args}");
+            std::path::Path::new(cwd.trim()).file_name().unwrap().to_str().unwrap().to_owned()
+        };
+        let adjective = name.strip_suffix("-cobra").expect("generated name ends in agent slug");
+        assert!(zygo_workspace::checkout::ADJECTIVES.contains(&adjective), "{name}");
+        assert!(repo.join(".worktrees").join(&name).join(".git").is_file());
+    }
+    std::fs::remove_file(h.root().join("agy-cwd")).unwrap();
+    let result = h.zygo(&["agy", "--no-tmux", "--worktree", "occupied"], &[]).current_dir(&repo).output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains(blocked.to_str().unwrap()));
+    assert!(!h.root().join("agy-cwd").exists());
+    assert_eq!(std::fs::read_to_string(blocked.join("keep")).unwrap(), "untouched");
 }
