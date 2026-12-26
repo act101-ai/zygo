@@ -1415,8 +1415,7 @@ fn worktree_create_reuse_resume() {
     for args in [vec!["config", "user.name", "Test"], vec!["config", "user.email", "test@example.invalid"], vec!["add", "tracked"], vec!["commit", "-qm", "initial"]] {
         assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
     }
-    let native = "11111111-1111-4111-8111-111111111111";
-    let script = format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '{}'; exit 0; fi\npwd > \"$HOME/client-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/client-args\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --worktree ]; then shift; git worktree add -qb \"native-$1\" \".claude/worktrees/$1\" || exit 1; cd \".claude/worktrees/$1\" || exit 1; break; fi\n  shift\ndone\nprintf '{{\"session_id\":\"{native}\",\"cwd\":\"%s\"}}' \"$PWD\" | '{}' hook session-start >/dev/null\n", zygo_config::builtin::min_agent_version(Agent::DEFAULT), env!("CARGO_BIN_EXE_zygo"));
+    let script = format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '{}'; exit 0; fi\npwd > \"$HOME/client-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/client-args\"\nprintf '%s' \"${{ZYGO_CHECKOUT_REQUESTED-unset}}\" > \"$HOME/checkout-requested\"\nnative=11111111-1111-4111-8111-111111111111\nnext=\nfor arg in \"$@\"; do\n  if [ -n \"$next\" ]; then native=$arg; next=; continue; fi\n  case \"$arg\" in --session-id|--resume) next=1;; --session-id=*|--resume=*) native=${{arg#*=}};; esac\ndone\nprintf '%s' \"$native\" > \"$HOME/client-session\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --worktree ]; then shift; git worktree add -qb \"native-$1\" \".claude/worktrees/$1\" || exit 1; cd \".claude/worktrees/$1\" || exit 1; break; fi\n  shift\ndone\nprintf '{{\"session_id\":\"%s\",\"cwd\":\"%s\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}}' \"$native\" \"$PWD\" | '{}' hook session-start --event member >/dev/null\n", zygo_config::builtin::min_agent_version(Agent::DEFAULT), env!("CARGO_BIN_EXE_zygo"));
     std::fs::write(&client, script).unwrap();
     std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
     let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&repo).output().unwrap();
@@ -1428,8 +1427,16 @@ fn worktree_create_reuse_resume() {
     assert!(checkout.join(".git").is_file());
     let ws_id = zygo_workspace::identity::workspace_id(&repo.join(".git").canonicalize().unwrap());
     let ws = h.store(&ws_id).read().unwrap().expect("workspace after native callback");
+    let native_value = std::fs::read_to_string(h.root().join("client-session")).unwrap();
+    let native = native_value.trim();
+    let requested = std::fs::read_to_string(h.root().join("checkout-requested")).unwrap();
     assert_eq!(ws.main_root, repo);
-    assert_eq!(zygo_workspace::checkout::saved(&ws, Agent::DEFAULT, native).as_deref(), Some(checkout.as_path()));
+    assert_eq!(
+        zygo_workspace::checkout::saved(&ws, Agent::DEFAULT, native).as_deref(), Some(checkout.as_path()),
+        "native session={native}, checkout requested={requested}, matching session owner={}, identities={}, stderr={}",
+        ws.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native), ws.identities.len(),
+        String::from_utf8_lossy(&result.stderr),
+    );
     std::fs::write(checkout.join("untracked"), "keep me").unwrap();
     std::fs::write(checkout.join("tracked"), "dirty").unwrap();
     let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&repo).output().unwrap();
@@ -1489,7 +1496,12 @@ fn worktree_create_reuse_resume() {
         let script = format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '{version}\\n'; exit 0; fi\npwd > \"$HOME/{client}-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/{client}-args\"\nfor arg in \"$@\"; do\n case \"$arg\" in --worktree=*) name=${{arg#--worktree=}}; git worktree add -qb \"native-$name\" \".worktrees/$name\" || exit 1;; esac\ndone\n");
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let result = h.zygo(&[client, "--no-tmux", "--name", "zygo-cobra", "--worktree"], &[]).current_dir(&repo).output().unwrap();
+        let launch = if client == "opencode" {
+            vec![client, "--no-tmux", "--name", "zygo-cobra", "--worktree", "--", "run"]
+        } else {
+            vec![client, "--no-tmux", "--name", "zygo-cobra", "--worktree"]
+        };
+        let result = h.zygo(&launch, &[]).current_dir(&repo).output().unwrap();
         assert!(result.status.success(), "{client}: {}", String::from_utf8_lossy(&result.stderr));
         let cwd = std::fs::read_to_string(h.root().join(format!("{client}-cwd"))).unwrap();
         let args = std::fs::read_to_string(h.root().join(format!("{client}-args"))).unwrap();
