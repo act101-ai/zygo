@@ -513,6 +513,7 @@ fn watch(
     loop {
         // S§8.1 row 3, S§8.4: the child under the `last_start` rate limit; the look does not wait for it.
         crate::sync::cli::sync_start(&env, ws, "watch");
+        if let Err(e) = crate::mail::peer_intake(host, &p) { eprintln!("{e}"); }
         let result = (|| {
             let (_lock, _) = crate::mail::checked_mail(host, &p, Some(&key))?;
             let dir = p.mail_dir();

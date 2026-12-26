@@ -188,6 +188,54 @@ pub fn send(
     Ok(SendReport { sent, refused, workspace: ws })
 }
 
+/// Send a peer message through the private outgoing handoff.
+pub fn peer_send(host: &dyn Host, p: &Paths<'_>, key: Option<&str>, to: &str, subject: &str, body: &str) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    let (name, workspace) = to.split_once("@ws:").ok_or("zygo: not a peer address; send to <member>@ws:<workspace>")?;
+    if ["all", "cli", "zygo"].contains(&name) {
+        return Err("zygo: all, cli and zygo have no address in another workspace; send to <member>@ws:<workspace>".into());
+    }
+    if !crate::sync::core::valid_member_name(name) || store::valid_pane_key(name) || workspace.is_empty() || workspace.len() > 32 || !workspace.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+        return Err("zygo: not a peer address; send to <member>@ws:<workspace>".into());
+    }
+    if subject.len() > SUBJECT_MAX { return Err(MailError::SubjectTooLong.to_string()); }
+    if body.len() > BODY_MAX { return Err(MailError::BodyTooLarge.to_string()); }
+    let key = key.ok_or("zygo: mail to another workspace needs a sender name; give this member a name in the loadout or with --name")?;
+    let (lock, ws) = checked_mail(host, p, Some(key)).map_err(|e| e.to_string())?;
+    if ws.phase == "stopping" && !op_lock_free(host, p) { return Err("zygo: workspace is stopping".into()); }
+    let from = ws.members.get(key).filter(|r| r.addressable()).and_then(|r| r.valid_name()).ok_or("zygo: mail to another workspace needs a sender name; give this member a name in the loadout or with --name")?;
+    let now = host.now_ms();
+    let msg = Message { version: 1, id: ulid(now, host.random80()), from: from.into(), to: to.into(), sent_at: rfc3339(now / 1000), subject: subject.into(), body: body.into(), extra: serde_json::Map::new() };
+    let peer = p.mail_dir().join("peer");
+    store::make_dir(&peer, false).map_err(|e| e.to_string())?;
+    let out = peer.join("out");
+    store::make_dir(&out, false).map_err(|e| e.to_string())?;
+    let path = out.join(format!("{}.json", msg.id));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
+    let result = (|| -> Result<(), String> {
+        serde_json::to_writer(&mut file, &msg).map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())
+    })();
+    drop(file);
+    drop(lock);
+    if let Err(e) = result { let _ = std::fs::remove_file(&path); return Err(e); }
+    let args = ["mail", "peer-send", "--ws-id", p.id, "--from-key", key, &msg.id].map(String::from);
+    let result = host.peer_command(&args, 10000);
+    let _ = std::fs::remove_file(&path);
+    let text = result?;
+    serde_json::from_str(&text).map_err(|_| "zygo: invalid peer send reply".into())
+}
+
+/// Intake staged messages before looking at the mailbox.
+pub fn peer_intake(host: &dyn Host, p: &Paths<'_>) -> Result<(), String> {
+    let dir = p.mail_dir().join("peer/in");
+    let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()), Err(e) => return Err(e.to_string()) };
+    let pending = entries.flatten().any(|entry| entry.file_name() != "tmp" && entry.path().is_dir() && std::fs::read_dir(entry.path()).is_ok_and(|mut files| files.next().is_some()));
+    if pending { host.peer_command(&["mail".into(), "peer-intake".into(), "--ws-id".into(), p.id.into()], 1000)?; }
+    Ok(())
+}
+
 /// At most `max` new messages of `key`, moved to `cur/` (M§5; `store::read`): no `mail/` reads nothing and takes no
 /// lock; `mail/lock` held shared for the read, waiting at most `MAIL_LOCK_WAIT`.
 pub fn read(host: &dyn Host, p: &Paths<'_>, key: &str, max: usize) -> Result<Vec<Message>, MailError> {

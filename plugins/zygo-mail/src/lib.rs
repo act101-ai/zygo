@@ -50,6 +50,10 @@ pub trait Host {
     fn wake_own(&self, p: &store::Paths<'_>, ws: &store::Workspace, key: &str, own: wake::Own, budget_ms: Option<u32>) -> wake::Outcome;
     /// `member.get`.
     fn member(&self) -> Option<Member>;
+    /// Run a bounded core mail command.
+    fn peer_command(&self, _args: &[String], _bound_ms: u64) -> Result<String, String> {
+        Err("zygo: peer mail is unavailable".into())
+    }
     /// The trusted launch identifier; absent only for test hosts.
     fn launch_session(&self) -> Option<String> {
         None
@@ -116,6 +120,16 @@ mod component {
     struct Wasm;
 
     impl Host for Wasm {
+        fn peer_command(&self, args: &[String], bound_ms: u64) -> Result<String, String> {
+            let opts = spawn::Options { cwd: None, set_env: Vec::new(), unset_env: Vec::new(), terminal: false };
+            let output = spawn::run_until(&spawn::zygo_path(), args, &[], &opts, bound_ms)?;
+            if output.status == 0 {
+                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+            }
+        }
+
         fn now_ms(&self) -> u64 {
             clock::wall_ms()
         }

@@ -110,6 +110,9 @@ fn send(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Membe
     // S§7.2: a `to` with `@` resolves against the host in force; a remote address goes into the outbox, then the sync
     // child starts with no gap (S§8.1 row 1).
     let mut to = to.to_string();
+    if to.split_once('@').is_some_and(|(_, host)| host.starts_with("ws:")) {
+        return mail::peer_send(host, p, Some(&m.pane), &to, subject, body);
+    }
     if to.contains('@') {
         {
             let (_lock, _) = mail::checked_mail(host, p, Some(&m.pane)).map_err(|e| e.to_string())?;
@@ -150,12 +153,14 @@ fn read(host: &dyn Host, p: &Paths<'_>, m: &Member, args: &Value) -> Result<Valu
         },
     };
     workspace(p)?;
+    let _ = mail::peer_intake(host, p);
     let msgs = mail::read(host, p, &m.pane, max).map_err(|e| e.to_string())?;
     Ok(json!({"messages": msgs}))
 }
 
 fn list_tool(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Member, args: &Value) -> Result<Value, String> {
     object(args, &[])?;
+    let _ = mail::peer_intake(host, p);
     let (_lock, ws) = mail::checked_mail(host, p, Some(&m.pane)).map_err(|e| e.to_string())?;
     let dir = p.mail_dir();
     let unread = store::unread(&dir, &m.pane).map_err(|e| e.to_string())?;
@@ -168,7 +173,9 @@ fn list_tool(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &
     drop(_lock);
     // S§10.4: the remote addresses of the member cache.
     let remote = cli::remote_addresses(sp, &ws);
-    Ok(json!({"unread": unread, "messages": messages, "members": members, "remote": remote}))
+    let peers = host.peer_command(&["mail".into(), "peer-list".into(), "--ws-id".into(), p.id.into()], 500)
+        .ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_array).unwrap_or_else(|| json!([]));
+    Ok(json!({"unread": unread, "messages": messages, "members": members, "remote": remote, "peers": peers}))
 }
 
 #[cfg(test)]
