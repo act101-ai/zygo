@@ -173,8 +173,12 @@ fn list_tool(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &
     drop(_lock);
     // S§10.4: the remote addresses of the member cache.
     let remote = cli::remote_addresses(sp, &ws);
-    let peers = host.peer_command(&["mail".into(), "peer-list".into(), "--ws-id".into(), p.id.into()], 500)
-        .ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_array).unwrap_or_else(|| json!([]));
+    let peers = host
+        .peer_command(&["mail".into(), "peer-list".into(), "--ws-id".into(), p.id.into()], 500)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]));
     Ok(json!({"unread": unread, "messages": messages, "members": members, "remote": remote, "peers": peers}))
 }
 

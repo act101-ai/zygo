@@ -89,7 +89,9 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
         Err(e) => return Output::err(e, 1),
     };
     if matches!(a.first(), Some(&"ls" | &"read")) {
-        if let Err(e) = mail::peer_intake(host, &p) { eprintln!("{e}"); }
+        if let Err(e) = mail::peer_intake(host, &p) {
+            eprintln!("{e}");
+        }
     }
     match a.as_slice() {
         ["pairs", _] => match host.peer_command(&["mail".into(), "pairs".into(), "--ws-id".into(), id.into()], 2000) {
@@ -145,10 +147,13 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
             let mut to = to.to_string();
             if to.split_once('@').is_some_and(|(_, host)| host.starts_with("ws:")) {
                 return match mail::peer_send(host, &p, pane, &to, subject, body) {
-                    Ok(reply) => match reply.get("sent").and_then(|s| s.as_array()).and_then(|s| s.first()).and_then(|s| s.get("id")).and_then(|s| s.as_str()) {
-                        Some(id) => Output::out(format!("sent {} to {}\n", esc(id), esc(&to))),
-                        None => Output::err("zygo: invalid peer send reply\n".into(), 1),
-                    },
+                    Ok(reply) => {
+                        match reply.get("sent").and_then(|s| s.as_array()).and_then(|s| s.first()).and_then(|s| s.get("id")).and_then(|s| s.as_str())
+                        {
+                            Some(id) => Output::out(format!("sent {} to {}\n", esc(id), esc(&to))),
+                            None => Output::err("zygo: invalid peer send reply\n".into(), 1),
+                        }
+                    }
                     Err(e) => Output::err(format!("{e}\n"), 1),
                 };
             }

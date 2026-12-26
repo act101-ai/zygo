@@ -180,12 +180,7 @@ pub fn repository(path: &Path, bound: Duration) -> Result<Option<Repository>> {
 fn verify(paths: &Paths, grant: &Grant, deadline: Instant) -> Result<bool> {
     let Some(from) = Store::open(paths, &grant.from).read()? else { return Ok(false) };
     let Some(to) = Store::open(paths, &grant.to).read()? else { return Ok(false) };
-    let roots = [
-        (&from.main_root, &grant.from),
-        (&grant.from_root, &grant.from),
-        (&to.main_root, &grant.to),
-        (&grant.to_root, &grant.to),
-    ];
+    let roots = [(&from.main_root, &grant.from), (&grant.from_root, &grant.from), (&to.main_root, &grant.to), (&grant.to_root, &grant.to)];
     let mut checked = std::collections::HashMap::new();
     for (root, expected) in roots {
         let id = match checked.entry(root) {
