@@ -44,3 +44,4 @@
 | 2026-12-26 | N1 attempt 3: keep failed: acceptance exit 101 |
 | 2026-12-26 | N1 attempt 3: stopped at 10s without a result. Launch fixtures still load unrelated plugins; terminal reader can wait indefinitely. Limit plugin selection and bound waits. Testing budget spent; further checks require operator approval. |
 | 2026-12-26 | N2 attempt 1: keep failed: acceptance exit 101 |
+| 2026-12-26 | N2 attempt 1: default plugin setup used the executable deadline before controlled clients launched. Use isolated homes without marketplace sync and check first callback output and launch binding. |
