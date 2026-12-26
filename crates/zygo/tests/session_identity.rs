@@ -785,6 +785,32 @@ fn automatic_tmux_launch() {
 }
 
 #[cfg(unix)]
+#[test]
+fn paired_cli_and_agent_delivery() {
+    let h = common::workspace::Harness::no_tmux();
+    let output = h.zygo(&["mail", "--help"], &[]).output().unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout);
+    for example in [
+        "zygo mail pair ../tools",
+        "zygo mail pairs",
+        "zygo mail send Nougat@ws:tools --subject Review --file review.txt",
+        "zygo mail unpair ../tools",
+    ] {
+        assert!(help.contains(example), "missing {example}: {help}");
+    }
+    for verb in ["pair", "unpair"] {
+        let output = h.zygo(&["mail", verb, "../tools"], &[]).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{verb}: {}", String::from_utf8_lossy(&output.stderr));
+        let output = h
+            .zygo(&["mail", verb, "../tools"], &[("ZYGO_SESSION_DIR", h.root().as_os_str())])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{verb}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+}
+
+#[cfg(unix)]
 fn cli_delivery(h: &common::workspace::Harness) {
     use common::workspace::WS_ID;
     use std::ffi::OsStr;
