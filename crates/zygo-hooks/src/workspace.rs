@@ -370,6 +370,31 @@ fn record_session(c: &Ctx, id: Option<&str>, zygo: &Path) {
     }
 }
 
+/// Check the observed checkout while the member and its session are locked.
+pub(crate) fn confirm_checkout(
+    dir: &SessionDir,
+    view: &SessionView,
+    paths: &Paths,
+    id: &str,
+    cwd: Option<&Path>,
+    requested: bool,
+) -> anyhow::Result<()> {
+    let Some(c) = ctx_of("session-start", dir, view.clone(), paths, true) else { return Ok(()) };
+    c.store.update_existing(snapshot::HOOK_WAIT, &mut |ws| {
+        let Some(m) = ws.members.get(&c.pane) else { return Ok(()) };
+        let owned = match &m.pending {
+            Some(p) => p.zygo_session == view.session && p.agent_session.as_deref().is_none_or(|s| s == id),
+            None => record_of(m, &view.session) && m.agent_session.as_deref().is_none_or(|s| s == id),
+        };
+        if !owned {
+            return Ok(());
+        }
+        let kind = m.launch.kind;
+        zygo_workspace::selection::check_checkout(ws, kind, id, cwd, requested)
+    })?;
+    Ok(())
+}
+
 /// The agent session id of a direct session, from a `SessionStart` payload (restore design §4.1, D5): stored in the
 /// restore record of `session` when that record has no id. A record with an id keeps it (OpenCode child sessions send
 /// their own ids), except with `replace`: a Claude Code `SessionStart` with source `clear` starts a new conversation

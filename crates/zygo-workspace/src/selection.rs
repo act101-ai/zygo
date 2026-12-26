@@ -1,6 +1,7 @@
 //! Resolve a native conversation selection against the workspace's saved identities.
 
 use std::fs;
+use std::path::Path;
 
 use anyhow::{anyhow, bail};
 use serde_json::Value;
@@ -100,6 +101,22 @@ pub fn commit(ws: &mut Workspace, key: &str, zygo_session: &str, agent_session: 
     Some(identity)
 }
 
+/// Check a saved checkout before selection, and record only a requested, observed checkout.
+pub fn check_checkout(ws: &mut Workspace, kind: Agent, agent_session: &str, cwd: Option<&Path>, requested: bool) -> anyhow::Result<()> {
+    if let Some(saved) = crate::checkout::saved(ws, kind, agent_session) {
+        let expected = crate::checkout::verify(&ws.main_root, &saved)?;
+        let actual = cwd.ok_or_else(|| anyhow!("cannot confirm saved checkout {}: no observed folder", saved.display()))?;
+        let actual = crate::checkout::verify(&ws.main_root, actual)?;
+        if actual != expected {
+            bail!("saved checkout {} does not match observed folder {}", saved.display(), actual.display());
+        }
+    } else if requested {
+        let actual = cwd.ok_or_else(|| anyhow!("cannot confirm requested checkout: no observed folder"))?;
+        crate::checkout::remember(ws, kind, agent_session, actual)?;
+    }
+    Ok(())
+}
+
 /// A missing sidecar means that no selection is waiting. Read errors fail closed.
 pub fn identity_pending(dir: &SessionDir) -> bool {
     match fs::read(dir.identity_selection_json()) {
@@ -111,6 +128,11 @@ pub fn identity_pending(dir: &SessionDir) -> bool {
 
 /// Bind the first authoritative main conversation before producing identity text.
 pub fn bind_identity(dir: &SessionDir, paths: &Paths, agent_session: &str) -> anyhow::Result<bool> {
+    bind_identity_at(dir, paths, agent_session, None, false)
+}
+
+/// Bind a delayed selection only after its observed checkout has been checked.
+pub fn bind_identity_at(dir: &SessionDir, paths: &Paths, agent_session: &str, cwd: Option<&Path>, requested: bool) -> anyhow::Result<bool> {
     if !identity_pending(dir) {
         return Ok(true);
     }
@@ -141,6 +163,8 @@ pub fn bind_identity(dir: &SessionDir, paths: &Paths, agent_session: &str) -> an
     }
     let store = Store::open(paths, &member.ws_id);
     let result = store.update_existing(crate::snapshot::HOOK_WAIT, &mut |ws| {
+        let kind = ws.members.get(&member.pane).ok_or_else(|| anyhow!("identity member missing"))?.launch.kind;
+        check_checkout(ws, kind, agent_session, cwd, requested)?;
         let identity = commit(ws, &member.pane, &view.session, agent_session, explicit, fork).ok_or_else(|| anyhow!("identity selection refused"))?;
         let mut current = SessionView::load(dir)?;
         if current.session != view.session {
