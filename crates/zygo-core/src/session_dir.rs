@@ -142,6 +142,10 @@ impl SessionDir {
     pub fn view_json(&self) -> PathBuf {
         self.root.join("view.json")
     }
+    /// Delayed native selection metadata, removed after the selected identity is bound.
+    pub fn identity_selection_json(&self) -> PathBuf {
+        self.root.join("identity-selection.json")
+    }
     /// The session log (§8.4), next to `token`; removed at exit with the directory, §8.2 step 6.
     pub fn log(&self) -> PathBuf {
         self.root.join("session.log")

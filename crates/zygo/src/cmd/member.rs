@@ -105,6 +105,7 @@ pub(crate) enum HandErr {
 pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit) {
     let kind = adapter.agent();
     opts.member = Some(Member { ws_id: m.ws_id.clone(), pane: m.pane.clone(), name: m.name.clone(), ..Default::default() });
+    opts.enlist_name = m.hand.as_ref().and_then(|h| h.name.clone());
     // R§7.4 "The repository of a member launch" (FX-39 R1): every definition step of a member launch runs at the main
     // worktree of its workspace. A state read that fails, or a record with no main worktree, leaves it none: a launch
     // with a pin then stops with the not-read line.
@@ -325,6 +326,9 @@ impl Callback {
                 }
                 record_start(rec, &launch, &start);
                 first_pin(rec, pin.as_ref());
+                if let Some(selected) = enlist::resume_of(launch.kind, &launch.args) {
+                    zygo_workspace::selection::commit(ws, &pane, session, &selected, None, false);
+                }
                 Ok(())
             }),
             Some(h) => match self.hand_write(&start, h, pin.as_ref()) {
@@ -434,6 +438,9 @@ impl Callback {
                         r.name_derived = *name_derived && r.name.is_some();
                     }
                     first_pin(r, pin);
+                }
+                if let Some(selected) = enlist::resume_of(self.launch.kind, &self.launch.args) {
+                    zygo_workspace::selection::commit(ws, &self.pane, &start.zygo_session, &selected, h.name.as_deref(), false);
                 }
                 Ok(())
             });
@@ -1164,6 +1171,9 @@ pub(crate) fn hand_start(
         not_saved(&format!("the workspace state names tmux session {}, not {}", zygo_core::esc(&ws.tmux_session), zygo_core::esc(&session)));
         return HandStart::V1Said;
     }
+    if let Err(line) = super::client::resolve_selection(&ws, launch.kind, &mut launch.args) {
+        return HandStart::Refused(line);
+    }
     let key = match snapshot::assign_key(&store, &mux, pane) {
         Ok(k) => k,
         Err(e) => {
@@ -1410,6 +1420,7 @@ pub(crate) fn launch_hand(
     }
     let paths = opts.paths.clone();
     let named = name.is_some();
+    let kind = launch.kind;
     match hand_start(launch, name.clone(), &|k| std::env::var_os(k), &paths, &tmux_program) {
         // M§6: `--name` asks for a named member or nothing. Where zygo has no workspaces (OP5) it has no member.
         HandStart::V1 if named && !cfg!(unix) => {
@@ -1430,6 +1441,13 @@ pub(crate) fn launch_hand(
                         return 1;
                     }
                     Direct::Enlist(found) => {
+                        let id = zygo_workspace::identity::workspace_id(&found.common_dir);
+                        if let Ok(Some(ws)) = Store::open(&paths, &id).read()
+                            && let Err(line) = super::client::resolve_selection(&ws, kind, &mut opts.args)
+                        {
+                            print_err(&format!("{line}\n"));
+                            return 1;
+                        }
                         opts.enlist = true;
                         opts.enlist_name = name;
                         opts.enlist_at = Some(found);
@@ -1439,6 +1457,7 @@ pub(crate) fn launch_hand(
             record_launch(launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts))
         }
         HandStart::Member(m) => {
+            opts.args = m.launch.args.clone();
             if let Some(hand) = &m.hand
                 && let Ok(Some(ws)) = m.store.read()
                 && let Some(rec) = kept(&ws, &m.pane, m.launch.kind, hand.own_session.as_deref())

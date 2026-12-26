@@ -162,8 +162,8 @@ pub fn next_name(ws: &mut Workspace, names: &[String]) -> Option<String> {
 /// The agent session that a launch with the arguments `args` resumes: the value of its own session argument. A fork is
 /// a new identity.
 pub fn resume_of(kind: Agent, args: &[String]) -> Option<String> {
-    let fork = args.iter().take_while(|a| *a != "--").any(|a| a == "--fork-session" || a == "--fork");
-    own_session(kind, args).filter(|_| !fork)
+    let (resume, session, fork) = crate::selection::effective(kind, args);
+    if resume && !fork { session } else { None }
 }
 
 /// What a resume of a listed agent session gets back.
@@ -547,6 +547,11 @@ pub fn join_at(
                 moved = take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
+            if let Some(selected) = resume.as_deref() {
+                crate::selection::commit(ws, &key, session, selected, name, false);
+                rec = ws.members.get(&key).cloned().unwrap_or(rec);
+            }
+            let member_name = rec.name.clone();
             out = Some(Enlisted {
                 ws_id: id.clone(),
                 key,

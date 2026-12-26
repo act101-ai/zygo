@@ -1141,6 +1141,17 @@ impl Launcher {
                 }
             }
         }
+        let (resuming, selected, fork) = zygo_workspace::selection::effective(adapter.agent(), &orig_args);
+        if opts.member.is_some() && resuming && selected.is_none() {
+            let data = serde_json::json!({ "pending": true, "explicit": opts.enlist_name, "fork": fork });
+            if let Err(e) = zygo_core::session_dir::write_atomic(&sd.identity_selection_json(), data.to_string().as_bytes()) {
+                out.line(&format!("zygo: cannot save pending identity selection: {e}"));
+                return signals::or_stopped(1);
+            }
+            if let Some(member) = &mut opts.member {
+                member.name = None;
+            }
+        }
         if let Some(e) = store_err {
             sd.append_log(&format!("act-lite store: {e}"));
         }
