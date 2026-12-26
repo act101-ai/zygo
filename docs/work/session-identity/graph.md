@@ -23,7 +23,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| N1 | Agents see their name and receive mail under either spelling | — | IN-PROGRESS | judgment | wt .worktrees/session-identity/N1; attempts=0 |
+| N1 | Agents see their name and receive mail under either spelling | — | IN-PROGRESS | judgment | wt .worktrees/session-identity/N1; attempts=1 |
 | N2 | All three clients resume the selected identity before first display | N1 | TODO | judgment | size=13 |
 | N3 | Only the original conversation recovers unread mail | N2 | TODO | judgment | size=13 |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
@@ -37,3 +37,5 @@
 |------|-------|
 | 2026-12-26 | Graph created from design.md. All six slices extend crates/zygo/tests/session_identity.rs. This shared file orders them even where the product paths differ. Sizes: identity 21, mail 33, checkout and return 21; total 75. |
 | 2026-12-26 | N1 attempt 1: core routing, command and tool delivery passed but 21.58s exceeded 10s and launch cases were missing; cold plugin compilation. Reuse the populated cache and add controlled clients, automatic tmux and loadouts. |
+| 2026-12-26 | N1 attempt 1: keep failed: acceptance exit 101 |
+| 2026-12-26 | N1 attempt 1: isolated agy shell lacked env. Supply env in the private bin and overlap independent launches. Local alias routing also changed sync lookup and invalidated the duplicate-name test. Isolate sync and correct the local test. |
