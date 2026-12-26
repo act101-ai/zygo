@@ -209,6 +209,12 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8], 
     };
     let Some(id) = id else { return (None, None) }; // no id key: a notification, no reply
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
+    if method == "tools/call" && session.is_some_and(|sd| match std::fs::metadata(sd.identity_selection_json()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        _ => true,
+    }) {
+        return (Some(error(id, -32602, "Session identity is not resolved")), None);
+    }
     if agent.spec().id == "agy" && method == "tools/call" {
         let allowed = session
             .and_then(|sd| {
