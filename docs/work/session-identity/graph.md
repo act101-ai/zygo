@@ -11,7 +11,7 @@
 
 - Cover Claude Code, OpenCode and agy only. Preserve native messaging and machine sync. Do not add clients or unrelated backlog work — design.md §Intent and scope.
 - Use the existing workspace records. Keep explicit names and full addresses. A fork gets a fresh identity; a resume selects the original conversation, not a pane or a name owner — design.md §§Identify the agent, Resume the conversation, Close and restore the mailbox.
-- Each acceptance runs exactly one named test. Zero, ignored or filtered-out matches do not pass. Use controlled clients and isolated state. No real agents or timing sleeps for paired mail — design.md §Acceptance and test boundaries; 2026-12-08-workspace-pair-mail-design.md §§4, 16.
+- Each product acceptance (N1–N6) runs exactly one named test. Zero, ignored or filtered-out matches do not pass. Use controlled clients and isolated state. No real agents or timing sleeps for paired mail — design.md §Acceptance and test boundaries; 2026-12-08-workspace-pair-mail-design.md §§4, 16.
 - Limit testing to 5 minutes per item, 10 seconds per test and 25 minutes for the pull request checks. No full, package-wide, repeated or exploratory test runs — "At most 5 minutes of testing per work item, 10 seconds per test, and 25 minutes per PR CI run." 2026-12-26.
 
 ## Verification floor
@@ -29,9 +29,11 @@
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
 | N5 | Launch and resume in the selected Git checkout | N4 | TODO | judgment | size=13 |
 | N6 | Only the matching terminal reports a clean window exit | N5 | TODO | judgment | size=8 |
+| N7 | Prepare the release, mark the pull request and launch publication after merge | N6 | TODO | mechanical | size=3; risk: version already taken |
 
 ## Log
 
 | Date | Event |
 |------|-------|
 | 2026-12-26 | Graph created from design.md. All six slices extend crates/zygo/tests/session_identity.rs. This shared file orders them even where the product paths differ. Sizes: identity 21, mail 33, checkout and return 21; total 75. |
+| 2026-12-26 | N1 attempt 1: core routing, command and tool delivery passed but 21.58s exceeded 10s and launch cases were missing; cold plugin compilation. Reuse the populated cache and add controlled clients, automatic tmux and loadouts. |
