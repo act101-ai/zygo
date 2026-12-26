@@ -38,6 +38,33 @@ pub mod peer_delivery {
         msg.version == 1 && msg.id == id && msg.subject.len() <= SUBJECT_MAX && msg.body.len() <= BODY_MAX
     }
 
+    // Invalid content is a definite refusal. I/O failures must leave the staged item intact.
+    fn read_item<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() > FILE_MAX {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.take(FILE_MAX + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > FILE_MAX {
+            return Ok(None);
+        }
+        Ok(serde_json::from_slice(&bytes).ok())
+    }
+
+    fn max_unread(store: &Store, ws: &crate::state::Workspace) -> u32 {
+        let context = zygo_config::LoadContext { paths: store.paths().clone(), repo: Some(PathBuf::from(&ws.main_root)), team: None };
+        zygo_config::load(&context).map(|merged| merged.config.mail.max_unread).unwrap_or_else(|_| zygo_config::MailConfig::default().max_unread)
+    }
+
     /// Consume an outgoing handoff and stage it at the selected workspace.
     pub fn stage(store: &Store, from_key: &str, id: &str, bound: Duration) -> anyhow::Result<(String, String, String)> {
         if !valid_id(id) {
@@ -51,6 +78,11 @@ pub mod peer_delivery {
 
     fn stage_inner(store: &Store, from_key: &str, id: &str, path: &Path, deadline: Instant) -> anyhow::Result<(String, String, String)> {
         let f = open_regular(path).ok_or_else(|| anyhow!("invalid outgoing handoff"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         let mut msg = parse(&f).ok_or_else(|| anyhow!("invalid outgoing handoff"))?;
         if !valid_message(&msg, id) {
             bail!("invalid outgoing message");
@@ -80,15 +112,17 @@ pub mod peer_delivery {
         let owner = recipient(ws, &key).ok_or_else(|| anyhow!("recipient has no committed session"))?;
         let target_id = ws.id.clone();
         msg.from = format!("{sender_name}@ws:{own_name}");
-        let root = target.dir().join("mail/peer/in");
-        make_dir(&root)?;
+        let peer_dir = target.dir().join("mail/peer");
+        make_dir_in_place(&peer_dir)?;
+        let root = peer_dir.join("in");
+        make_dir_in_place(&root)?;
         let _guard = crate::state::lock_file_as(&root.join("lock"), remaining(deadline)?.min(Duration::from_secs(1)), false)?
             .ok_or_else(|| anyhow!("peer staging busy"))?;
         let dir = root.join(&own_id);
         let tmp = root.join("tmp");
         make_dir(&dir)?;
         make_dir(&tmp)?;
-        let max = zygo_config::schema::MailConfig::default().max_unread;
+        let max = max_unread(&target, ws);
         if ids(&dir)?.len() >= max as usize {
             bail!("ws:{target_ws} has {max} messages of this workspace that wait for delivery");
         }
@@ -131,12 +165,6 @@ pub mod peer_delivery {
         if sources.is_empty() {
             return Ok(0);
         }
-        let delivery = Delivery::begin(store, remaining(deadline)?.min(Duration::from_secs(1)))?;
-        let own = delivery.workspace();
-        if own.phase == Phase::Stopping {
-            return Ok(0);
-        }
-        let mut delivered = 0;
         let mut staged = Vec::new();
         for source in sources {
             let dir = root.join(&source);
@@ -145,6 +173,16 @@ pub mod peer_delivery {
             }
         }
         staged.sort();
+        if staged.is_empty() {
+            return Ok(0);
+        }
+        let delivery = Delivery::begin(store, remaining(deadline)?.min(Duration::from_secs(1)))?;
+        let own = delivery.workspace();
+        if own.phase == Phase::Stopping {
+            return Ok(0);
+        }
+        let max = max_unread(store, own);
+        let mut delivered = 0;
         for (id, source) in staged {
             let path = root.join(&source).join(file_name(&id));
             let binding = root.join(&source).join(format!("{id}.owner"));
@@ -156,13 +194,8 @@ pub mod peer_delivery {
             }
             let sender_store = Store::open(store.paths(), &source);
             let sender_ws = sender_store.read()?.ok_or_else(|| anyhow!("sender workspace missing"))?;
-            let msg = open_regular(&path).and_then(|f| parse(&f));
-            let owner_file = open_regular(&binding);
-            let owner: Option<(String, (zygo_core::Agent, String))> = owner_file.and_then(|mut f| {
-                let mut bytes = Vec::new();
-                std::io::Read::by_ref(&mut f).take(FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
-                serde_json::from_slice(&bytes).ok()
-            });
+            let msg: Option<Message> = read_item(&path)?;
+            let owner: Option<(String, (zygo_core::Agent, String))> = read_item(&binding)?;
             let checked = msg.as_ref().zip(owner.as_ref()).is_some_and(|(m, (key, owner))| {
                 valid_message(m, &id)
                     && address(&m.from).is_ok_and(|(_, ws)| ws == sender_ws.name)
@@ -177,7 +210,6 @@ pub mod peer_delivery {
                 continue;
             }
             let (key, _) = owner.context("recipient binding missing")?;
-            let max = zygo_config::schema::MailConfig::default().max_unread;
             match delivery.deliver_staged(&key, &id, &path, max) {
                 Ok(new) => {
                     if new {
@@ -564,6 +596,29 @@ pub fn drop_unread_older(mail_dir: &Path, key: &str, keep: Duration, now: System
 /// are not pane keys (such as `sync/`) are never touched. A `cur/` or `tmp/` that is not a real folder is skipped,
 /// and a symlink in one is deleted itself, never its target. Every error is ignored.
 pub fn sweep(mail_dir: &Path, keep: Duration, now: SystemTime) {
+    // Only partial and outgoing peer writes expire. Staged messages never expire.
+    let peer = mail_dir.join("peer");
+    let incoming = peer.join("in");
+    if real_dir(mail_dir).unwrap_or(false) && real_dir(&peer).unwrap_or(false) {
+        let mut dirs = vec![peer.join("out")];
+        if real_dir(&incoming).unwrap_or(false) {
+            dirs.push(incoming.join("tmp"));
+        }
+        for dir in dirs {
+            if !real_dir(&dir).unwrap_or(false) {
+                continue;
+            }
+            let Ok(files) = fs::read_dir(dir) else { continue };
+            for file in files.flatten() {
+                let Ok(meta) = fs::symlink_metadata(file.path()) else { continue };
+                if (meta.is_file() || meta.is_symlink())
+                    && meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > TMP_MAX_AGE)
+                {
+                    let _ = fs::remove_file(file.path());
+                }
+            }
+        }
+    }
     let Ok(entries) = fs::read_dir(mail_dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name();
