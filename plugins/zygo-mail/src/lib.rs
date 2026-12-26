@@ -122,7 +122,8 @@ mod component {
     impl Host for Wasm {
         fn peer_command(&self, args: &[String], bound_ms: u64) -> Result<String, String> {
             let opts = spawn::Options { cwd: None, set_env: Vec::new(), unset_env: Vec::new(), terminal: false };
-            let output = spawn::run_until(&spawn::zygo_path(), args, &[], &opts, bound_ms)?;
+            // The host resolves the manifest verb to this running executable.
+            let output = spawn::run_until("zygo", args, &[], &opts, bound_ms)?;
             if output.status == 0 {
                 Ok(String::from_utf8_lossy(&output.stdout).into_owned())
             } else {
