@@ -1,0 +1,37 @@
+# Session identity Work Graph
+
+<!-- work-graph -->
+
+**Goal:** Give each agent a routable identity and return the same conversation, unread mail and checkout on resume, with the exit result visible to its caller.
+**Authority:** design.md, decisions.md, ../auto-tmux/decisions.md (D9 and D14–D16), ../../specs/2026-12-08-workspace-pair-mail-design.md (paired mail only), docs/sizing.md
+**Run:** parallel=3 · worktrees=.worktrees/session-identity/ · disk-per-node=—
+**Workflows:** Scope checks to changed surfaces and size each slice with its tests and premises — CLAUDE.md, docs/sizing.md.
+
+## Global constraints
+
+- Cover Claude Code, OpenCode and agy only. Preserve native messaging and machine sync. Do not add clients or unrelated backlog work — design.md §Intent and scope.
+- Use the existing workspace records. Keep explicit names and full addresses. A fork gets a fresh identity; a resume selects the original conversation, not a pane or a name owner — design.md §§Identify the agent, Resume the conversation, Close and restore the mailbox.
+- Each acceptance runs exactly one named test. Zero, ignored or filtered-out matches do not pass. Use controlled clients and isolated state. No real agents or timing sleeps for paired mail — design.md §Acceptance and test boundaries; 2026-12-08-workspace-pair-mail-design.md §§4, 16.
+- Limit testing to 5 minutes per item, 10 seconds per test and 25 minutes for the pull request checks. No full, package-wide, repeated or exploratory test runs — "At most 5 minutes of testing per work item, 10 seconds per test, and 25 minutes per PR CI run." 2026-12-26.
+
+## Verification floor
+
+- Behaviour: use the six exact node acceptance results for their changed surfaces. Check that each named case ran once and passed. Do not start a second suite.
+- Rust formatting after the changes: `cargo fmt --all --check` and `cargo fmt --manifest-path plugins/Cargo.toml --all --check` (CLAUDE.md §Commands).
+
+## Nodes
+
+| ID | Node | Depends | State | Capability | Refs |
+|----|------|---------|-------|------------|------|
+| N1 | Agents see their name and receive mail under either spelling | — | TODO | judgment | size=8 |
+| N2 | All three clients resume the selected identity before first display | N1 | TODO | judgment | size=13 |
+| N3 | Only the original conversation recovers unread mail | N2 | TODO | judgment | size=13 |
+| N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
+| N5 | Launch and resume in the selected Git checkout | N4 | TODO | judgment | size=13 |
+| N6 | Only the matching terminal reports a clean window exit | N5 | TODO | judgment | size=8 |
+
+## Log
+
+| Date | Event |
+|------|-------|
+| 2026-12-26 | Graph created from design.md. All six slices extend crates/zygo/tests/session_identity.rs. This shared file orders them even where the product paths differ. Sizes: identity 21, mail 33, checkout and return 21; total 75. |
