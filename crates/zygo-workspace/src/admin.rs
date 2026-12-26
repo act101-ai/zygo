@@ -1118,7 +1118,7 @@ fn forget_pane_run(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, k
         }
         let owner = member.zygo_session.clone();
         let pending = member.pending.as_ref().map(|p| p.zygo_session.clone());
-        if let Some(session) = owner.as_deref() {
+        if let Some(session) = pending.as_deref().or(owner.as_deref()) {
             mail::retire(&store, key, session).map_err(|e| cannot(&e))?;
         } else if has_mail {
             return Err(cannot(&"mail has no launch owner"));
