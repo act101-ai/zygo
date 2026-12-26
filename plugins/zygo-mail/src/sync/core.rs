@@ -360,10 +360,20 @@ pub fn members(ws: &Workspace) -> Vec<Target> {
 
 /// The targets of `to` (M§8; `names::resolve`).
 pub fn resolve(ws: &Workspace, to: &str, sender_key: Option<&str>) -> Result<Vec<Target>, MailError> {
-    crate::mail::resolve(ws, to, sender_key).map_err(|e| match e {
-        crate::store::MailError::UnknownTarget { known } => MailError::UnknownTarget { known },
-        other => MailError::Io(std::io::Error::other(other.to_string())),
-    })
+    let all = members(ws);
+    if to == "all" {
+        return Ok(all.into_iter().filter(|t| Some(t.key.as_str()) != sender_key).collect());
+    }
+    let found: Vec<Target> = if valid_pane_key(to) && ws.members.contains_key(to) {
+        all.iter().filter(|t| t.key == to).cloned().collect()
+    } else {
+        all.iter().filter(|t| t.name.as_deref() == Some(to)).cloned().collect()
+    };
+    if found.is_empty() {
+        let known: std::collections::BTreeSet<String> = all.into_iter().filter_map(|t| t.name).collect();
+        return Err(MailError::UnknownTarget { known: known.into_iter().collect() });
+    }
+    Ok(found)
 }
 
 /// `^[0-9A-HJKMNP-TV-Z]{26}$` on the whole string (S§8.5 without `.json`).

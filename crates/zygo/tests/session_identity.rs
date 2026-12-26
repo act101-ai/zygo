@@ -36,11 +36,8 @@ fn names_and_routes() {
     #[cfg(unix)]
     {
         std::thread::scope(|scope| {
-            scope.spawn(|| {
-                let h = common::workspace::Harness::no_tmux();
-                cli_delivery(&h);
-                controlled_launch(&h);
-            });
+            scope.spawn(|| cli_delivery(&common::workspace::Harness::no_tmux()));
+            scope.spawn(|| controlled_launch(&common::workspace::Harness::no_tmux()));
             scope.spawn(controlled_other_clients);
             scope.spawn(loadout_launch);
             scope.spawn(automatic_tmux_launch);
@@ -73,6 +70,10 @@ fn controlled_launch(h: &common::workspace::Harness) {
         assert!(text.contains("You are agent ") && text.contains(" in workspace repo"), "{text}");
         if case == "explicit" {
             assert!(text.contains("You are agent zygo-nougat in workspace repo"), "{text}");
+        } else {
+            let name = text.split("You are agent ").nth(1).unwrap().split(" in workspace repo").next().unwrap();
+            assert!(name.chars().next().is_some_and(|c| c.is_ascii_uppercase()), "{text}");
+            assert!(name.chars().all(|c| c.is_ascii_alphabetic()), "{text}");
         }
     }
 }
@@ -82,6 +83,7 @@ fn controlled_other_clients() {
     use std::os::unix::fs::PermissionsExt;
     let h = common::workspace::Harness::no_tmux();
     let repo = h.repo();
+    std::os::unix::fs::symlink("/usr/bin/env", h.root().join("bin/env")).unwrap();
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
     for client in ["opencode", "agy"] {
         let script = if client == "opencode" {
@@ -246,7 +248,9 @@ fn cli_delivery(h: &common::workspace::Harness) {
     mcp.stdin.take().unwrap().write_all(concat!(
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n",
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_send\",\"arguments\":{\"to\":\"Nougat\",\"subject\":\"tool\",\"body\":\"tool\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_send\",\"arguments\":{\"to\":\"Nougat\",\"subject\":\"tool\",\"body\":\"tool\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_send\",\"arguments\":{\"to\":\"nougat\",\"subject\":\"tool\",\"body\":\"tool\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_send\",\"arguments\":{\"to\":\"zygo-nougat\",\"subject\":\"tool\",\"body\":\"tool\"}}}\n"
     ).as_bytes()).unwrap();
     let output = mcp.wait_with_output().unwrap();
     assert!(output.status.success());
@@ -258,7 +262,7 @@ fn cli_delivery(h: &common::workspace::Harness) {
     }
     let dir = mail_dir(&h.paths, WS_ID);
     let messages = store::read(&dir, "kaaaaaaaa", 10).unwrap();
-    assert_eq!(messages.len(), 4);
+    assert_eq!(messages.len(), 6);
     assert!(messages.iter().all(|m| m.to == "zygo-nougat"));
     h.store(WS_ID)
         .update_existing(std::time::Duration::from_secs(1), &mut |w| {
@@ -268,9 +272,14 @@ fn cli_delivery(h: &common::workspace::Harness) {
         .unwrap();
     let out = send("Nougat");
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("ambiguous"));
+    let error = String::from_utf8_lossy(&out.stderr);
+    for expected in ["ambiguous", "zygo-nougat (kaaaaaaaa)", "zygo-nougat (kbbbbbbbb)", "retry with zygo mail send <pane-key>"] {
+        assert!(error.contains(expected), "{error}");
+    }
     assert_eq!(store::unread(&dir, "kaaaaaaaa").unwrap(), 0);
     assert_eq!(store::unread(&dir, "kbbbbbbbb").unwrap(), 0);
+    assert!(send("kbbbbbbbb").status.success());
+    assert_eq!(store::read(&dir, "kbbbbbbbb", 10).unwrap().len(), 1);
     h.store(WS_ID)
         .update_existing(std::time::Duration::from_secs(1), &mut |w| {
             w.members.insert("kcccccccc".into(), member("nougat", false));
