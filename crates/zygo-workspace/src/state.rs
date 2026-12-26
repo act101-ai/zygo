@@ -718,13 +718,18 @@ pub struct Store {
     id: String,
     dir: PathBuf,
     sessions_dir: PathBuf,
+    paths: Paths,
 }
 
 impl Store {
     /// Names the state directory of `ws_id`; it creates nothing and reads nothing. Each operation checks the id
     /// before it reads or writes a path made from it (AU84).
     pub fn open(paths: &Paths, ws_id: &str) -> Store {
-        Store { id: ws_id.to_string(), dir: paths.workspaces_dir().join(ws_id), sessions_dir: paths.sessions_dir.clone() }
+        Store { id: ws_id.to_string(), dir: paths.workspaces_dir().join(ws_id), sessions_dir: paths.sessions_dir.clone(), paths: paths.clone() }
+    }
+
+    pub(crate) fn paths(&self) -> &Paths {
+        &self.paths
     }
 
     /// The state directory: `workspace.json`, `lock`, `op.lock`, `errors.log` and the files of other modules.
