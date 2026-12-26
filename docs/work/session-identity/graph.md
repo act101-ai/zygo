@@ -46,3 +46,4 @@
 | 2026-12-26 | N2 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-26 | N2 attempt 1: default plugin setup used the executable deadline before controlled clients launched. Use isolated homes without marketplace sync and check first callback output and launch binding. |
 | 2026-12-26 | N2 attempt 2: keep failed: acceptance exit 101 |
+| 2026-12-26 | N2 attempt 2: workspace validation refused zygo-app after renaming the fixture repo. Derive tmux_session from the final workspace name before saving it. |
