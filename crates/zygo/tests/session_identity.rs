@@ -17,6 +17,11 @@ fn names_and_routes() {
     assert_eq!(zygo_core::agent_name::display("zygo", "zygo-nougat", true), "Nougat");
     assert_eq!(zygo_core::agent_name::display("zygo", "zygo-nougat", false), "zygo-nougat");
     assert!(!zygo_core::agent_name::matches("zygo", "zygo-nougat", false, "Nougat"));
+    let long = "a-very-long-workspace-name-that-exceeds-the-limit";
+    let generated = zygo_workspace::enlist::name_candidates(long, "workspace")[0].clone();
+    let short = zygo_core::agent_name::display(long, &generated, true);
+    assert_ne!(short, generated);
+    assert!(zygo_core::agent_name::matches(long, &generated, true, &short));
     let mut ws = Workspace::new("workspace");
     ws.name = "zygo".into();
     ws.members.insert("%1".into(), member("zygo-nougat", true));
@@ -52,7 +57,7 @@ fn controlled_launch(h: &common::workspace::Harness) {
     let repo = h.repo();
     let init = Command::new("git").args(["init", "-q"]).current_dir(&repo).output().unwrap();
     assert!(init.status.success());
-    for (case, args) in [("generated", vec!["claude", "--no-tmux"]), ("explicit", vec!["claude", "--no-tmux", "--name", "zygo-nougat"])] {
+    for (case, args) in [("generated", vec!["claude", "--no-tmux"]), ("explicit", vec!["claude", "--no-tmux", "--name", "repo-nougat"])] {
         let (out, mut env) = h.stub(Agent::DEFAULT, case);
         let ctl = h.root().join("control").join(case);
         std::fs::create_dir_all(&ctl).unwrap();
@@ -69,7 +74,7 @@ fn controlled_launch(h: &common::workspace::Harness) {
         let text = first["out"].as_str().expect("first session text");
         assert!(text.contains("You are agent ") && text.contains(" in workspace repo"), "{text}");
         if case == "explicit" {
-            assert!(text.contains("You are agent zygo-nougat in workspace repo"), "{text}");
+            assert!(text.contains("You are agent repo-nougat in workspace repo"), "{text}");
         } else {
             let name = text.split("You are agent ").nth(1).unwrap().split(" in workspace repo").next().unwrap();
             assert!(name.chars().next().is_some_and(|c| c.is_ascii_uppercase()), "{text}");
@@ -94,10 +99,11 @@ fn controlled_other_clients() {
         let bin = h.root().join("bin").join(client);
         std::fs::write(&bin, script).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let out = h.zygo(&[client, "--no-tmux", "--name", "identity"], &[]).current_dir(&repo).output().unwrap();
+        let name = if client == "agy" { "agy-identity" } else { "opencode-identity" };
+        let out = h.zygo(&[client, "--no-tmux", "--name", name], &[]).current_dir(&repo).output().unwrap();
         assert!(out.status.success(), "{client}: {}", String::from_utf8_lossy(&out.stderr));
         let text = std::fs::read_to_string(h.root().join(format!("{client}-text"))).unwrap();
-        assert!(text.contains("You are agent identity in workspace repo"), "{client}: {text}");
+        assert!(text.contains(&format!("You are agent {name} in workspace repo")), "{client}: {text}");
     }
 }
 
@@ -111,6 +117,7 @@ fn loadout_launch() {
     m.launch.kind = Agent::DEFAULT;
     h.seed(WS_ID, &mut |w| {
         w.name = "zygo".into();
+        w.tmux_session = "zygo-zygo".into();
         w.panes = vec![Pane { key: "kaaaaaaaa".into(), cwd: h.repo(), kind: PaneKind::Agent(Agent::DEFAULT), ..Default::default() }];
         w.members.insert("kaaaaaaaa".into(), m.clone());
     });
@@ -171,7 +178,7 @@ fn automatic_tmux_launch() {
         let mut sink = Vec::new();
         let _ = std::io::Read::read_to_end(&mut master, &mut sink);
     });
-    let status = child.wait().unwrap();
+    let status = common::workspace::wait_child(&mut child, "automatic tmux launch");
     reader.join().unwrap();
     assert!(status.success());
     let hooks = std::fs::read_to_string(out.join("hooks.jsonl")).unwrap();
@@ -209,7 +216,10 @@ fn cli_delivery(h: &common::workspace::Harness) {
     }
     .save(&sd)
     .unwrap();
-    zygo_plugins::testing::default_set_active(&h.paths, &["mail"]).unwrap().save(&sd).unwrap();
+    let mut active = zygo_plugins::testing::default_set_active(&h.paths, &["mail"]).unwrap();
+    active.plugins.retain(|plugin| plugin.name == "zygo-mail");
+    assert_eq!(active.plugins.len(), 1);
+    active.save(&sd).unwrap();
     let mut hook = h.zygo(&["hook", "session-start"], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
     hook.stdin(Stdio::piped());
     let mut hook = hook.spawn().unwrap();
@@ -255,7 +265,11 @@ fn cli_delivery(h: &common::workspace::Harness) {
     let output = mcp.wait_with_output().unwrap();
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("zygo-nougat"));
-    let send = |to: &str| h.zygo(&["mail", "send", to, "--subject", "test"], &[("ZYGO_WORKSPACE", OsStr::new(WS_ID))]).output().unwrap();
+    let send = |to: &str| {
+        h.zygo(&["mail", "send", to, "--subject", "test"], &[("ZYGO_WORKSPACE", OsStr::new(WS_ID)), ("ZYGO_SESSION_DIR", sd.root.as_os_str())])
+            .output()
+            .unwrap()
+    };
     for spelling in ["zygo-nougat", "Nougat", "nougat"] {
         let out = send(spelling);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
