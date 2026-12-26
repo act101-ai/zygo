@@ -24,7 +24,9 @@ pub mod peer_delivery {
 
     fn address(s: &str) -> anyhow::Result<(&str, &str)> {
         let (member, workspace) = s.split_once("@ws:").ok_or_else(|| anyhow!("invalid peer address"))?;
-        if !zygo_core::ids::valid_member_name(member)
+        // Validate the shape only. The resolver below decides whether an
+        // initial capital is the display form of a generated agent name.
+        if !zygo_core::ids::valid_member_name(&member.to_ascii_lowercase())
             || matches!(member, "all" | "cli" | "zygo")
             || crate::identity::valid_pane_key(member)
             || !crate::identity::valid_name(workspace)
@@ -111,7 +113,7 @@ pub mod peer_delivery {
         let own_id = own.id.clone();
         let own_name = own.name.clone();
         let target = peer::lookup(store.paths(), &own_id, &target_ws, remaining(deadline)?)?
-            .ok_or_else(|| anyhow!("this workspace may not send to ws:{target_ws}"))?;
+            .ok_or_else(|| anyhow!("this workspace may not send to ws:{target_ws}; the operator pairs workspaces with: zygo mail pair <path>"))?;
         let delivery = Delivery::begin(&target, remaining(deadline)?.min(Duration::from_secs(1)))?;
         let ws = delivery.workspace();
         let choices = names::resolve(ws, &target_name, None)?;

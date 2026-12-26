@@ -195,7 +195,9 @@ pub fn peer_send(host: &dyn Host, p: &Paths<'_>, key: Option<&str>, to: &str, su
     if ["all", "cli", "zygo"].contains(&name) {
         return Err("zygo: all, cli and zygo have no address in another workspace; send to <member>@ws:<workspace>".into());
     }
-    if !crate::sync::core::valid_member_name(name)
+    // A generated short name can start with a capital. Preserve its spelling for
+    // resolution against the actual recipient, including explicit-name rules.
+    if !crate::sync::core::valid_member_name(&name.to_ascii_lowercase())
         || store::valid_pane_key(name)
         || workspace.is_empty()
         || workspace.len() > 32
