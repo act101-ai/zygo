@@ -60,3 +60,4 @@
 | 2026-12-26 | N4 attempt 2: keep failed: acceptance exit 101 |
 | 2026-12-26 | N4 attempt 2: plugin rejected the help example in 0.70s. Both peer parsers checked stored lowercase syntax on queries. Check address shape separately and preserve case for generated aliases in the usual resolver. |
 | 2026-12-26 | N4 attempt 3: keep failed: acceptance exit 101 |
+| 2026-12-26 | N4 attempt 3: host rejected an absolute program path at the first CLI send (0.75s). Request the declared zygo verb; the host pins the running binary. Rights and timeout unchanged. |
