@@ -1031,7 +1031,7 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
     setup_session(&target_session, &target_id, target_key, "tools-nougat");
     let body = source.join("review.txt");
     std::fs::write(&body, "review body").unwrap();
-    let send = command(&source, &["mail", "send", "Nougat@ws:tools", "--subject", "Review", "--file", "review.txt"])
+    let send = command(&source, &["mail", "send", "Nougat@ws:tools", "--subject", "PeerReviewSubject", "--file", "review.txt"])
         .env("ZYGO_SESSION_DIR", &source_session.root)
         .env("ZYGO_WORKSPACE", &source_id)
         .env("ZYGO_PANE", source_key)
@@ -1096,7 +1096,7 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
     mcp.stdin.take().unwrap().write_all(concat!(
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n",
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_send\",\"arguments\":{\"to\":\"Nougat@ws:tools\",\"subject\":\"tool\",\"body\":\"tool body\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_send\",\"arguments\":{\"to\":\"Nougat@ws:tools\",\"subject\":\"PeerToolSubject\",\"body\":\"tool body\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"mail_list\",\"arguments\":{}}}\n"
     ).as_bytes()).unwrap();
     let tool = mcp.wait_with_output().unwrap();
@@ -1211,8 +1211,17 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
     assert_eq!(store::unread(&dir, target_key).unwrap(), 0);
     std::fs::rename(&moved_source, &source).unwrap();
     assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
-    let pending = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "revoked");
+    let pending = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "PeerRevokedSubject");
     assert!(pending.status.success(), "{}", String::from_utf8_lossy(&pending.stderr));
+    let revoked_id = std::fs::read_dir(&staged_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap()
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let output = terminal(&source, &["mail", "unpair", "../tools"], "yes");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     assert!(!granted(&source_id, &target_id));
@@ -1229,11 +1238,20 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
     let sync = send_from(&source, &source_session, &source_id, source_key, "Nougat@remote", "machine sync");
     assert!(!sync.status.success());
     assert!(String::from_utf8_lossy(&sync.stderr).contains("mail sync is off for this workspace"), "{}", String::from_utf8_lossy(&sync.stderr));
-    for path in [pair_file.clone(), target_store.state_file(), target_store.dir().join("errors.log")] {
-        if let Ok(bytes) = std::fs::read(path) {
-            let text = String::from_utf8_lossy(&bytes);
-            assert!(!text.contains("review body"));
-            assert!(!text.contains("tool body"));
+    let error_log = target_store.dir().join("errors.log");
+    let logged = std::fs::read_to_string(&error_log).unwrap();
+    assert!(logged.lines().any(|line| line.contains(&revoked_id) && line.contains("no grant")), "{logged}");
+    let mut metadata = vec![pair_file.clone(), source_store.dir().join("workspace.json"), target_store.dir().join("workspace.json"), error_log];
+    for optional in [source_store.dir().join("errors.log"), paths.usage_db.clone()] {
+        if optional.try_exists().unwrap() {
+            metadata.push(optional);
+        }
+    }
+    for path in metadata {
+        let bytes = std::fs::read(&path).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        for private in ["PeerReviewSubject", "review body", "PeerToolSubject", "tool body", "PeerRevokedSubject"] {
+            assert!(!text.contains(private), "message content in {}", path.display());
         }
     }
     let output = terminal(&target, &["mail", "unpair", "../zygo"], "yes");
