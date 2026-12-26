@@ -51,3 +51,4 @@
 | 2026-12-26 | N2 attempt 3: all three controlled launches exited 2 before client startup. Separate wrapper options from native --resume and --continue with --. |
 | 2026-12-26 | N3 attempt 1: premise failed. Delayed identity confirmation belongs to selection::bind_identity outside the file list. Add selection.rs to restore only after commitment. |
 | 2026-12-26 | N3 attempt 1: keep failed: acceptance exit 101 |
+| 2026-12-26 | N3 attempt 1: replace three invalid test workspace ids with distinct 16-digit lowercase hex ids and mark both test member factories Running. The store rejected the fixture before mail delivery. |
