@@ -177,21 +177,29 @@ pub fn repository(path: &Path, bound: Duration) -> Result<Option<Repository>> {
     Ok(Some(Repository { id, root: Path::new(root).canonicalize()? }))
 }
 
-fn verify(paths: &Paths, grant: &Grant, own: &str, deadline: Instant) -> Result<bool> {
-    let own_store = Store::open(paths, own);
-    let Some(ws) = own_store.read()? else { return Ok(false) };
-    let own_root = Path::new(&ws.main_root);
-    if repo_id(own_root, deadline)?.as_deref() != Some(own) {
-        return Ok(false);
+fn verify(paths: &Paths, grant: &Grant, deadline: Instant) -> Result<bool> {
+    let Some(from) = Store::open(paths, &grant.from).read()? else { return Ok(false) };
+    let Some(to) = Store::open(paths, &grant.to).read()? else { return Ok(false) };
+    let roots = [
+        (&from.main_root, &grant.from),
+        (&grant.from_root, &grant.from),
+        (&to.main_root, &grant.to),
+        (&grant.to_root, &grant.to),
+    ];
+    let mut checked = std::collections::HashMap::new();
+    for (root, expected) in roots {
+        let id = match checked.entry(root) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let Some(id) = repo_id(root, deadline)? else { return Ok(false) };
+                entry.insert(id)
+            }
+        };
+        if id.as_str() != expected.as_str() {
+            return Ok(false);
+        }
     }
-    let (other, root) = if grant.from == own {
-        (&grant.to, &grant.to_root)
-    } else if grant.to == own {
-        (&grant.from, &grant.from_root)
-    } else {
-        return Ok(false);
-    };
-    Ok(repo_id(root, deadline)?.as_deref() == Some(other))
+    Ok(true)
 }
 
 /// Recheck the ordered grant and both repository identities. Errors are transient.
@@ -199,9 +207,7 @@ pub fn granted(paths: &Paths, from: &str, to: &str, bound: Duration) -> Result<b
     let deadline = Instant::now() + bound;
     let data = read(paths)?;
     let Some(grant) = data.grants.iter().find(|g| g.from == from && g.to == to) else { return Ok(false) };
-    // Both state roots, if present, must still identify their workspace. At intake the receiver is `to`.
-    let own = std::env::var("ZYGO_WORKSPACE").ok().filter(|s| s == from || s == to).unwrap_or_else(|| to.to_string());
-    verify(paths, grant, &own, deadline)
+    verify(paths, grant, deadline)
 }
 
 /// Find a verified outbound peer by its current workspace name.
@@ -210,7 +216,7 @@ pub fn lookup(paths: &Paths, from: &str, name: &str, bound: Duration) -> Result<
     for grant in read(paths)?.grants.iter().filter(|g| g.from == from) {
         let store = Store::open(paths, &grant.to);
         if let Some(ws) = store.read()? {
-            if ws.name == name && verify(paths, grant, from, deadline)? {
+            if ws.name == name && verify(paths, grant, deadline)? {
                 return Ok(Some(store));
             }
         }
@@ -224,7 +230,7 @@ pub fn discovery(paths: &Paths, own: &str, bound: Duration) -> Result<(Vec<(Stri
     let mut peers = Vec::new();
     let mut incoming = false;
     for grant in read(paths)?.grants.iter().filter(|g| g.from == own || g.to == own) {
-        if !verify(paths, grant, own, deadline)? {
+        if !verify(paths, grant, deadline)? {
             continue;
         }
         if grant.to == own {
