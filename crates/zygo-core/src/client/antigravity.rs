@@ -45,7 +45,13 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     model_aliases: &[],
     blocks_prompt_while_stopping: false,
     arg_flags: ARG_FLAGS,
-    cluster_value: |_, _, _| None,
+    cluster_value: |_, letter, rest| {
+        if letter == 'r' {
+            Some(rest.strip_prefix('=').map_or(("", rest), |value| ("=", value)))
+        } else {
+            None
+        }
+    },
     unlisted_takes_value: |_, _| false,
     subcommand: |_| None,
     session_args_after: &[],

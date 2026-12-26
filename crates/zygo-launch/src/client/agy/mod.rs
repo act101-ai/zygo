@@ -83,25 +83,19 @@ pub(crate) fn resume_target(args: &[String], agent_session: Option<&AgentSession
     if let Some(AgentSession::Resume(id)) = agent_session {
         return Some(ResumeTarget::Conversation(id.clone()));
     }
-    let mut found = None;
-    let mut iter = before_double_dash(args).iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--continue" || arg == "-c" {
-            found = Some(ResumeTarget::Continue);
-        } else if matches!(arg.as_str(), "--conversation" | "--resume" | "-r") {
-            found = Some(match iter.next().map(String::as_str).filter(|s| !s.is_empty()) {
-                Some(id) => ResumeTarget::Conversation(id.to_owned()),
-                None => ResumeTarget::MissingId,
-            });
-        } else if let Some(val) = arg.strip_prefix("--conversation=").or_else(|| arg.strip_prefix("--resume=")).or_else(|| arg.strip_prefix("-r=")) {
-            found = Some(if val.is_empty() { ResumeTarget::MissingId } else { ResumeTarget::Conversation(val.to_owned()) });
-        } else if let Some(val) = arg.strip_prefix("-r").filter(|v| !v.is_empty()) {
-            found = Some(ResumeTarget::Conversation(val.to_owned()));
-        } else if takes_value(arg) {
-            let _ = iter.next();
-        }
+    let agent = ID.parse::<Agent>().expect("agy client registered");
+    let (resuming, session, _) = zygo_workspace::selection::effective(agent, args);
+    if !resuming {
+        return None;
     }
-    found
+    if let Some(id) = session {
+        return Some(ResumeTarget::Conversation(id));
+    }
+    let last = zygo_workspace::args::occurrences(agent, args)
+        .into_iter()
+        .filter(|occurrence| matches!(occurrence.name, "--continue" | "--conversation"))
+        .last();
+    Some(if last.is_some_and(|occurrence| occurrence.name == "--continue") { ResumeTarget::Continue } else { ResumeTarget::MissingId })
 }
 
 /// Enforces every row of AP§9.2 at launch using `ResumeTransportStore` and exact AP§10 messages.
@@ -805,11 +799,7 @@ impl AgentAdapter for Agy {
     }
 
     fn has_session_arg(&self, args: &[String]) -> bool {
-        before_double_dash(args).iter().any(|a| {
-            matches!(a.as_str(), "--conversation" | "-r" | "--resume" | "-c" | "--continue")
-                || a.starts_with("--conversation=")
-                || a.starts_with("--resume=")
-        })
+        zygo_workspace::selection::effective(self.agent(), args).0
     }
 
     fn resume_args(&self, id: &str) -> Vec<String> {

@@ -202,7 +202,7 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
             let yields = attached.is_none() && yields_to_subcommand(agent, token, args.get(next).map(String::as_str));
             let read = if bool_value {
                 ArgFlag { arity: Arity::Required, ..*flag }
-            } else if yields {
+            } else if yields || (agent.spec().id == "agy" && args.get(next).is_some_and(|value| value == "--")) {
                 ArgFlag { arity: Arity::None, ..*flag }
             } else {
                 *flag
@@ -252,7 +252,9 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
                 // (OC-12 review L1: and not a subcommand word, unless the letter is a root value flag)
                 let outcome = if !rest.is_empty() {
                     settle(flag, value, &[], &mut 0, base)
-                } else if yields_to_subcommand(agent, token, args.get(next).map(String::as_str)) {
+                } else if yields_to_subcommand(agent, token, args.get(next).map(String::as_str))
+                    || (agent.spec().id == "agy" && args.get(next).is_some_and(|value| value == "--"))
+                {
                     settle(&ArgFlag { arity: Arity::None, ..*flag }, value, args, &mut next, base)
                 } else {
                     settle(flag, value, args, &mut next, base)
