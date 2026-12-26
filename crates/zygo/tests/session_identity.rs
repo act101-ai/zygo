@@ -69,8 +69,12 @@ fn resume_before_first_text() {
     let mut ws = Workspace::new("workspace");
     ws.name = "repo".into();
     let identity = |kind, id: &str, name: &str| Identity {
-        kind, agent_session: id.into(), name: name.into(), name_derived: true,
-        key: "kaaaaaaaa".into(), last_used: 0,
+        kind,
+        agent_session: id.into(),
+        name: name.into(),
+        name_derived: true,
+        key: "kaaaaaaaa".into(),
+        last_used: 0,
     };
     ws.identities.push(identity(agy, "one", "repo-nougat"));
     ws.identities.push(identity(agy, "two", "repo-nougat"));
@@ -114,8 +118,7 @@ impl ResumeHome {
         std::fs::write(&paths.config_file, common::NO_MARKETPLACE).unwrap();
         std::fs::create_dir(root.join("bin")).unwrap();
         std::fs::create_dir(root.join("repo")).unwrap();
-        let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|dir| dir.join("git")).find(|path| path.is_file()).unwrap();
+        let git = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|dir| dir.join("git")).find(|path| path.is_file()).unwrap();
         symlink(git, root.join("bin/git")).unwrap();
         symlink("/usr/bin/env", root.join("bin/env")).unwrap();
         let state = paths.data_dir.join("state");
@@ -125,23 +128,29 @@ impl ResumeHome {
         Self { home, paths }
     }
 
-    fn root(&self) -> &std::path::Path { self.home.path() }
-    fn repo(&self) -> std::path::PathBuf { self.root().join("repo") }
+    fn root(&self) -> &std::path::Path {
+        self.home.path()
+    }
+    fn repo(&self) -> std::path::PathBuf {
+        self.root().join("repo")
+    }
     fn store(&self, id: &str) -> zygo_workspace::state::Store {
         zygo_workspace::state::Store::open(&self.paths, id)
     }
     fn seed(&self, id: &str, f: &mut dyn FnMut(&mut Workspace)) {
-        self.store(id).update(std::time::Duration::from_secs(5), &mut |w| {
-            w.name = "app".into();
-            w.tmux_session = "zygo-app".into();
-            w.common_dir = self.repo().join(".git");
-            w.main_root = self.repo();
-            w.loadout = "solo".into();
-            w.phase = zygo_workspace::state::Phase::Up;
-            w.tmux_socket = Some(self.root().join("tmux/s"));
-            f(w);
-            Ok(())
-        }).unwrap();
+        self.store(id)
+            .update(std::time::Duration::from_secs(5), &mut |w| {
+                w.name = "app".into();
+                w.tmux_session = "zygo-app".into();
+                w.common_dir = self.repo().join(".git");
+                w.main_root = self.repo();
+                w.loadout = "solo".into();
+                w.phase = zygo_workspace::state::Phase::Up;
+                w.tmux_socket = Some(self.root().join("tmux/s"));
+                f(w);
+                Ok(())
+            })
+            .unwrap();
     }
     fn zygo(&self, args: &[&str], extra: &[(&str, &std::ffi::OsStr)]) -> std::process::Command {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_zygo"));
@@ -155,15 +164,16 @@ impl ResumeHome {
         cmd
     }
     fn stub(&self, kind: Agent, name: &str) -> (std::path::PathBuf, Vec<(&'static str, std::ffi::OsString)>) {
-        let exe = option_env!("CARGO_BIN_EXE_zygo-stub-agent").map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                let exe = std::env::current_exe().unwrap();
-                common::stub_agent_in(exe.parent().unwrap().parent().unwrap()).unwrap()
-            });
+        let exe = option_env!("CARGO_BIN_EXE_zygo-stub-agent").map(std::path::PathBuf::from).unwrap_or_else(|| {
+            let exe = std::env::current_exe().unwrap();
+            common::stub_agent_in(exe.parent().unwrap().parent().unwrap()).unwrap()
+        });
         std::os::unix::fs::symlink(exe, self.root().join("bin/claude")).unwrap();
         let out = self.root().join("out").join(name);
-        let env = vec![("ZYGO_STUB_OUT", out.clone().into_os_string()),
-            ("ZYGO_STUB_VERSION", zygo_config::builtin::min_agent_version(kind).to_string().into())];
+        let env = vec![
+            ("ZYGO_STUB_OUT", out.clone().into_os_string()),
+            ("ZYGO_STUB_VERSION", zygo_config::builtin::min_agent_version(kind).to_string().into()),
+        ];
         (out, env)
     }
 }
@@ -213,13 +223,26 @@ fn saved_resume_launch(deadline: std::time::Instant) {
     let stderr_path = h.root().join("resume-stderr");
     let stderr = std::fs::File::create(&stderr_path).unwrap();
     let diagnostic = || std::fs::read_to_string(&stderr_path).unwrap_or_default();
-    let mut child = h.zygo(&["claude", "--no-tmux", "--resume", "Nougat"], &extra)
-        .current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::from(stderr)).spawn().unwrap();
+    let mut child = h
+        .zygo(&["claude", "--no-tmux", "--resume", "Nougat"], &extra)
+        .current_dir(&repo)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .unwrap();
     let start = Instant::now();
     loop {
-        if std::fs::read_to_string(ctl.join("done")).unwrap_or_default().contains("start ") { break; }
-        if let Some(status) = child.try_wait().unwrap() { panic!("controlled resume exited early: {status}: {}", diagnostic()); }
-        if Instant::now() >= deadline { let _ = child.kill(); let _ = child.wait(); panic!("controlled resume callback timed out: {}", diagnostic()); }
+        if std::fs::read_to_string(ctl.join("done")).unwrap_or_default().contains("start ") {
+            break;
+        }
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("controlled resume exited early: {status}: {}", diagnostic());
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("controlled resume callback timed out: {}", diagnostic());
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
     let env: serde_json::Value = serde_json::from_slice(&std::fs::read(out.join("env.json")).unwrap()).unwrap();
@@ -228,7 +251,9 @@ fn saved_resume_launch(deadline: std::time::Instant) {
     let view: serde_json::Value = serde_json::from_slice(&std::fs::read(session_dir.join("view.json")).unwrap()).unwrap();
     let ws = h.store(&ws_id).read().unwrap().unwrap();
     assert_eq!(view.pointer("/workspace/member/name").and_then(|v| v.as_str()), Some("repo-nougat"));
-    assert!(ws.members.values().any(|m| m.zygo_session.as_deref() == Some(session) && m.agent_session.as_deref() == Some(native) && m.name.as_deref() == Some("repo-nougat")));
+    assert!(ws.members.values().any(|m| m.zygo_session.as_deref() == Some(session)
+        && m.agent_session.as_deref() == Some(native)
+        && m.name.as_deref() == Some("repo-nougat")));
     std::fs::write(ctl.join("steps"), "exit 0\n").unwrap();
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -247,14 +272,16 @@ fn saved_resume_launch(deadline: std::time::Instant) {
     assert_eq!(selections.len(), 1, "{args:?}");
     assert_eq!(selections[0][1], native);
     let hooks = std::fs::read_to_string(out.join("hooks.jsonl")).unwrap();
-    let first = hooks.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .find(|r| r["event"] == "SessionStart").expect("first session callback");
+    let first = hooks
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|r| r["event"] == "SessionStart")
+        .expect("first session callback");
     assert_eq!(first["input"]["session_id"], native);
     let text = first["out"].as_str().unwrap();
     assert!(text.contains("You are agent Nougat in workspace repo"), "{text}");
     let ws = h.store(&ws_id).read().unwrap().unwrap();
     assert!(ws.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native && i.name == "repo-nougat"));
-
 }
 
 #[cfg(unix)]
@@ -302,8 +329,11 @@ fn delayed_resume_launch(client: &str, deadline: std::time::Instant) {
     };
     let status = if client == "agy" {
         format!("printf '%s' '{{\"session_id\":\"{native}\",\"conversation_id\":\"{native}\"}}' | '{}' hook statusline", env!("CARGO_BIN_EXE_zygo"))
-    } else { ":".to_string() };
-    let script = format!(r##"#!/bin/sh
+    } else {
+        ":".to_string()
+    };
+    let script = format!(
+        r##"#!/bin/sh
 set -e
 if [ "$1" = --version ]; then printf '%s\n' '{}'; exit 0; fi
 printf '%s\n' "$@" > "$IDENTITY_OUT/args"
@@ -315,17 +345,25 @@ printf '%s' "$ZYGO_SESSION_DIR" > "$IDENTITY_OUT/session-dir"
 /bin/cp "$ZYGO_SESSION_DIR/view.json" "$IDENTITY_OUT/after-view"
 {} > "$IDENTITY_OUT/after-status"
 /bin/cp "$IDENTITY_STATE" "$IDENTITY_OUT/state"
-"##, if client == "agy" { "1.6.2" } else { "2.4.3" }, status, callback, status);
+"##,
+        if client == "agy" { "1.6.2" } else { "2.4.3" },
+        status,
+        callback,
+        status
+    );
     let bin = h.root().join("bin").join(client);
     std::fs::write(&bin, script).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let state = h.store(&ws_id).dir().join("workspace.json");
     let stderr_path = out.join("stderr");
     let stderr = std::fs::File::create(&stderr_path).unwrap();
-    let mut child = h.zygo(&[client, "--no-tmux", "--continue"], &[
-        ("IDENTITY_OUT", out.as_os_str()),
-        ("IDENTITY_STATE", state.as_os_str()),
-    ]).current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::from(stderr)).spawn().unwrap();
+    let mut child = h
+        .zygo(&[client, "--no-tmux", "--continue"], &[("IDENTITY_OUT", out.as_os_str()), ("IDENTITY_STATE", state.as_os_str())])
+        .current_dir(&repo)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .unwrap();
     let diagnostic = || std::fs::read_to_string(&stderr_path).unwrap_or_default();
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -345,7 +383,9 @@ printf '%s' "$ZYGO_SESSION_DIR" > "$IDENTITY_OUT/session-dir"
     let before: serde_json::Value = serde_json::from_str(&read("before-view")).unwrap();
     assert!(before.pointer("/workspace/member/name").is_none_or(|name| name.is_null()), "{client}: {before}: {}", diagnostic());
     let before_status = read("before-status");
-    if client == "agy" { assert!(before_status.is_empty(), "{client}: pending status: {before_status}: {}", diagnostic()); }
+    if client == "agy" {
+        assert!(before_status.is_empty(), "{client}: pending status: {before_status}: {}", diagnostic());
+    }
     if client == "agy" {
         let status_view: serde_json::Value = serde_json::from_str(&read("status-view")).unwrap();
         assert!(status_view.pointer("/workspace/member/name").is_none_or(|v| v.is_null()), "{client}: {status_view}: {}", diagnostic());
@@ -357,13 +397,25 @@ printf '%s' "$ZYGO_SESSION_DIR" > "$IDENTITY_OUT/session-dir"
     // The name segment is supplied by zygo-mail; NO_MARKETPLACE has no such plugin.
     // Capture the status without assuming that the name segment exists.
     let after_status = read("after-status");
-    if client == "agy" { assert!(!after_status.trim().is_empty(), "{client}: empty status: {}", diagnostic()); }
+    if client == "agy" {
+        assert!(!after_status.trim().is_empty(), "{client}: empty status: {}", diagnostic());
+    }
     let session_dir = read("session-dir");
     let session = std::path::Path::new(&session_dir).file_name().unwrap().to_str().unwrap();
     assert_ne!(session, native);
     let saved: Workspace = serde_json::from_str(&read("state")).unwrap();
-    assert!(saved.members.values().any(|m| m.zygo_session.as_deref() == Some(session) && m.agent_session.as_deref() == Some(native) && m.name.as_deref() == Some("repo-nougat")), "{client}: {saved:?}: {}", diagnostic());
-    assert!(saved.identities.iter().any(|i| i.kind == kind && i.agent_session == native && i.name == "repo-nougat"), "{client}: {saved:?}: {}", diagnostic());
+    assert!(
+        saved.members.values().any(|m| m.zygo_session.as_deref() == Some(session)
+            && m.agent_session.as_deref() == Some(native)
+            && m.name.as_deref() == Some("repo-nougat")),
+        "{client}: {saved:?}: {}",
+        diagnostic()
+    );
+    assert!(
+        saved.identities.iter().any(|i| i.kind == kind && i.agent_session == native && i.name == "repo-nougat"),
+        "{client}: {saved:?}: {}",
+        diagnostic()
+    );
 }
 
 #[cfg(unix)]
