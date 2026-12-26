@@ -1040,8 +1040,7 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
     assert!(send.status.success(), "{}", String::from_utf8_lossy(&send.stderr));
     let dir = mail_dir(&paths, &target_id);
     assert_eq!(store::unread(&dir, target_key).unwrap(), 0);
-    assert_eq!(peer::intake(&target_store, bound).unwrap(), 1);
-    assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
+    // The actual receiver hook must take in the staged message before counting it.
     let mut hook = command(&target, &["hook", "workspace", "--event", "prompt"])
         .env("ZYGO_SESSION_DIR", &target_session.root)
         .stdin(Stdio::piped())
@@ -1055,6 +1054,8 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
         .unwrap();
     let notification = hook.wait_with_output().unwrap();
     assert!(notification.status.success());
+    assert_eq!(store::unread(&dir, target_key).unwrap(), 1);
+    assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
     assert!(
         String::from_utf8_lossy(&notification.stdout).contains("new messages; read them with mail_read"),
         "{}",
@@ -1156,11 +1157,16 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
 
     let config = std::fs::read_to_string(&paths.config_file).unwrap();
     std::fs::write(&paths.config_file, format!("[mail]\nmax_unread = 1\n{config}")).unwrap();
-    for subject in ["full one", "full two"] {
-        let output = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", subject);
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    }
+    let capped = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "full one");
+    assert!(capped.status.success(), "{}", String::from_utf8_lossy(&capped.stderr));
+    let overflow = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "staging overflow");
+    assert!(!overflow.status.success());
+    assert!(String::from_utf8_lossy(&overflow.stderr).contains("wait for delivery"));
+    assert_eq!(staged_count(), 1);
     assert_eq!(peer::intake(&target_store, bound).unwrap(), 1);
+    assert_eq!(staged_count(), 0);
+    let next = send_from(&source, &source_session, &source_id, source_key, "Nougat@ws:tools", "full two");
+    assert!(next.status.success(), "{}", String::from_utf8_lossy(&next.stderr));
     assert_eq!(staged_count(), 1);
     assert_eq!(peer::intake(&target_store, bound).unwrap(), 0);
     assert_eq!(staged_count(), 1);
