@@ -1,5 +1,6 @@
 //! Workspace mail: the message file and the maildir store (M§5). Owner: nodes ML-2, ML-4, ML-6.
 pub mod names;
+pub mod peer;
 mod retained;
 pub mod store;
 pub mod wake;
