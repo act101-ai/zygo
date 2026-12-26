@@ -59,6 +59,10 @@ For a new unnamed checkout, generate a name in the form `<adjective>-<slug>`, ch
 
 After a clean automatic tmux window closes, show the Zygo exit message, including the available resume command, once in the calling terminal. Match the result to that launch, not the shared tmux session. Passing the result back costs one handoff but prevents a different terminal from reporting it. A detach is not a clean exit. Keep errors and the shell visible in a failed pane per the [automatic tmux exit decision](../auto-tmux/decisions.md) D9. Preserve direct launch output and exit status.
 
+### Release the completed work
+
+Operator, 2026-12-26: “make a node to tag the PR for release and launch the release when work is completed”. Prepare the next feature version, 1.6.0, after all six behaviour changes. Identify the release in the pull request title. After review and successful checks, use the pull request's merged commit on `main` for the matching Git tag. Pushing the tag starts `.github/workflows/release.yml`. Verify the run and published release. Do not treat a pull request label or a version change as publication.
+
 ## Rejected alternatives
 
 Name-only mail storage exposes mail to a replacement agent. Treating `name@workspace` as local breaks machine sync. Creating a checkout before looking for one can separate the agent from unfinished work. Printing only inside a closing pane loses the exit line.
