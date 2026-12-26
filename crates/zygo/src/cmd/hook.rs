@@ -482,7 +482,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
             }
             bytes
         };
-        if (name == STATUSLINE || name == "guard") && zygo_workspace::selection::identity_pending(&sd) {
+        if name == STATUSLINE && zygo_workspace::selection::identity_pending(&sd) {
             return 0;
         }
         if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE, name == "guard") {
@@ -497,7 +497,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         }
         agy_stdin = Some(bytes);
     }
-    if name != "session-start" && session_dir_from_env().is_some_and(|sd| zygo_workspace::selection::identity_pending(&sd)) {
+    if name == STATUSLINE && session_dir_from_env().is_some_and(|sd| zygo_workspace::selection::identity_pending(&sd)) {
         return 0;
     }
     // The session folder of the plugin hooks, read only for a hook that can have them (not `token`, `statusline`).
@@ -551,7 +551,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         // hook's error line, so the plugin hooks do not run on it. The member hook ran its plugin hooks itself.
         match plugin_sd() {
             Some(sd)
-                if !zygo_workspace::selection::identity_pending(&sd)
+                if (name != "session-start" || !zygo_workspace::selection::identity_pending(&sd))
                     && ![WORKSPACE, WORK].contains(&hook.name)
                     && HookInput::parse(agent, &stdin).is_ok() =>
             {

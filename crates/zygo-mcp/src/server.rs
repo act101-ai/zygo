@@ -230,9 +230,6 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8], 
             }
         }
     }
-    if method == "tools/call" && session.is_some_and(zygo_workspace::selection::identity_pending) {
-        return (Some(error(id, -32602, "Session identity is not resolved")), None);
-    }
     let (reply, called) = dispatch(agent, tools, defs, id, method, &params);
     (Some(reply), called)
 }
