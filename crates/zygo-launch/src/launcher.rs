@@ -362,8 +362,8 @@ struct Session<'a> {
     def_top: Option<PathBuf>,
     def_cd: Option<PathBuf>,
     repo_def: RepoDefState,
-    /// The tokens of a member pre-assign that this launch added to `opts.args`; the restore record leaves them out.
-    preassigned: Option<std::ops::Range<usize>>,
+    /// The arguments for restore, before checkout creation arguments are added.
+    restore_args: Vec<String>,
 }
 
 impl Launcher {
@@ -1147,6 +1147,7 @@ impl Launcher {
                 }
             }
         }
+        let restore_args = args_without(&opts.args, preassigned.as_ref());
         if let Err(e) = select_checkout(adapter.agent(), &mut opts) {
             out.line(&format!("zygo: {e}"));
             if let Some(e) = &enlisted {
@@ -1200,7 +1201,7 @@ impl Launcher {
             def_top,
             def_cd,
             repo_def,
-            preassigned,
+            restore_args,
         };
         let code = s.run(adapter, marks);
         let open = marks.restore.take();
@@ -1464,7 +1465,7 @@ impl Session<'_> {
             profile: self.applied_profile().map(|p| p.name.clone()),
             folder: opts.cwd.clone(),
             branch: zygo_work::repo::branch(&opts.cwd, Instant::now() + BOUND),
-            args: args_without(&opts.args, self.preassigned.as_ref()),
+            args: self.restore_args.clone(),
             flags: launch_flags(opts),
             agent_pid: Some(agent_pid),
             name: opts.enlist_name.clone(),
