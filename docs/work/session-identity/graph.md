@@ -48,3 +48,4 @@
 | 2026-12-26 | N2 attempt 2: keep failed: acceptance exit 101 |
 | 2026-12-26 | N2 attempt 2: workspace validation refused zygo-app after renaming the fixture repo. Derive tmux_session from the final workspace name before saving it. |
 | 2026-12-26 | N2 attempt 3: keep failed: acceptance exit 101 |
+| 2026-12-26 | N2 attempt 3: all three controlled launches exited 2 before client startup. Separate wrapper options from native --resume and --continue with --. |
