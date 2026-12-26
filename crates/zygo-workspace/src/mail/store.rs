@@ -97,6 +97,14 @@ pub mod peer_delivery {
         }
         let sender_name = own.members.get(from_key).and_then(|m| m.valid_name()).ok_or_else(|| anyhow!("peer mail needs a named sender"))?;
         let member = &own.members[from_key];
+        // Member shells may lack a session directory. A launcher that supplies one
+        // must still own the sending mailbox when core consumes the handoff.
+        if let Some(dir) = std::env::var_os("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
+            let launch = Path::new(&dir).file_name().and_then(|v| v.to_str()).context("invalid sender session")?;
+            if !super::super::active(own, from_key, launch) {
+                bail!("inactive sender session");
+            }
+        }
         if !zygo_core::agent_name::matches(&own.name, sender_name, member.name_derived, &msg.from) || !super::super::addressable(own, from_key) {
             bail!("invalid sender");
         }
