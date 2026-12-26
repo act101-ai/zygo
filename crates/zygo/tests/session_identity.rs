@@ -787,8 +787,59 @@ fn automatic_tmux_launch() {
 #[cfg(unix)]
 #[test]
 fn paired_cli_and_agent_delivery() {
-    let h = common::workspace::Harness::no_tmux();
-    let output = h.zygo(&["mail", "--help"], &[]).output().unwrap();
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    use zygo_core::paths::Paths;
+    use zygo_workspace::mail::peer;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let source = root.join("zygo");
+    let target = root.join("tools");
+    for repo in [&source, &target] {
+        std::fs::create_dir(repo).unwrap();
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(repo).status().unwrap().success());
+    }
+    let cache_dir = root.join(".cache/zygo");
+    let data_dir = root.join(".local/share/zygo");
+    let paths = Paths {
+        config_file: root.join("config.toml"),
+        sessions_dir: cache_dir.join("sessions"),
+        marketplaces_dir: cache_dir.join("marketplaces"),
+        plugin_store: data_dir.join("plugins"),
+        approvals_file: data_dir.join("approvals.toml"),
+        usage_db: data_dir.join("usage.db"),
+        cache_dir,
+        data_dir,
+    };
+    let source_id = zygo_workspace::identity::workspace_id(&source.join(".git").canonicalize().unwrap());
+    let target_id = zygo_workspace::identity::workspace_id(&target.join(".git").canonicalize().unwrap());
+    let command = |repo: &std::path::Path, args: &[&str]| {
+        let mut cmd = Command::new(common::workspace::zygo_exe());
+        cmd.args(args).current_dir(repo).env_clear().env("HOME", &root).env("PATH", std::env::var_os("PATH").unwrap())
+            .env("ZYGO_CONFIG", &paths.config_file).env("ZYGO_NO_UPDATE_CHECK", "1").stdin(Stdio::null());
+        cmd
+    };
+    let terminal = |repo: &std::path::Path, args: &[&str], answer: &str| {
+        let script = r#"import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+os.write(fd, (os.environ['ANSWER'] + '\n').encode())
+while True:
+    try:
+        data = os.read(fd, 4096)
+        if not data: break
+        os.write(1, data)
+    except OSError:
+        break
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))"#;
+        Command::new("python3").args(["-I", "-c", script]).arg(common::workspace::zygo_exe()).args(args)
+            .current_dir(repo).env_clear().env("HOME", &root).env("PATH", std::env::var_os("PATH").unwrap())
+            .env("ZYGO_CONFIG", &paths.config_file).env("ZYGO_NO_UPDATE_CHECK", "1").env("ANSWER", answer).output().unwrap()
+    };
+    let output = command(&source, &["mail", "--help"]).output().unwrap();
     assert!(output.status.success());
     let help = String::from_utf8_lossy(&output.stdout);
     for example in [
@@ -800,14 +851,25 @@ fn paired_cli_and_agent_delivery() {
         assert!(help.contains(example), "missing {example}: {help}");
     }
     for verb in ["pair", "unpair"] {
-        let output = h.zygo(&["mail", verb, "../tools"], &[]).output().unwrap();
+        let output = command(&source, &["mail", verb, "../tools"]).output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{verb}: {}", String::from_utf8_lossy(&output.stderr));
-        let output = h
-            .zygo(&["mail", verb, "../tools"], &[("ZYGO_SESSION_DIR", h.root().as_os_str())])
-            .output()
-            .unwrap();
+        let output = command(&source, &["mail", verb, "../tools"]).env("ZYGO_SESSION_DIR", root.join("session")).output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{verb}: {}", String::from_utf8_lossy(&output.stderr));
     }
+    let bound = Duration::from_secs(1);
+    let granted = |from: &str, to: &str| peer::granted(&paths, from, to, bound).unwrap();
+    let output = terminal(&source, &["mail", "pair", "../tools"], "no");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(!granted(&source_id, &target_id));
+    let output = terminal(&source, &["mail", "pair", "../tools"], "yes");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(granted(&source_id, &target_id));
+    assert!(!granted(&target_id, &source_id));
+    let output = command(&source, &["mail", "pairs"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = terminal(&source, &["mail", "unpair", "../tools"], "yes");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(!granted(&source_id, &target_id));
 }
 
 #[cfg(unix)]
