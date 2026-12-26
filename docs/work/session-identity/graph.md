@@ -25,7 +25,7 @@
 |----|------|---------|-------|------------|------|
 | N1 | Agents see their name and receive mail under either spelling | — | DONE | judgment | e0731efcd; acceptance pass |
 | N2 | All three clients resume the selected identity before first display | N1 | DONE | judgment | 1b8dbb060; acceptance pass |
-| N3 | Only the original conversation recovers unread mail | N2 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N3; attempts=0 |
+| N3 | Only the original conversation recovers unread mail | N2 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N3; attempts=1 |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | TODO | judgment | size=20 |
 | N5 | Launch and resume in the selected Git checkout | N4 | TODO | judgment | size=13 |
 | N6 | Only the matching terminal reports a clean window exit | N5 | TODO | judgment | size=8 |
@@ -50,3 +50,4 @@
 | 2026-12-26 | N2 attempt 3: keep failed: acceptance exit 101 |
 | 2026-12-26 | N2 attempt 3: all three controlled launches exited 2 before client startup. Separate wrapper options from native --resume and --continue with --. |
 | 2026-12-26 | N3 attempt 1: premise failed. Delayed identity confirmation belongs to selection::bind_identity outside the file list. Add selection.rs to restore only after commitment. |
+| 2026-12-26 | N3 attempt 1: keep failed: acceptance exit 101 |
