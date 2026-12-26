@@ -106,16 +106,15 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
     let kind = adapter.agent();
     let mut saved_launch = m.launch.clone();
     // Hand starts already resolved their arguments; an agent session supplied by ws run is already a native ID.
-    if m.hand.is_none() && opts.agent_session.is_none()
+    if m.hand.is_none()
+        && opts.agent_session.is_none()
         && let Ok(Some(ws)) = m.store.read()
     {
         let original = opts.args.clone();
-        let confirmed = zygo_workspace::selection::effective(kind, &opts.args).1.is_some_and(|id| {
-            ws.identities.iter().any(|identity| identity.kind == kind && identity.agent_session == id)
-        });
-        if !confirmed
-            && let Err(line) = super::client::resolve_selection(&ws, kind, &mut opts.args)
-        {
+        let confirmed = zygo_workspace::selection::effective(kind, &opts.args)
+            .1
+            .is_some_and(|id| ws.identities.iter().any(|identity| identity.kind == kind && identity.agent_session == id));
+        if !confirmed && let Err(line) = super::client::resolve_selection(&ws, kind, &mut opts.args) {
             print_err(&format!("{line}\n"));
             return (LaunchOutcome { code: 2, signal: None, spawned: false, received: false, ran: None }, Exit::NotStarted);
         }
@@ -135,11 +134,14 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
         }
     };
     let explicit = m.hand.as_ref().and_then(|h| h.name.clone());
-    let name = explicit.clone().or_else(|| {
-        selected.as_deref().and_then(|id| {
-            m.store.read().ok().flatten().and_then(|ws| zygo_workspace::selection::saved(&ws, kind, id).ok().flatten()).map(|i| i.name)
+    let name = explicit
+        .clone()
+        .or_else(|| {
+            selected.as_deref().and_then(|id| {
+                m.store.read().ok().flatten().and_then(|ws| zygo_workspace::selection::saved(&ws, kind, id).ok().flatten()).map(|i| i.name)
+            })
         })
-    }).or_else(|| m.name.clone());
+        .or_else(|| m.name.clone());
     opts.member = Some(Member { ws_id: m.ws_id.clone(), pane: m.pane.clone(), name, ..Default::default() });
     opts.enlist_name = m.hand.as_ref().and_then(|h| h.name.clone());
     // R§7.4 "The repository of a member launch" (FX-39 R1): every definition step of a member launch runs at the main

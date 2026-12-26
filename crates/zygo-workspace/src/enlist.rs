@@ -163,7 +163,11 @@ pub fn next_name(ws: &mut Workspace, names: &[String]) -> Option<String> {
 /// a new identity.
 pub fn resume_of(kind: Agent, args: &[String]) -> Option<String> {
     let (resume, session, fork) = crate::selection::effective(kind, args);
-    if resume && !fork { session } else { None }
+    if resume && !fork {
+        session
+    } else {
+        None
+    }
 }
 
 /// What a resume of a listed agent session gets back.

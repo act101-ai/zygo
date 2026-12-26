@@ -59,11 +59,7 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
 
 /// Translate the effective saved name to its native identifier in the selected workspace.
 /// Unknown identifiers and selectors without an identifier stay as typed.
-pub(crate) fn resolve_selection(
-    ws: &zygo_workspace::state::Workspace,
-    kind: Agent,
-    args: &mut Vec<String>,
-) -> Result<(), String> {
+pub(crate) fn resolve_selection(ws: &zygo_workspace::state::Workspace, kind: Agent, args: &mut Vec<String>) -> Result<(), String> {
     let (_, Some(query), _) = zygo_workspace::selection::effective(kind, args) else { return Ok(()) };
     let Some(occurrence) = zygo_workspace::args::occurrences(kind, args)
         .into_iter()
@@ -94,7 +90,11 @@ pub(crate) fn resolve_selection(
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            return Err(format!("zygo {}: selection `{}` is ambiguous; retry with a session identifier:\n{retries}", kind.spec().verb, zygo_core::esc(&query)));
+            return Err(format!(
+                "zygo {}: selection `{}` is ambiguous; retry with a session identifier:\n{retries}",
+                kind.spec().verb,
+                zygo_core::esc(&query)
+            ));
         }
     }
     Ok(())
