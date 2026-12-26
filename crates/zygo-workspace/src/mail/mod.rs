@@ -1,5 +1,6 @@
 //! Workspace mail: the message file and the maildir store (M§5). Owner: nodes ML-2, ML-4, ML-6.
 pub mod names;
+mod retained;
 pub mod store;
 pub mod wake;
 
@@ -16,7 +17,37 @@ use zygo_core::file_lock::FileLock;
 use zygo_core::paths::Paths;
 
 use crate::identity::valid_pane_key;
-use crate::state::{lock_file_as, lock_is_at, Store, Workspace};
+use crate::state::{lock_file_as, lock_is_at, MemberState, Store, Workspace};
+use zygo_core::Agent;
+
+pub use retained::{restore, retire, retire_locked};
+
+fn retired(member: &crate::state::MemberRecord) -> bool {
+    let owner = member.pending.as_ref().map(|p| p.zygo_session.as_str()).or(member.zygo_session.as_deref());
+    member.extra.get("mail_retired").and_then(serde_json::Value::as_str).is_some_and(|retired| Some(retired) == owner)
+}
+
+/// Whether this exact launcher owns an active mailbox.
+pub fn active(ws: &Workspace, key: &str, zygo_session: &str) -> bool {
+    ws.members.get(key).is_some_and(|member| {
+        let owner = member.pending.as_ref().map(|p| p.zygo_session.as_str()).or(member.zygo_session.as_deref());
+        owner == Some(zygo_session) && member.state != MemberState::Ended && !retired(member)
+    })
+}
+
+/// The committed native recipient, never a pending launch argument.
+pub fn recipient(ws: &Workspace, key: &str) -> Option<(Agent, String)> {
+    let member = ws.members.get(key)?;
+    if retired(member) || member.state == MemberState::Ended {
+        return None;
+    }
+    let session = member.agent_session.as_ref().filter(|s| !s.is_empty())?;
+    Some((member.launch.kind, session.clone()))
+}
+
+fn addressable(ws: &Workspace, key: &str) -> bool {
+    ws.members.get(key).is_some_and(|m| m.state != MemberState::Ended && !retired(m))
+}
 
 /// The largest subject in bytes (M§5).
 pub const SUBJECT_MAX: usize = 200;
@@ -256,7 +287,7 @@ impl Delivery {
     /// [`store::deliver`] to `key` when `key` has a member record in the read under the lock; else `NoRecord`, and
     /// nothing is made.
     pub fn deliver(&self, key: &str, label: &str, msg: &Message, max_unread: u32) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !addressable(&self.ws, key) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::deliver(&self.mail_dir, key, label, msg, max_unread)
@@ -266,7 +297,7 @@ impl Delivery {
     /// has a member record in the read under the lock; else `NoRecord`, nothing is made, and the staged file stays for
     /// the caller.
     pub fn deliver_staged(&self, key: &str, id: &str, staged: &Path, max_unread: u32) -> Result<bool, MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !addressable(&self.ws, key) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::deliver_staged(&self.mail_dir, key, id, staged, max_unread)
@@ -276,7 +307,7 @@ impl Delivery {
     /// lock; else `NoRecord`, and nothing is made. The mail sync makes it before it stages a file for `key` (mail sync
     /// design S§8.5 step 1), so a staged file is kept while its maildir exists (S§8.5 step 5).
     pub fn make_maildir(&self, key: &str) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !addressable(&self.ws, key) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::make_maildir(&self.mail_dir, key)
