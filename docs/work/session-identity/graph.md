@@ -26,7 +26,7 @@
 | N1 | Agents see their name and receive mail under either spelling | — | DONE | judgment | e0731efcd; acceptance pass |
 | N2 | All three clients resume the selected identity before first display | N1 | DONE | judgment | 1b8dbb060; acceptance pass |
 | N3 | Only the original conversation recovers unread mail | N2 | DONE | judgment | 6790cce0a; acceptance pass |
-| N4 | A permitted peer receives mail from the command and agent tool | N3 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N4; attempts=3 |
+| N4 | A permitted peer receives mail from the command and agent tool | N3 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N4; attempts=4 |
 | N5 | Launch and resume in the selected Git checkout | N4 | TODO | judgment | size=13 |
 | N6 | Only the matching terminal reports a clean window exit | N5 | TODO | judgment | size=8 |
 | N7 | Prepare the release, mark the pull request and launch publication after merge | N6 | TODO | mechanical | size=3; risk: version already taken |
@@ -61,3 +61,4 @@
 | 2026-12-26 | N4 attempt 2: plugin rejected the help example in 0.70s. Both peer parsers checked stored lowercase syntax on queries. Check address shape separately and preserve case for generated aliases in the usual resolver. |
 | 2026-12-26 | N4 attempt 3: keep failed: acceptance exit 101 |
 | 2026-12-26 | N4 attempt 3: host rejected an absolute program path at the first CLI send (0.75s). Request the declared zygo verb; the host pins the running binary. Rights and timeout unchanged. |
+| 2026-12-26 | N4 attempt 4: keep failed: acceptance exit 101 |
