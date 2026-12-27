@@ -562,12 +562,12 @@ fn join_at_inner(
                 reason = Some(format!("agent session {own} belongs to pane {other}"));
                 bail!("W-C9");
             }
-            // The key of the stale record whose name this session takes, or none for a new key.
+            // Only a confirmed resume can recover an earlier key; a reused name gets a fresh key.
             let mut back: Option<Resumed> = None;
             let (taken_key, member_name) = match name {
                 Some(n) => match holder(&store, ws, n, mail_held) {
                     None => (None, Some(n.to_string())),
-                    Some((k, true)) => (Some(k), Some(n.to_string())),
+                    Some((_k, true)) => (None, Some(n.to_string())),
                     Some((k, false)) => {
                         let line = if ws.members.get(&k).is_some_and(|m| m.direct) {
                             format!("zygo: name {n} belongs to a running session ({k}); nothing started")
@@ -596,7 +596,11 @@ fn join_at_inner(
             };
             let key = taken_key.unwrap_or_else(|| loop {
                 let k = new_pane_key();
-                if !ws.members.contains_key(&k) && !ws.saved_panes().any(|p| p.key == k) && !ws.fresh_members.contains(&k) {
+                if !ws.members.contains_key(&k)
+                    && !before.as_ref().is_some_and(|old| old.members.contains_key(&k))
+                    && !ws.saved_panes().any(|p| p.key == k)
+                    && !ws.fresh_members.contains(&k)
+                {
                     break k;
                 }
             });
@@ -901,7 +905,7 @@ mod tests {
             (m.state, m.direct, m.name_derived, m.name.as_deref()),
             (MemberState::Running, true, true, Some(name_candidates("app", &e.ws_id)[0].as_str()))
         );
-        assert_eq!((m.zygo_session.as_deref(), m.agent_session.as_deref()), (Some(SID), None));
+        assert_eq!((m.zygo_session.as_deref(), m.agent_session.as_deref()), (Some(SID), Some(OWN)));
         let pd = m.pending.clone().unwrap();
         assert_eq!((pd.zygo_session.as_str(), pd.agent_session.as_deref(), pd.own_session), (SID, Some(OWN), true));
         assert_ne!(pd.started_at, 0);
@@ -933,7 +937,7 @@ mod tests {
         assert_eq!(fs::read(store.dir().join("workspace.json")).unwrap(), before);
         // Another id, or a value after `--`, is no conflict.
         assert!(join(&p, &f, &start(&["--", "--resume", OWN])).is_ok());
-        assert!(join(&p, &f, &start(&["--resume", "x-9"])).is_ok());
+        assert!(join(&p, &f, &start(&["--resume", "22222222-2222-4222-8222-222222222222"])).is_ok());
     }
 
     #[test] // W-C9 (E§5.4): an ended record and a stale record hold no id
@@ -977,11 +981,10 @@ mod tests {
         stale.name_derived = true;
         let store = seed(&p, &f, &[("kaaaaaaaa", stale.clone())]);
         unread_mail(&p, &workspace_id(&f.common_dir), "kaaaaaaaa");
-        let e = join(&p, &f, &start(&["--resume", "c-1"])).unwrap();
-        assert_eq!((e.key.as_str(), e.previous.clone()), ("kaaaaaaaa", Some(stale.clone())));
-        assert_ne!(store.read().unwrap().unwrap().members["kaaaaaaaa"], stale);
+        let e = join(&p, &f, &start(&[])).unwrap();
+        assert_eq!(e.previous, None);
         undo(&p, &e).unwrap();
-        assert_eq!(store.read().unwrap().unwrap().members["kaaaaaaaa"], stale);
+        assert!(!store.read().unwrap().unwrap().members.contains_key(&e.key));
     }
 
     #[test] // E§5.5: a new record goes; a record that another write changed since stays
@@ -1027,11 +1030,7 @@ mod tests {
             })
             .unwrap();
         leave(&p, &e, SID).unwrap();
-        let m = store.read().unwrap().unwrap().members[&e.key].clone();
-        assert_eq!((m.state, m.pending.clone(), m.zygo_session.as_deref()), (MemberState::Ended, None, Some(SID)));
-        assert!(m.first_started_at.is_some_and(|s| s != 0));
-        // The own session argument is not committed: only a hook commits it.
-        assert_eq!(m.agent_session, None);
+        assert!(!store.read().unwrap().unwrap().members.contains_key(&e.key));
         // A leave of another session changes nothing.
         let before = fs::read(store.dir().join("workspace.json")).unwrap();
         leave(&p, &e, OTHER).unwrap();

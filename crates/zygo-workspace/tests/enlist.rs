@@ -467,26 +467,26 @@ fn takes_a_stale_record(name: &str) {
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
     let (expect, name) = (name, Some(name));
-    let a = try_join(&p, &root, SID, name).unwrap(); // no session folder: the launcher is not live
+    let live = live_session(&p, SID);
+    let a = try_join(&p, &root, SID, name).unwrap();
     let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "11111111-1111-4111-8111-111111111111");
     send(&p, &store, None, expect, "kept");
-    store
-        .update(S5, &mut |ws| {
-            ws.members.get_mut(&a.key).unwrap().agent_session = Some("old".into());
-            Ok(())
-        })
-        .unwrap();
+    drop(live);
     let _live = live_session(&p, SID2);
     let b = try_join(&p, &root, SID2, name).unwrap();
-    assert_eq!((b.key.as_str(), b.name.as_deref()), (a.key.as_str(), Some(expect)));
+    assert_ne!(b.key, a.key);
+    assert_eq!(b.name.as_deref(), Some(expect));
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.len(), 1);
     let m = &ws.members[&b.key];
     // The record is new: no field of the old session stays.
     assert_eq!((m.state, m.zygo_session.as_deref(), m.agent_session.as_deref()), (MemberState::Running, Some(SID2), None));
     assert_eq!((m.direct, m.name_derived, m.name.as_deref()), (true, false, Some(expect)));
-    // The mailbox goes with the key.
-    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 1);
+    // The new owner cannot read the retired mail. The original session can restore it.
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 0);
+    let resumed = join_with(&p, &root, SID3, agent(), &["--resume", "11111111-1111-4111-8111-111111111111"], None);
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &resumed.key).unwrap(), 1);
 }
 
 #[test] // E§5.3: `--name` with a name that a stale record has is not held
@@ -601,32 +601,36 @@ fn enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
-    let a = join(&p, &root, SID); // no session folder: the launcher is not live
+    let live = live_session(&p, SID);
+    let a = join(&p, &root, SID);
     let store = Store::open(&p, &a.ws_id);
     let names = app_names(&root);
     send(&p, &store, None, &names[0], "kept");
+    drop(live);
     let before = store.read().unwrap().unwrap().members[&a.key].clone();
     let lock = fs::OpenOptions::new().read(true).write(true).open(store.dir().join("mail/lock")).unwrap();
     fs4::FileExt::try_lock(&lock).unwrap();
     let (_l2, _l3) = (live_session(&p, SID2), live_session(&p, SID3));
     let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
     // The bound of `mail/lock` is zero, so the join does not wait for the held lock.
-    let b = enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO).unwrap();
-    assert_ne!(b.key, a.key);
-    assert_eq!(b.name.as_ref(), Some(&names[1]));
+    assert!(matches!(
+        enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO),
+        Err(JoinError::Failed(_))
+    ));
     let ws = store.read().unwrap().unwrap();
-    assert_eq!(ws.members.len(), 2);
+    assert_eq!(ws.members.len(), 1);
     // No sweep: the stale record is as it was.
     assert_eq!(ws.members[&a.key], before);
     // `--name` with the name of the stale record is refused, as today.
     assert!(matches!(
         enlist::join_within(&p, &co.top, &co.common_dir, SID3, agent(), Some(&names[0]), S5, KEEP, Duration::ZERO),
-        Err(JoinError::NameHeld(_))
+        Err(JoinError::Failed(_))
     ));
     drop(lock);
-    // With `mail/lock` free, `--name` takes the key and the name of the stale record.
+    // With the lock free, the name can be used with a fresh key.
     let c = try_join(&p, &root, SID3, Some(&names[0])).unwrap();
-    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some(names[0].as_str())));
+    assert_ne!(c.key, a.key);
+    assert_eq!(c.name.as_deref(), Some(names[0].as_str()));
 }
 
 const WS: &str = "0123456789abcdef";
