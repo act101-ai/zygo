@@ -49,7 +49,11 @@ pub mod peer_delivery {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
-        let file = options.open(path)?;
+        let file = match options.open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
         let meta = file.metadata()?;
         if !meta.is_file() || meta.len() > FILE_MAX {
             return Ok(None);
@@ -132,23 +136,36 @@ pub mod peer_delivery {
         let tmp = root.join("tmp");
         make_dir(&dir)?;
         make_dir(&tmp)?;
+        let binding = dir.join(format!("{id}.owner"));
+        let bytes = serde_json::to_vec(&(key.clone(), owner))?;
+        let staged_path = dir.join(file_name(id));
+        if staged_path.exists() {
+            let existing: Option<Message> = read_item(&staged_path)?;
+            let existing_binding: Option<(String, (zygo_core::Agent, String))> = read_item(&binding)?;
+            if existing.as_ref().is_some_and(|m| serde_json::to_vec(m).ok() == serde_json::to_vec(&msg).ok())
+                && existing_binding.as_ref().is_some_and(|b| serde_json::to_vec(b).ok().as_deref() == Some(bytes.as_slice()))
+            {
+                sync_dir(&dir)?;
+                return Ok((target_id, key, msg.to));
+            }
+            bail!("message identifier already staged");
+        }
         let max = max_unread(&target, ws);
         if ids(&dir)?.len() >= max as usize {
             bail!("ws:{target_ws} has {max} messages of this workspace that wait for delivery");
         }
-        let binding = dir.join(format!("{id}.owner"));
-        let bytes = serde_json::to_vec(&(key.clone(), owner))?;
         write_synced(&binding, &bytes)?;
         let partial = tmp.join(file_name(id));
+        let mut linked = false;
         let result = (|| -> anyhow::Result<()> {
             write_synced(&partial, &serde_json::to_vec(&msg)?)?;
-            fs::hard_link(&partial, dir.join(file_name(id)))?;
-            // Once linked, retain the binding even if the directory sync fails.
-            let _ = sync_dir(&dir);
+            fs::hard_link(&partial, &staged_path)?;
+            linked = true;
+            sync_dir(&dir).context("staged message durability uncertain")?;
             Ok(())
         })();
         let _ = fs::remove_file(&partial);
-        if result.is_err() {
+        if result.is_err() && !linked {
             let _ = fs::remove_file(&binding);
         }
         result?;
@@ -193,10 +210,22 @@ pub mod peer_delivery {
         }
         let max = max_unread(store, own);
         let mut delivered = 0;
+        let mut prepared = std::collections::HashMap::new();
         for (id, source) in staged {
+            remaining(deadline)?;
             let path = root.join(&source).join(file_name(&id));
             let binding = root.join(&source).join(format!("{id}.owner"));
-            if !peer::granted(store.paths(), &source, &own.id, remaining(deadline)?)? {
+            if !prepared.contains_key(&source) {
+                let name = if peer::granted(store.paths(), &source, &own.id, remaining(deadline)?)? {
+                    let sender = Store::open(store.paths(), &source).read()?.ok_or_else(|| anyhow!("sender workspace missing"))?;
+                    Some(sender.name)
+                } else {
+                    None
+                };
+                prepared.insert(source.clone(), name);
+            }
+            let sender_name = &prepared[&source];
+            if sender_name.is_none() {
                 match fs::remove_file(&path) {
                     Ok(()) => sync_dir(path.parent().expect("staged path has a parent"))?,
                     Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -207,16 +236,17 @@ pub mod peer_delivery {
                 store.log_error(&format!("peer mail dropped: no grant: {id} from {source}"));
                 continue;
             }
-            let sender_store = Store::open(store.paths(), &source);
-            let sender_ws = sender_store.read()?.ok_or_else(|| anyhow!("sender workspace missing"))?;
             let msg: Option<Message> = read_item(&path)?;
             let owner: Option<(String, (zygo_core::Agent, String))> = read_item(&binding)?;
-            let checked = msg.as_ref().zip(owner.as_ref()).is_some_and(|(m, (key, owner))| {
+            let matched: Vec<_> = owner
+                .as_ref()
+                .map(|(_, owner)| own.members.keys().filter(|key| recipient(own, key).as_ref() == Some(owner)).cloned().collect())
+                .unwrap_or_default();
+            let checked = msg.as_ref().is_some_and(|m| {
                 valid_message(m, &id)
-                    && address(&m.from).is_ok_and(|(_, ws)| ws == sender_ws.name)
-                    && address(&m.to)
-                        .is_ok_and(|(name, ws)| ws == own.name && names::resolve(own, name, None).is_ok_and(|v| v.len() == 1 && v[0].key == *key))
-                    && recipient(own, key).as_ref() == Some(owner)
+                    && address(&m.from).is_ok_and(|(_, ws)| Some(ws) == sender_name.as_deref())
+                    && address(&m.to).is_ok_and(|(_, ws)| ws == own.name)
+                    && matched.len() == 1
             });
             if !checked {
                 match fs::remove_file(&path) {
@@ -229,8 +259,8 @@ pub mod peer_delivery {
                 store.log_error(&format!("peer mail dropped: invalid recipient or message: {id} from {source}"));
                 continue;
             }
-            let (key, _) = owner.context("recipient binding missing")?;
-            match delivery.deliver_staged(&key, &id, &path, max) {
+            let key = &matched[0];
+            match delivery.deliver_staged(key, &id, &path, max) {
                 Ok(new) => {
                     if new {
                         delivered += 1;
