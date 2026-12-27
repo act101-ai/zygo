@@ -587,11 +587,15 @@ pub fn join_at(
             rec.agent_session = start.events_off.then(|| back.as_ref().and_then(|_| resume.clone())).flatten();
             rec.name = member_name.clone();
             rec.direct = true;
-            if start.events_off && let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
+            if start.events_off
+                && let Some(own) = back.as_ref().and_then(|_| resume.as_deref())
+            {
                 take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
-            if start.events_off && let Some(selected) = resume.as_deref() {
+            if start.events_off
+                && let Some(selected) = resume.as_deref()
+            {
                 if crate::selection::commit(ws, &key, session, selected, name, false).is_none() {
                     held_line = Some("zygo: the selected session identity is already in use; nothing started".to_string());
                     bail!("the selected session identity is already in use");

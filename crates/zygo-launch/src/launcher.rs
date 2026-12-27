@@ -1197,7 +1197,9 @@ impl Launcher {
                 }
                 return signals::or_stopped(1);
             }
-            if selected.is_none() && let Some(member) = &mut opts.member {
+            if selected.is_none()
+                && let Some(member) = &mut opts.member
+            {
                 member.name = None;
             }
         }
