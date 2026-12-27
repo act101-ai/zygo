@@ -22,6 +22,8 @@ use zygo_workspace::up::{find_checkout, GIT_BOUND};
 use super::verbs::VerbCtx;
 use super::{cwd_error, op5, user_config, UsageError};
 
+pub(super) const VERB: &str = "mail";
+
 /// The line when neither `ZYGO_WORKSPACE` nor the checkout of the current folder names a workspace: the text of
 /// `zygo workspace`, with the `zygo: ` prefix of every mail CLI error line (FX-28 step 10; the slash form gives the
 /// same line, N42).
@@ -90,7 +92,7 @@ impl MailPlugin {
             let opts = opts.clone();
             let Some(plugins) = super::plugin_verbs::open_with(paths, sd, &|| super::plugin_verbs::local_merged(paths), opts) else { continue };
             let (session, _scratch) = plugins.into_parts();
-            let Some(verb) = session.first_party_contribution(Point::Verb, "zygo-mail", "mail") else { continue };
+            let Some(verb) = session.first_party_contribution(Point::Verb, "zygo-mail", VERB) else { continue };
             return Some(MailPlugin { session, verb, _scratch });
         }
         None

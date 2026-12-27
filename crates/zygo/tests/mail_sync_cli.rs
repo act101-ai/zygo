@@ -438,6 +438,7 @@ fn help_shows_the_options_and_hides_the_child_form() {
     assert!(!help.contains("--ws-id") && !help.contains("--background"), "{help}");
     let mail = out(&a.zygo(&["mail", "--help"], &[]).output().unwrap());
     assert!(mail.lines().any(|l| l.trim_start().starts_with("sync ")), "{mail}");
+    assert!(mail.contains("Paired workspace mail") && mail.contains("zygo mail pair ../tools"), "{mail}");
 }
 
 #[test] // S§6.6 (as rewritten): the note at the first zygo mail sync of a workspace only; a child does not use it up

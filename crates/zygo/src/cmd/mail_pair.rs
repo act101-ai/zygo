@@ -16,8 +16,8 @@ const HELP: &str = "Paired workspace mail\n\nIn your own terminal, grant a works
 pub fn dispatch(args: &[String]) -> Option<i32> {
     let verb = args.first()?.as_str();
     if matches!(verb, "--help" | "-h") {
-        print!("{HELP}");
-        return Some(0);
+        print!("{HELP}\n");
+        return None;
     }
     if !matches!(verb, "pair" | "unpair" | "pairs" | "peer-send" | "peer-intake" | "peer-list") {
         return None;

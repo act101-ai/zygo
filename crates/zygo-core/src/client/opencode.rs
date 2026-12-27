@@ -84,7 +84,6 @@ pub const ARG_FLAGS: &[ArgFlag] = &[
     // Session (V§6.3.1)
     flag(&["-c", "--continue"], Arity::None, ArgClass::Session),
     flag(&["-s", "--session"], Arity::Required, ArgClass::Session),
-    flag(&["--resume"], Arity::Required, ArgClass::Session),
     flag(&["--fork"], Arity::None, ArgClass::Session),
     // Keep (V§6.3.1)
     flag(&["-m", "--model"], Arity::Required, ArgClass::Keep),

@@ -833,7 +833,7 @@ pub fn run() -> i32 {
     set_slash_dispatch(slash);
     let mut args = std::env::args_os();
     let _ = args.next();
-    if args.next().is_some_and(|s| s == "mail") {
+    if args.next().is_some_and(|s| s == mail::VERB) {
         let args: Option<Vec<String>> = args.map(|s| s.into_string().ok()).collect();
         if let Some(args) = args {
             if let Some(code) = mail_pair::dispatch(&args) {
