@@ -190,8 +190,9 @@ fn pairs(paths: &Paths, args: &[String]) -> anyhow::Result<String> {
         .filter(|g| id.as_ref().is_none_or(|id| &g.from == id || &g.to == id))
         .map(|g| {
             let name = |id: &str| Store::open(paths, id).read().ok().flatten().map(|w| w.name).unwrap_or_else(|| "-".into());
+            let verified = peer::granted(paths, &g.from, &g.to, BOUND).unwrap_or(false);
             format!(
-                "{} ({}) {}{} -> {} ({}) {}{}",
+                "{} ({}) {}{} -> {} ({}) {}{}{}",
                 esc(&name(&g.from)),
                 esc(&g.from),
                 esc(&g.from_root.display().to_string()),
@@ -199,7 +200,8 @@ fn pairs(paths: &Paths, args: &[String]) -> anyhow::Result<String> {
                 esc(&name(&g.to)),
                 esc(&g.to),
                 esc(&g.to_root.display().to_string()),
-                if g.to_root.exists() { "" } else { " [missing]" }
+                if g.to_root.exists() { "" } else { " [missing]" },
+                if verified { "" } else { " [unverified]" }
             )
         })
         .collect();

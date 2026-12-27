@@ -1,6 +1,5 @@
 //! Selection and persistence of registered linked checkouts.
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use zygo_core::Agent;
@@ -21,7 +20,7 @@ pub fn generated(agent_name: &str) -> String {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("git")
+    let output = zygo_config::repo_file::git_command()
         .arg("-C")
         .arg(root)
         .args(args)
@@ -131,7 +130,7 @@ pub fn prepare(main: &Path, name: &str, native: bool) -> Result<Option<PathBuf>>
         bail!("checkout root {} leaves the main checkout", parent.display());
     }
     let path = &candidates[0];
-    let output = Command::new("git")
+    let output = zygo_config::repo_file::git_command()
         .arg("-C")
         .arg(&root)
         .args(["worktree", "add", "-b", name, "--"])
