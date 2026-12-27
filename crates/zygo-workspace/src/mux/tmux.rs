@@ -249,6 +249,12 @@ impl Tmux {
         self.socket.as_deref()
     }
 
+    /// Check the server-wide window id, not a session index that another window can reuse.
+    pub fn window_exists(&self, id: &str) -> Result<bool, MuxError> {
+        let windows = self.call(&["list-windows", "-a", "-F", "#{window_id}"])?;
+        Ok(windows.lines().any(|window| window == id))
+    }
+
     /// The pid of the server (round 2 item 7): the first line of `list-sessions -F '#{pid}'` (one line per session,
     /// each the server pid, on tmux 3.2a and 3.7c), so no one target session decides it (empty when there is no
     /// line). `Err` holds the tmux error: the server cannot be reached (round 3, M2). `up` (WS§6.3 items 7 and 8) and

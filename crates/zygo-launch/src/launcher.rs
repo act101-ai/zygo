@@ -48,6 +48,36 @@ use crate::{session_dir, signals};
 /// probe (spec §7 note 2026-11-19: as act-lite, §10.5).
 const BOUND: Duration = Duration::from_secs(2);
 
+thread_local! {
+    static EXIT_LINES: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Capture the formatted summary for one wrapped launch instead of printing it.
+pub fn capture_exit_lines<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            EXIT_LINES.with(|lines| *lines.borrow_mut() = None);
+        }
+    }
+    EXIT_LINES.with(|lines| *lines.borrow_mut() = Some(Vec::new()));
+    let _reset = Reset;
+    let result = run();
+    let lines = EXIT_LINES.with(|lines| lines.borrow_mut().take().unwrap_or_default());
+    (result, lines)
+}
+
+fn capture_exit_line(line: &str) -> bool {
+    EXIT_LINES.with(|lines| {
+        if let Some(lines) = lines.borrow_mut().as_mut() {
+            lines.push(line.to_owned());
+            true
+        } else {
+            false
+        }
+    })
+}
+
 pub struct Launcher;
 
 /// How a launch ended (workspaces design AU34, AU60, AU73).
@@ -1332,7 +1362,9 @@ impl Launcher {
                 )
             };
             for l in lines {
-                out.line(&l);
+                if !capture_exit_line(&l) {
+                    out.line(&l);
+                }
             }
         }
         let state = || read_zygo(&opts.paths.cache_dir);

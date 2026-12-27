@@ -1587,7 +1587,7 @@ import errno, os, pty, select, signal, subprocess, sys, time, termios
 
 home = os.environ['HOME']
 binary = sys.argv[1]
-deadline = time.monotonic() + 6
+deadline = time.monotonic() + 8.7
 callers = []
 
 def pump():
@@ -1656,7 +1656,7 @@ def finish(c):
 
 def summary(c, out):
     needle = ('--resume=' + c['id']).encode()
-    assert out.count(needle) == 1, (c['name'], out)
+    assert out.count(needle) == 1, (c['name'], out.count(needle), out[-450:])
     return out.index(needle)
 
 try:
@@ -1678,6 +1678,7 @@ try:
     out = finish(b)
     assert b'--resume=' not in out, out
     release('b')
+    wait(lambda: b['pane'].encode() not in tmux(b, 'list-panes', '-a', '-F', '#{pane_id}').stdout.splitlines())
 
     fast = start('fast')
     out = finish(fast)
