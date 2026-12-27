@@ -664,35 +664,50 @@ fn commit_pending(m: &mut MemberRecord, session: &str) {
 /// The undo of a direct start whose agent was not spawned (E§5.5, the rule of `undo_start` of the member wrapper),
 /// under `lock` (at most [`WAIT`]): when the record of `e.key` is still exactly `e.written`, the record of `e.previous`
 /// comes back, or the key loses its record when there was none. A record that another write changed since, and a state
-/// that is gone, do not change. The maildir is not touched.
+/// that is gone, do not change. Restored mail is retired before the record is reverted.
 pub fn undo(paths: &Paths, e: &Enlisted) -> anyhow::Result<()> {
     let store = Store::open(paths, &e.ws_id);
-    let mut same = false;
-    let written = store.update_existing(WAIT, &mut |ws| {
-        same = ws.members.get(&e.key) == Some(&e.written);
-        if !same {
-            bail!("the record changed");
+    with_exclusive(&store, WAIT, |mail_held| {
+        if !mail_held {
+            bail!("mail lock busy");
         }
-        match &e.previous {
-            Some(r) => {
-                ws.members.insert(e.key.clone(), r.clone());
+        if !store.read()?.is_some_and(|ws| ws.members.get(&e.key) == Some(&e.written)) {
+            return Ok(());
+        }
+        let mut expected = e.written.clone();
+        if expected.agent_session.is_some()
+            && let Some(session) = owner(&expected).map(str::to_owned)
+        {
+            crate::mail::retire_locked(&store, &e.key, &session)?;
+            expected.extra.insert("mail_retired".into(), serde_json::Value::String(session));
+        }
+        let mut same = false;
+        let written = store.update_existing(WAIT, &mut |ws| {
+            same = ws.members.get(&e.key) == Some(&expected);
+            if !same {
+                bail!("the record changed");
             }
-            None if no_unread(paths, &e.ws_id, &e.key) => {
-                ws.members.remove(&e.key);
-            }
-            None => {
-                if let Some(m) = ws.members.get_mut(&e.key) {
-                    m.state = MemberState::Ended;
+            match &e.previous {
+                Some(r) => {
+                    ws.members.insert(e.key.clone(), r.clone());
+                }
+                None if no_unread(paths, &e.ws_id, &e.key) => {
+                    ws.members.remove(&e.key);
+                }
+                None => {
+                    if let Some(m) = ws.members.get_mut(&e.key) {
+                        m.state = MemberState::Ended;
+                    }
                 }
             }
+            Ok(())
+        });
+        match written {
+            Ok(_) => Ok(()),
+            Err(_) if !same => Ok(()),
+            Err(err) => Err(anyhow!("{err}")),
         }
-        Ok(())
-    });
-    match written {
-        Ok(_) => Ok(()),
-        Err(_) if !same => Ok(()),
-        Err(err) => Err(anyhow!("{err}")),
-    }
+    })
 }
 
 /// The end of the session of [`join`] (E§5.5), under `mail/lock` held exclusive and then `lock`: the record of `e.key`,

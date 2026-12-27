@@ -67,6 +67,16 @@ pub fn commit(ws: &mut Workspace, key: &str, zygo_session: &str, agent_session: 
     if !owner || explicit.is_some_and(|name| !valid_member_name(name)) {
         return None;
     }
+    if !fork {
+        let confirmed = match &member.pending {
+            Some(pending) if pending.own_session => pending.agent_session.as_deref(),
+            Some(_) => None,
+            None => member.agent_session.as_deref(),
+        };
+        if confirmed.is_some_and(|id| id != agent_session) {
+            return None;
+        }
+    }
     let kind = member.launch.kind;
     let previous = ws.identities.iter().find(|i| i.kind == kind && i.agent_session == agent_session);
     if fork && previous.is_some() {
