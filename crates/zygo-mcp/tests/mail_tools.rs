@@ -98,7 +98,7 @@ struct X {
 fn setup() -> X {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path());
-    let sd = SessionDir::new(d.path().join("session"));
+    let sd = SessionDir::new(p.sessions_dir.join(session_of(LEAD)));
     sd.create().unwrap();
     // PH-21: the mail tools are of the plugin `zygo-mail` of the default set, as a launch installs it.
     zygo_plugins::testing::install_default_set(&p).unwrap();
@@ -327,7 +327,8 @@ fn subjects(v: &Value) -> Vec<String> {
 
 #[test]
 fn read_returns_at_most_max_oldest_first_and_moves_them() {
-    let x = setup();
+    let mut x = setup();
+    x.sd = SessionDir::new(x.p.sessions_dir.join(session_of(ELENA)));
     seed(&x.p, 12);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
@@ -342,7 +343,8 @@ fn read_returns_at_most_max_oldest_first_and_moves_them() {
 
 #[test]
 fn read_bad_max_is_invalid_params() {
-    let x = setup();
+    let mut x = setup();
+    x.sd = SessionDir::new(x.p.sessions_dir.join(session_of(ELENA)));
     seed(&x.p, 2);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
@@ -354,7 +356,8 @@ fn read_bad_max_is_invalid_params() {
 
 #[test]
 fn list_returns_count_subjects_and_current_names_without_a_move() {
-    let x = setup();
+    let mut x = setup();
+    x.sd = SessionDir::new(x.p.sessions_dir.join(session_of(ELENA)));
     seed(&x.p, 2);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
