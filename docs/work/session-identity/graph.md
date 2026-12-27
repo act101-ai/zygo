@@ -72,3 +72,4 @@
 | 2026-12-26 | N6 attempt 2: isolated home reached failure pane in 4.62s. A shared file did not prove tmux had rendered the shell. Wait for pane-specific output and verify error, matching resume and shell in order. |
 | 2026-12-26 | N6 attempt 3: keep failed: acceptance exit 101 |
 | 2026-12-26 | N6 attempt 3: list-panes lost its connection during final server shutdown. Retry only that transient response within the same deadline until the pane or private server is confirmed gone. |
+| 2026-12-26 | completion review: 0cc9c4be5044d19195d3aa1d3446e8a07386b20e; fixed 8 high and 2 medium findings. Retained six named acceptance passes; release metadata, six focused repair checks, CLI build and both format checks passed. No publication. |
