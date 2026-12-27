@@ -464,6 +464,35 @@ pub fn join_at(
     keep: Duration,
     mail_wait: Duration,
 ) -> Result<Enlisted, JoinError> {
+    join_at_inner(paths, found, session, start, name, keep, mail_wait, false)
+}
+
+/// Joins for a launcher that confirms the selected session through its callback.
+#[allow(clippy::too_many_arguments)]
+pub fn join_at_deferred(
+    paths: &Paths,
+    found: &Found,
+    session: &str,
+    start: &JoinStart,
+    name: Option<&str>,
+    keep: Duration,
+    mail_wait: Duration,
+) -> Result<Enlisted, JoinError> {
+    join_at_inner(paths, found, session, start, name, keep, mail_wait, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn join_at_inner(
+    paths: &Paths,
+    found: &Found,
+    session: &str,
+    start: &JoinStart,
+    name: Option<&str>,
+    keep: Duration,
+    mail_wait: Duration,
+    defer_confirmation: bool,
+) -> Result<Enlisted, JoinError> {
+    let trust_selection = !defer_confirmation || start.events_off;
     let failed = |t: String| JoinError::Failed(t);
     if !valid_session_id(session) {
         return Err(failed("invalid session id".into()));
@@ -583,17 +612,18 @@ pub fn join_at(
             rec.program = start.program.clone();
             rec.state = MemberState::Running;
             rec.name_derived = back.as_ref().map_or(name.is_none() && member_name.is_some(), |r| r.name_derived);
-            // With events enabled, only the callback confirms the native session.
-            rec.agent_session = start.events_off.then(|| back.as_ref().and_then(|_| resume.clone())).flatten();
+            // A deferred selection is confirmed only by the callback.
+            rec.agent_session = trust_selection.then(|| resume.clone()).flatten();
             rec.name = member_name.clone();
             rec.direct = true;
-            if start.events_off
+            if trust_selection
                 && let Some(own) = back.as_ref().and_then(|_| resume.as_deref())
             {
                 take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
-            if start.events_off
+            if trust_selection
+                && note.is_none()
                 && let Some(selected) = resume.as_deref()
             {
                 if crate::selection::commit(ws, &key, session, selected, name, false).is_none() {
@@ -636,7 +666,7 @@ pub fn join_at(
         }
         out.ok_or_else(|| failed("could not write the member record".into()))
     })?;
-    if start.events_off
+    if trust_selection
         && let Some(selected) = resume.as_deref()
         && let Err(err) = crate::mail::restore(&store, &enlisted.key, session, start.kind, selected)
     {

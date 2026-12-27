@@ -928,11 +928,36 @@ fn enlist_a_resume_with_a_taken_key_moves_the_unread_mail() {
     assert_eq!(b.name, a.name);
     let md = mail_dir(&p, &a.ws_id);
     assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (0, 1));
-    assert_eq!(store.read().unwrap().unwrap().members[&a.key].name, None);
-    // The start is undone: the moved mail stays with the new record.
+    assert!(store.read().unwrap().unwrap().members.get(&a.key).and_then(|m| m.name.as_ref()).is_none());
+    // Undo retires the mail again; only the same conversation can restore it.
     enlist::undo(&p, &b).unwrap();
-    assert_eq!(store.read().unwrap().unwrap().members[&b.key].state, MemberState::Ended);
-    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 1);
+    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 0);
+    let other = join(&p, &root, SID3);
+    assert_eq!(mail_store::unread(&md, &other.key).unwrap(), 0);
+    let resumed = join_with(&p, &root, SID2, agent(), &["--resume", "s-1"], None);
+    assert_eq!(mail_store::unread(&md, &resumed.key).unwrap(), 1);
+    assert_eq!(mail_store::unread(&md, &other.key).unwrap(), 0);
+}
+
+#[test]
+fn enlist_deferred_resume_waits_for_confirmation_before_restoring_mail() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(t.path(), "app");
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "s-1");
+    send(&p, &store, None, a.name.as_deref().unwrap(), "kept");
+    end(&p, &a, SID);
+    let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
+    let found = Found { top: co.top.clone(), common_dir: co.common_dir, main_root: co.top, state_seen: true };
+    let start = JoinStart { args: vec!["--resume".into(), "s-1".into()], ..JoinStart::of(agent()) };
+    let b = enlist::join_at_deferred(&p, &found, SID2, &start, None, KEEP, S5).unwrap();
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 0);
+    assert_eq!(store.read().unwrap().unwrap().members[&b.key].agent_session, None);
+    enlist::undo(&p, &b).unwrap();
+    let resumed = join_with(&p, &root, SID3, agent(), &["--resume", "s-1"], None);
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &resumed.key).unwrap(), 1);
 }
 
 #[test] // another member has the name now: a new derived name and one line

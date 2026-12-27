@@ -1132,7 +1132,7 @@ impl Launcher {
             let joined = match &opts.enlist_at {
                 Some(found) => {
                     let start = enlist_start(adapter.agent(), &opts, &probe_env, &program);
-                    Some(zygo_workspace::enlist::join_at(
+                    Some(zygo_workspace::enlist::join_at_deferred(
                         &opts.paths,
                         found,
                         &session,
