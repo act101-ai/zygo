@@ -583,15 +583,15 @@ pub fn join_at(
             rec.program = start.program.clone();
             rec.state = MemberState::Running;
             rec.name_derived = back.as_ref().map_or(name.is_none() && member_name.is_some(), |r| r.name_derived);
-            // A listed session is known before a hook commits it.
-            rec.agent_session = back.as_ref().and_then(|_| resume.clone());
+            // With events enabled, only the callback confirms the native session.
+            rec.agent_session = start.events_off.then(|| back.as_ref().and_then(|_| resume.clone())).flatten();
             rec.name = member_name.clone();
             rec.direct = true;
-            if let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
+            if start.events_off && let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
                 take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
-            if let Some(selected) = resume.as_deref() {
+            if start.events_off && let Some(selected) = resume.as_deref() {
                 if crate::selection::commit(ws, &key, session, selected, name, false).is_none() {
                     held_line = Some("zygo: the selected session identity is already in use; nothing started".to_string());
                     bail!("the selected session identity is already in use");
@@ -632,7 +632,8 @@ pub fn join_at(
         }
         out.ok_or_else(|| failed("could not write the member record".into()))
     })?;
-    if let Some(selected) = resume.as_deref()
+    if start.events_off
+        && let Some(selected) = resume.as_deref()
         && let Err(err) = crate::mail::restore(&store, &enlisted.key, session, start.kind, selected)
     {
         let message = match leave(paths, &enlisted, session) {

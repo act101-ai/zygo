@@ -163,6 +163,12 @@ pub fn bind_identity_at(dir: &SessionDir, paths: &Paths, agent_session: &str, cw
         _ => bail!("invalid explicit identity"),
     };
     let fork = data.get("fork").and_then(Value::as_bool).ok_or_else(|| anyhow!("invalid identity fork"))?;
+    match data.get("expected") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(expected)) if expected == agent_session => {}
+        Some(Value::String(_)) => bail!("identity selection refused"),
+        _ => bail!("invalid expected identity"),
+    }
     if !pending {
         return Ok(true);
     }

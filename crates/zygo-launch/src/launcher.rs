@@ -1186,13 +1186,18 @@ impl Launcher {
             return signals::or_stopped(1);
         }
         let (resuming, selected, fork) = zygo_workspace::selection::effective(adapter.agent(), &opts.args);
-        if opts.member.is_some() && resuming && selected.is_none() {
-            let data = serde_json::json!({ "pending": true, "explicit": opts.enlist_name, "fork": fork });
+        let events_off = enlist_start(adapter.agent(), &opts, &probe_env, &program).events_off;
+        if opts.member.is_some() && resuming && !events_off && (selected.is_none() || enlisted.is_some()) {
+            let expected = if fork { None } else { selected.as_deref() };
+            let data = serde_json::json!({ "pending": true, "explicit": opts.enlist_name, "fork": fork, "expected": expected });
             if let Err(e) = zygo_core::session_dir::write_atomic(&sd.identity_selection_json(), data.to_string().as_bytes()) {
                 out.line(&format!("zygo: cannot save pending identity selection: {e}"));
+                if let Some(enlisted) = &enlisted {
+                    let _ = zygo_workspace::enlist::undo(&opts.paths, enlisted);
+                }
                 return signals::or_stopped(1);
             }
-            if let Some(member) = &mut opts.member {
+            if selected.is_none() && let Some(member) = &mut opts.member {
                 member.name = None;
             }
         }
