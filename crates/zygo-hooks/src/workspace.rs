@@ -242,17 +242,19 @@ pub fn peer_preflight(event: &str, payload: &Value, dir: &SessionDir, paths: &Pa
 }
 
 fn peer_intake(c: &Ctx) {
-    if c.view.mail {
-        if let Err(e) = zygo_workspace::mail::peer::intake(&c.store, Duration::from_secs(2)) {
-            c.store.log_error(&format!("workspace hook {}: peer intake: {e:#}", c.event));
-        }
+    if mail_enabled(c) && let Err(e) = zygo_workspace::mail::peer::intake(&c.store, Duration::from_secs(2)) {
+        c.store.log_error(&format!("workspace hook {}: peer intake: {e:#}", c.event));
     }
+}
+
+fn mail_enabled(c: &Ctx) -> bool {
+    c.view.mail
 }
 
 /// The ids of the unread messages of the member, oldest first, by the rules of `unread_mail` (an error or mail off:
 /// none).
 fn unread_ids(c: &Ctx) -> Vec<String> {
-    if !c.view.mail {
+    if !mail_enabled(c) {
         return Vec::new();
     }
     match store::unread_ids(&mail_dir(c.paths, &c.ws_id), &c.pane) {
@@ -380,9 +382,13 @@ pub(crate) fn confirm_checkout(
     requested: bool,
     cleared: bool,
 ) -> anyhow::Result<()> {
-    let Some(c) = ctx_of("session-start", dir, view.clone(), paths, true) else { return Ok(()) };
-    c.store.update_existing(snapshot::HOOK_WAIT, &mut |ws| {
-        let Some(m) = ws.members.get(&c.pane) else { return Ok(()) };
+    let Some(c) = ctx_of("session-start", dir, view.clone(), paths, false) else { return Ok(()) };
+    let Some(state) = c.store.read()? else { return Ok(()) };
+    if !requested && state.identities.is_empty() && state.checkouts.is_empty() {
+        return Ok(());
+    }
+    let result = c.store.update_existing(snapshot::HOOK_WAIT, &mut |ws| {
+        let Some(m) = ws.members.get(&c.pane) else { return Err(Unchanged.into()) };
         if m.direct
             && m.pending.is_none()
             && record_of(m, &view.session)
@@ -398,12 +404,21 @@ pub(crate) fn confirm_checkout(
             None => record_of(m, &view.session) && m.agent_session.as_deref().is_none_or(|s| s == id),
         };
         if !owned {
-            return Ok(());
+            return Err(Unchanged.into());
         }
         let kind = m.launch.kind;
-        zygo_workspace::selection::check_checkout(ws, kind, id, cwd, requested)
-    })?;
-    Ok(())
+        let before = ws.checkouts.clone();
+        zygo_workspace::selection::check_checkout(ws, kind, id, cwd, requested)?;
+        if ws.checkouts == before {
+            return Err(Unchanged.into());
+        }
+        Ok(())
+    });
+    match result {
+        Err(StateError::Refused(e)) if e.is::<Unchanged>() => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(_) => Ok(()),
+    }
 }
 
 /// The agent session id of a direct session, from a `SessionStart` payload (restore design §4.1, D5): stored in the
