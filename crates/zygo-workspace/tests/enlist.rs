@@ -758,6 +758,28 @@ fn enlist_sweep_removes_ended_pane_records_that_no_layout_holds() {
     assert_eq!(ws.members.keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaab", "kaaaaaaac", "kaaaaaaad"]);
 }
 
+#[test]
+fn enlist_sweep_closed_does_not_retire_saved_pane_mail() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let mut member = direct(SID, "saved");
+    member.direct = false;
+    member.agent_session = Some("session-1".into());
+    let store = state(&p, &[(PANE, member)]);
+    post(&p, &store, "saved", T0);
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(PANE).unwrap().state = MemberState::Ended;
+            ws.panes.push(Pane { key: PANE.into(), ..Pane::default() });
+            Ok(())
+        })
+        .unwrap();
+    assert!(enlist::sweep_closed(&store, KEEP, T0, S5).is_empty());
+    let ws = store.read().unwrap().unwrap();
+    assert!(!ws.members[PANE].extra.contains_key("mail_retired"));
+    assert_eq!(mail_store::unread(&mail_dir(&p, WS), PANE).unwrap(), 1);
+}
+
 /// Ends the launch of `e`: its record loses the live launcher and stays only for unread mail.
 fn end(p: &Paths, e: &Enlisted, session: &str) {
     enlist::leave(p, e, session).unwrap();

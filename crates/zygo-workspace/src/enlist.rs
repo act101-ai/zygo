@@ -335,7 +335,11 @@ fn sweep_with(store: &Store, keep: Duration, now: u64, bound: Duration, closed: 
         let Ok(Some(ws)) = store.read() else { return Vec::new() };
         for (key, member) in &ws.members {
             if store.live_session(member).is_none()
-                && (member.direct || (closed && member.state == MemberState::Ended))
+                && (member.direct
+                    || (closed
+                        && member.state == MemberState::Ended
+                        && !ws.saved_panes().any(|pane| pane.key == *key)
+                        && !ws.fresh_members.contains(key)))
                 && let Some(owner) = owner(member)
                 && crate::mail::retire_locked(store, key, owner).is_err()
             {
