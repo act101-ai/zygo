@@ -2307,9 +2307,10 @@ mod tests {
         let m = &w.members[k];
         assert_eq!(
             (m.state, m.agent_session.as_deref(), m.overrides.clone()),
-            (MemberState::Running, Some("abc"), Some(serde_json::json!({"results": false})))
+            (MemberState::Running, None, Some(serde_json::json!({"results": false})))
         );
-        assert_eq!(m.pending.as_ref().map(|p| p.zygo_session.as_str()), Some("S1"));
+        let pending = m.pending.as_ref().unwrap();
+        assert_eq!((pending.zygo_session.as_str(), pending.agent_session.as_deref(), pending.own_session), ("S1", Some("abc"), true));
     }
 
     #[test]
@@ -2351,7 +2352,9 @@ mod tests {
         keep.first_started_at = Some(100);
         let mut w = ws_with(&[(k, keep)]);
         join(&mut w, k, &l, &Start { agent_session: None, ..start() }, Some("abc"), &none).unwrap();
-        assert_eq!((w.members[k].agent_session.as_deref(), w.members[k].first_started_at), (Some("abc"), Some(100)));
+        assert_eq!((w.members[k].agent_session.as_deref(), w.members[k].first_started_at), (None, Some(100)));
+        let pending = w.members[k].pending.as_ref().unwrap();
+        assert_eq!((pending.agent_session.as_deref(), pending.own_session), (Some("abc"), true));
     }
 
     #[test]
