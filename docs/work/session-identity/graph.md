@@ -69,3 +69,4 @@
 | 2026-12-26 | N6 attempt 1: keep failed: acceptance exit 124 |
 | 2026-12-26 | N6 attempt 1: caller result handoff integrated; 10s expired before diagnostics. Full plugin setup precedes the fixture clock. Isolate the home, synchronize pipe readers and require confirmed pane removal. |
 | 2026-12-26 | N6 attempt 2: keep failed: acceptance exit 101 |
+| 2026-12-26 | N6 attempt 2: isolated home reached failure pane in 4.62s. A shared file did not prove tmux had rendered the shell. Wait for pane-specific output and verify error, matching resume and shell in order. |
