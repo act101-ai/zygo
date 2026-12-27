@@ -1684,6 +1684,8 @@ def pane_closed(c):
     message = result.stderr.decode(errors='replace').strip()
     if message.startswith(('no server running on ', 'error connecting to ')) and ('No such file or directory' in message or message.startswith('no server running on ')):
         return True
+    if message == 'server exited unexpectedly':
+        return False  # Confirm absence on the next query of this private socket.
     raise AssertionError('list-panes failed: ' + message)
 
 try:
