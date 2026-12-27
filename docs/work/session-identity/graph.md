@@ -28,7 +28,7 @@
 | N3 | Only the original conversation recovers unread mail | N2 | DONE | judgment | 6790cce0a; acceptance pass |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | DONE | judgment | 3fddfdf74; acceptance pass |
 | N5 | Launch and resume in the selected Git checkout | N4 | DONE | judgment | 34a9b7051; acceptance pass |
-| N6 | Only the matching terminal reports a clean window exit | N5 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N6; attempts=2 |
+| N6 | Only the matching terminal reports a clean window exit | N5 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N6; attempts=3 |
 | N7 | Prepare the release, mark the pull request and launch publication after merge | N6 | TODO | mechanical | size=3; risk: version already taken |
 
 ## Log
@@ -70,3 +70,5 @@
 | 2026-12-26 | N6 attempt 1: caller result handoff integrated; 10s expired before diagnostics. Full plugin setup precedes the fixture clock. Isolate the home, synchronize pipe readers and require confirmed pane removal. |
 | 2026-12-26 | N6 attempt 2: keep failed: acceptance exit 101 |
 | 2026-12-26 | N6 attempt 2: isolated home reached failure pane in 4.62s. A shared file did not prove tmux had rendered the shell. Wait for pane-specific output and verify error, matching resume and shell in order. |
+| 2026-12-26 | N6 attempt 3: keep failed: acceptance exit 101 |
+| 2026-12-26 | N6 attempt 3: list-panes lost its connection during final server shutdown. Retry only that transient response within the same deadline until the pane or private server is confirmed gone. |
