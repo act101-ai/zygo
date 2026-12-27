@@ -55,7 +55,15 @@ pub fn effective(kind: Agent, args: &[String]) -> (bool, Option<String>, bool) {
 
 /// Commit the main conversation selected by the current launcher.
 /// A stale callback, invalid name, or conflicting active name makes no change.
-pub fn commit(ws: &mut Workspace, key: &str, zygo_session: &str, agent_session: &str, explicit: Option<&str>, fork: bool) -> Option<Identity> {
+/// A successful nameless selection returns `Some(None)` and creates no routable identity.
+pub fn commit(
+    ws: &mut Workspace,
+    key: &str,
+    zygo_session: &str,
+    agent_session: &str,
+    explicit: Option<&str>,
+    fork: bool,
+) -> Option<Option<Identity>> {
     if agent_session.is_empty() || agent_session.len() > 200 || agent_session.chars().any(char::is_control) {
         return None;
     }
@@ -86,8 +94,20 @@ pub fn commit(ws: &mut Workspace, key: &str, zygo_session: &str, agent_session: 
         (name.to_string(), false)
     } else if let Some(identity) = previous.filter(|_| !fork).filter(|i| valid_member_name(&i.name)) {
         (identity.name.clone(), identity.name_derived)
+    } else if let Some(name) = member.valid_name() {
+        (name.to_string(), member.name_derived)
     } else {
-        (member.valid_name()?.to_string(), member.name_derived)
+        if ws.members.iter().any(|(other_key, other)| {
+            other_key != key
+                && other.state != MemberState::Ended
+                && other.launch.kind == kind
+                && (other.agent_session.as_deref() == Some(agent_session)
+                    || other.pending.as_ref().and_then(|p| p.agent_session.as_deref()) == Some(agent_session))
+        }) {
+            return None;
+        }
+        ws.members.get_mut(key)?.agent_session = Some(agent_session.to_string());
+        return Some(None);
     };
     let source_key = previous.filter(|_| !fork).map(|identity| identity.key.as_str());
     let occupied = ws
@@ -108,7 +128,7 @@ pub fn commit(ws: &mut Workspace, key: &str, zygo_session: &str, agent_session: 
     ws.identities.push(identity.clone());
     let excess = ws.identities.len().saturating_sub(IDENTITIES_MAX);
     ws.identities.drain(..excess);
-    Some(identity)
+    Some(Some(identity))
 }
 
 /// Check a saved checkout before selection, and record only a requested, observed checkout.
@@ -190,7 +210,7 @@ pub fn bind_identity_at(dir: &SessionDir, paths: &Paths, agent_session: &str, cw
         if current_member.ws_id != member.ws_id || current_member.pane != member.pane {
             bail!("workspace changed during identity selection");
         }
-        current_member.name = Some(identity.name);
+        current_member.name = identity.map(|identity| identity.name);
         current.save(dir)?;
         Ok(())
     })?;

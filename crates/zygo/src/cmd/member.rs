@@ -118,9 +118,10 @@ pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m
         && let Ok(Some(ws)) = m.store.read()
     {
         let original = opts.args.clone();
-        let confirmed = zygo_workspace::selection::effective(kind, &opts.args)
-            .1
-            .is_some_and(|id| ws.identities.iter().any(|identity| identity.kind == kind && identity.agent_session == id));
+        let confirmed = zygo_workspace::selection::effective(kind, &opts.args).1.is_some_and(|id| {
+            ws.identities.iter().any(|identity| identity.kind == kind && identity.agent_session == id)
+                || ws.members.get(&m.pane).is_some_and(|member| member.launch.kind == kind && member.agent_session.as_deref() == Some(&id))
+        });
         if !confirmed && let Err(line) = super::client::resolve_selection(&ws, kind, &mut opts.args) {
             print_err(&format!("{line}\n"));
             return (LaunchOutcome { code: 2, signal: None, spawned: false, received: false, ran: None }, Exit::NotStarted);
