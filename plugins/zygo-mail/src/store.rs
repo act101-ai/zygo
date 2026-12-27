@@ -105,6 +105,8 @@ pub struct Record {
     /// The zygo session of the member's launcher (the wake looks for a live one).
     #[serde(default)]
     pub zygo_session: Option<String>,
+    #[serde(default)]
+    pub agent_session: Option<String>,
     /// Ended records remain for recovery but are not mail recipients.
     #[serde(default)]
     pub state: String,
@@ -134,7 +136,8 @@ pub struct Launch {
 impl Record {
     pub fn addressable(&self) -> bool {
         let owner = self.pending.as_ref().map(|p| p.zygo_session.as_str()).or(self.zygo_session.as_deref());
-        self.state != "ended" && !(self.mail_retired.is_some() && self.mail_retired.as_deref() == owner)
+        let legacy = owner.is_none() && self.agent_session.is_none() && self.mail_retired.is_none();
+        (self.state != "ended" || legacy) && !(self.mail_retired.is_some() && self.mail_retired.as_deref() == owner)
     }
 
     pub fn active(&self, session: &str) -> bool {

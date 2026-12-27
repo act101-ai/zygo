@@ -160,6 +160,7 @@ fn read(host: &dyn Host, p: &Paths<'_>, m: &Member, args: &Value) -> Result<Valu
 
 fn list_tool(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Member, args: &Value) -> Result<Value, String> {
     object(args, &[])?;
+    workspace(p)?;
     let _ = mail::peer_intake(host, p);
     let (_lock, ws) = mail::checked_mail(host, p, Some(&m.pane)).map_err(|e| e.to_string())?;
     let dir = p.mail_dir();

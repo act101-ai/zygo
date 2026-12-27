@@ -47,7 +47,10 @@ pub fn recipient(ws: &Workspace, key: &str) -> Option<(Agent, String)> {
 }
 
 fn addressable(ws: &Workspace, key: &str) -> bool {
-    ws.members.get(key).is_some_and(|m| m.state != MemberState::Ended && !retired(m))
+    ws.members.get(key).is_some_and(|m| {
+        let legacy = m.zygo_session.is_none() && m.pending.is_none() && m.agent_session.is_none() && !m.extra.contains_key("mail_retired");
+        (m.state != MemberState::Ended || legacy) && !retired(m)
+    })
 }
 
 /// The largest subject in bytes (M§5).

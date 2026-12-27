@@ -22,6 +22,11 @@ fn retired(m: &crate::state::MemberRecord) -> bool {
     m.extra.get("mail_retired").and_then(serde_json::Value::as_str).is_some_and(|id| Some(id) == owner)
 }
 
+fn addressable(m: &crate::state::MemberRecord) -> bool {
+    let legacy = m.zygo_session.is_none() && m.pending.is_none() && m.agent_session.is_none() && !m.extra.contains_key("mail_retired");
+    (m.state != MemberState::Ended || legacy) && !retired(m)
+}
+
 pub fn active(ws: &Workspace, key: &str, session: &str) -> bool {
     ws.members.get(key).is_some_and(|m| {
         let owner = m.pending.as_ref().map(|p| p.zygo_session.as_str()).or(m.zygo_session.as_deref());
@@ -275,7 +280,7 @@ impl Delivery {
     /// [`store::deliver`] to `key` when `key` has a member record in the read under the lock; else `NoRecord`, and
     /// nothing is made.
     pub fn deliver(&self, key: &str, label: &str, msg: &Message, max_unread: u32) -> Result<(), MailError> {
-        if !self.ws.members.get(key).is_some_and(|m| m.state != MemberState::Ended && !retired(m)) {
+        if !self.ws.members.get(key).is_some_and(addressable) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::deliver(&self.mail_dir, key, label, msg, max_unread)
@@ -285,7 +290,7 @@ impl Delivery {
     /// has a member record in the read under the lock; else `NoRecord`, nothing is made, and the staged file stays for
     /// the caller.
     pub fn deliver_staged(&self, key: &str, id: &str, staged: &Path, max_unread: u32) -> Result<bool, MailError> {
-        if !self.ws.members.get(key).is_some_and(|m| m.state != MemberState::Ended && !retired(m)) {
+        if !self.ws.members.get(key).is_some_and(addressable) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::deliver_staged(&self.mail_dir, key, id, staged, max_unread)
@@ -295,7 +300,7 @@ impl Delivery {
     /// lock; else `NoRecord`, and nothing is made. The mail sync makes it before it stages a file for `key` (mail sync
     /// design S§8.5 step 1), so a staged file is kept while its maildir exists (S§8.5 step 5).
     pub fn make_maildir(&self, key: &str) -> Result<(), MailError> {
-        if !self.ws.members.get(key).is_some_and(|m| m.state != MemberState::Ended && !retired(m)) {
+        if !self.ws.members.get(key).is_some_and(addressable) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::make_maildir(&self.mail_dir, key)

@@ -19,7 +19,7 @@ pub struct Target {
 pub fn members(ws: &Workspace) -> Vec<Target> {
     ws.members
         .iter()
-        .filter(|(_, rec)| rec.state != crate::state::MemberState::Ended && !super::retired(rec))
+        .filter(|(_, rec)| super::addressable(rec))
         .map(|(key, rec)| Target { key: key.clone(), name: rec.valid_name().map(String::from) })
         .collect()
 }
