@@ -383,7 +383,7 @@ pub fn session_args_at(agent: Agent, args: &[String]) -> usize {
 /// Whether `token` (its text before any `=`) is a flag of the table of `agent` (FIX-27 review round 3: the flag after a
 /// secret-named flag is shown as a flag when it is a known one).
 pub fn is_flag(agent: Agent, token: &str) -> bool {
-    lookup(agent.spec().arg_flags, token.split('=').next().unwrap_or(token)).is_some()
+    lookup(agent, token.split('=').next().unwrap_or(token)).is_some()
 }
 
 /// Every name of the session flags of `agent`, in table order.
