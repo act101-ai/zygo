@@ -858,6 +858,51 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
             .output()
             .unwrap()
     };
+    let bound = Duration::from_secs(1);
+    let built = zygo_plugins::testing::built_plugins_dir();
+    let market = zygo_plugins::testing::MARKETPLACE;
+    let files = [".claude-plugin/plugin.json", "zygo/plugin.toml", "zygo/plugin.wasm"].map(String::from);
+    let mut manifest = zygo_plugins::store::Manifest::default();
+    manifest.marketplaces.insert(
+        market.into(),
+        zygo_plugins::store::PinEntry {
+            source: built.to_string_lossy().into_owned(),
+            git_ref: zygo_plugins::testing::TAG.into(),
+            ..Default::default()
+        },
+    );
+    let cache = zygo_plugin_host::session::cache_dir(&paths);
+    std::fs::create_dir_all(&cache).unwrap();
+    let shared_dir = built.with_file_name("plugins-cwasm");
+    for name in ["zygo-mail", "zygo-workspace"] {
+        let staged = zygo_plugins::store::stage(
+            &paths.plugin_store,
+            market,
+            &built.join(name),
+            &files,
+            &Default::default(),
+            std::time::Instant::now() + bound,
+        )
+        .unwrap();
+        zygo_plugins::store::swap_in(&paths.plugin_store, &staged).unwrap();
+        let digest = staged.entry.digest.as_deref().unwrap();
+        zygo_plugins::approve::approve_in(&paths.approvals_file, market, name, digest).unwrap();
+        let cached = zygo_plugin_host::cache::file_name(digest);
+        if !shared_dir.join(&cached).is_file() {
+            let host = zygo_plugin_host::Host::new(zygo_plugin_host::HostOpts {
+                log: std::sync::Arc::new(zygo_plugin_host::MemoryLog::default()),
+                epoch: zygo_plugin_host::Epoch::Manual,
+            })
+            .unwrap();
+            let part = zygo_plugins::zygo_part::read(&paths.plugin_store, &staged.entry).unwrap().unwrap();
+            let plugin = zygo_plugin_host::PluginSource { marketplace: market.into(), manifest: part.manifest, wasm: part.wasm, digest: part.digest };
+            zygo_plugin_host::cache::Cache::new(&shared_dir).precompile(&host, &plugin).unwrap();
+        }
+        std::fs::copy(shared_dir.join(&cached), cache.join(&cached)).unwrap();
+        manifest.plugins.push(staged.entry);
+    }
+    zygo_plugins::store::write_manifest(&paths.plugin_store, &manifest).unwrap();
+    std::fs::write(&paths.config_file, zygo_plugins::testing::default_set_config(&built, &["zygo-mail".into(), "zygo-workspace".into()])).unwrap();
     let output = command(&source, &["mail", "--help"]).output().unwrap();
     assert!(output.status.success());
     let help = String::from_utf8_lossy(&output.stdout);
@@ -888,7 +933,6 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
     assert!(Command::new("git").args(["worktree", "add", "-qb", "linked", "../linked"]).current_dir(&source).status().unwrap().success());
     let linked = terminal(&source, &["mail", "pair", "../linked"], "yes");
     assert_eq!(linked.status.code(), Some(1), "{}", String::from_utf8_lossy(&linked.stdout));
-    let bound = Duration::from_secs(1);
     let granted = |from: &str, to: &str| peer::granted(&paths, from, to, bound).unwrap();
     let output = terminal(&source, &["mail", "pair", "../tools"], "no");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
@@ -983,50 +1027,6 @@ sys.exit(os.waitstatus_to_exitcode(status))"#;
         assert_eq!(active.plugins.len(), 2);
         active.save(sd).unwrap();
     };
-    let built = zygo_plugins::testing::built_plugins_dir();
-    let market = zygo_plugins::testing::MARKETPLACE;
-    let files = [".claude-plugin/plugin.json", "zygo/plugin.toml", "zygo/plugin.wasm"].map(String::from);
-    let mut manifest = zygo_plugins::store::Manifest::default();
-    manifest.marketplaces.insert(
-        market.into(),
-        zygo_plugins::store::PinEntry {
-            source: built.to_string_lossy().into_owned(),
-            git_ref: zygo_plugins::testing::TAG.into(),
-            ..Default::default()
-        },
-    );
-    let cache = zygo_plugin_host::session::cache_dir(&paths);
-    std::fs::create_dir_all(&cache).unwrap();
-    let shared_dir = built.with_file_name("plugins-cwasm");
-    for name in ["zygo-mail", "zygo-workspace"] {
-        let staged = zygo_plugins::store::stage(
-            &paths.plugin_store,
-            market,
-            &built.join(name),
-            &files,
-            &Default::default(),
-            std::time::Instant::now() + bound,
-        )
-        .unwrap();
-        zygo_plugins::store::swap_in(&paths.plugin_store, &staged).unwrap();
-        let digest = staged.entry.digest.as_deref().unwrap();
-        zygo_plugins::approve::approve_in(&paths.approvals_file, market, name, digest).unwrap();
-        let cached = zygo_plugin_host::cache::file_name(digest);
-        if !shared_dir.join(&cached).is_file() {
-            let host = zygo_plugin_host::Host::new(zygo_plugin_host::HostOpts {
-                log: std::sync::Arc::new(zygo_plugin_host::MemoryLog::default()),
-                epoch: zygo_plugin_host::Epoch::Manual,
-            })
-            .unwrap();
-            let part = zygo_plugins::zygo_part::read(&paths.plugin_store, &staged.entry).unwrap().unwrap();
-            let plugin = zygo_plugin_host::PluginSource { marketplace: market.into(), manifest: part.manifest, wasm: part.wasm, digest: part.digest };
-            zygo_plugin_host::cache::Cache::new(&shared_dir).precompile(&host, &plugin).unwrap();
-        }
-        std::fs::copy(shared_dir.join(&cached), cache.join(&cached)).unwrap();
-        manifest.plugins.push(staged.entry);
-    }
-    zygo_plugins::store::write_manifest(&paths.plugin_store, &manifest).unwrap();
-    std::fs::write(&paths.config_file, zygo_plugins::testing::default_set_config(&built, &["zygo-mail".into(), "zygo-workspace".into()])).unwrap();
     setup_session(&source_session, &source_id, source_key, "zygo-cobra");
     setup_session(&target_session, &target_id, target_key, "tools-nougat");
     let body = source.join("review.txt");
@@ -1285,7 +1285,12 @@ fn cli_delivery(h: &common::workspace::Harness) {
     h.seed(WS_ID, &mut |w| {
         w.name = "zygo".into();
         w.tmux_session = "zygo-zygo".into();
-        w.members.insert("kaaaaaaaa".into(), member("zygo-nougat", true));
+        let mut m = member("zygo-nougat", true);
+        m.state = zygo_workspace::state::MemberState::Running;
+        m.zygo_session = Some("session".into());
+        m.agent_session = Some("00000000-0000-4000-8000-000000000001".into());
+        m.direct = true;
+        w.members.insert("kaaaaaaaa".into(), m);
     });
     use std::io::Write;
     use std::process::Stdio;
