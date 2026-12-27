@@ -242,7 +242,9 @@ pub fn peer_preflight(event: &str, payload: &Value, dir: &SessionDir, paths: &Pa
 }
 
 fn peer_intake(c: &Ctx) {
-    if mail_enabled(c) && let Err(e) = zygo_workspace::mail::peer::intake(&c.store, Duration::from_secs(2)) {
+    if mail_enabled(c)
+        && let Err(e) = zygo_workspace::mail::peer::intake(&c.store, Duration::from_secs(2))
+    {
         c.store.log_error(&format!("workspace hook {}: peer intake: {e:#}", c.event));
     }
 }

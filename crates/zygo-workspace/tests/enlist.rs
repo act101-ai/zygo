@@ -104,9 +104,10 @@ fn send(p: &Paths, store: &Store, from: Option<&str>, to: &str, subject: &str) {
 }
 
 fn assert_retained(md: &Path, subject: &str) {
-    let entries: Vec<_> = fs::read_dir(md.join("retained")).unwrap().flat_map(|dir| {
-        fs::read_dir(dir.unwrap().path()).unwrap().map(|file| fs::read_to_string(file.unwrap().path()).unwrap()).collect::<Vec<_>>()
-    }).collect();
+    let entries: Vec<_> = fs::read_dir(md.join("retained"))
+        .unwrap()
+        .flat_map(|dir| fs::read_dir(dir.unwrap().path()).unwrap().map(|file| fs::read_to_string(file.unwrap().path()).unwrap()).collect::<Vec<_>>())
+        .collect();
     assert_eq!(entries.len(), 1);
     assert!(entries[0].contains(subject));
 }
@@ -636,10 +637,7 @@ fn enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held() {
     let (_l2, _l3) = (live_session(&p, SID2), live_session(&p, SID3));
     let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
     // The bound of `mail/lock` is zero, so the join does not wait for the held lock.
-    assert!(matches!(
-        enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO),
-        Err(JoinError::Failed(_))
-    ));
+    assert!(matches!(enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO), Err(JoinError::Failed(_))));
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.len(), 1);
     // No sweep: the stale record is as it was.
@@ -781,10 +779,14 @@ fn enlist_sweep_removes_ended_pane_records_that_no_layout_holds() {
         })
         .unwrap();
     post(&p, &store, "mail", T0);
-    store.update(S5, &mut |ws| {
-        for member in ws.members.values_mut() { member.state = MemberState::Ended; }
-        Ok(())
-    }).unwrap();
+    store
+        .update(S5, &mut |ws| {
+            for member in ws.members.values_mut() {
+                member.state = MemberState::Ended;
+            }
+            Ok(())
+        })
+        .unwrap();
     assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, S5).is_empty(), "E§5.6 keeps pane records");
     assert_eq!(enlist::sweep_closed(&store, KEEP, T0, S5), ["kaaaaaaaa"]);
     let ws = store.read().unwrap().unwrap();

@@ -14,9 +14,12 @@ fn inline_json(value: &str) -> bool {
 
 fn lookup(agent: Agent, name: &str) -> Option<&'static ArgFlag> {
     static RESUME: ArgFlag = ArgFlag { names: &["--resume"], arity: Arity::Required, class: ArgClass::Session };
-    agent.spec().arg_flags.iter().find(|f| f.names.contains(&name)).or_else(|| {
-        (agent.spec().session_id_flags == ["--session"] && name == "--resume").then_some(&RESUME)
-    })
+    agent
+        .spec()
+        .arg_flags
+        .iter()
+        .find(|f| f.names.contains(&name))
+        .or_else(|| (agent.spec().session_id_flags == ["--session"] && name == "--resume").then_some(&RESUME))
 }
 
 /// The launch arguments that AU30 lets the workspace save.

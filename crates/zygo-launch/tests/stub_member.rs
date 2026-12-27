@@ -765,11 +765,16 @@ mod enlisted {
         let rig = harness::rig();
         seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
         mail_to(&rig, &derived(&rig, "app"));
-        let (r, (ws, new_unread)) = running(&rig, "a", |_| {}, || {
-            let ws = store(&rig).read().unwrap().unwrap();
-            let key = captured(&rig, "env.json")["ZYGO_PANE"].as_str().unwrap().to_string();
-            (ws, unread(&rig, &key))
-        });
+        let (r, (ws, new_unread)) = running(
+            &rig,
+            "a",
+            |_| {},
+            || {
+                let ws = store(&rig).read().unwrap().unwrap();
+                let key = captured(&rig, "env.json")["ZYGO_PANE"].as_str().unwrap().to_string();
+                (ws, unread(&rig, &key))
+            },
+        );
         assert_eq!(r.code, 0, "{}", r.stderr);
         let key = r.cap.env.get("ZYGO_PANE").cloned().unwrap();
         assert_ne!(key, KEY);
@@ -823,13 +828,18 @@ mod enlisted {
     fn enlist_exit_with_unread_mail_retains_it_privately() {
         let rig = harness::rig();
         seed(&rig, Phase::Down, &[]);
-        let (r, key) = running(&rig, "a", |_| {}, || {
-            let env = captured(&rig, "env.json");
-            let key = env["ZYGO_PANE"].as_str().unwrap().to_string();
-            mail_to(&rig, &derived(&rig, "app"));
-            assert_eq!(unread(&rig, &key), 1);
-            key
-        });
+        let (r, key) = running(
+            &rig,
+            "a",
+            |_| {},
+            || {
+                let env = captured(&rig, "env.json");
+                let key = env["ZYGO_PANE"].as_str().unwrap().to_string();
+                mail_to(&rig, &derived(&rig, "app"));
+                assert_eq!(unread(&rig, &key), 1);
+                key
+            },
+        );
         assert_eq!(r.code, 0, "{}", r.stderr);
         // The session identity design replaces ended active mailboxes with private retention.
         assert!(!store(&rig).read().unwrap().unwrap().members.contains_key(&key));
