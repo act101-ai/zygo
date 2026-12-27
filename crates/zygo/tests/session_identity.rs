@@ -282,8 +282,8 @@ fn resume_before_first_text() {
     ws.members.insert("kaaaaaaaa".into(), m);
     assert!(commit(&mut ws, "kaaaaaaaa", "stale-launch", "one", None, false).is_none());
     assert!(commit(&mut ws, "kaaaaaaaa", "new-launch", "one", None, true).is_none());
-    assert_eq!(commit(&mut ws, "kaaaaaaaa", "new-launch", "one", Some("override"), false).unwrap().name, "override");
-    assert_eq!(commit(&mut ws, "kaaaaaaaa", "new-launch", "forked", None, true).unwrap().name, "override");
+    assert_eq!(commit(&mut ws, "kaaaaaaaa", "new-launch", "one", Some("override"), false).unwrap().expect("named selection").name, "override");
+    assert_eq!(commit(&mut ws, "kaaaaaaaa", "new-launch", "forked", None, true).unwrap().expect("named selection").name, "override");
     #[cfg(unix)]
     std::thread::scope(|scope| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);

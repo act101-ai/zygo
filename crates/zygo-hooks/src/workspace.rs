@@ -385,8 +385,9 @@ pub(crate) fn confirm_checkout(
     cleared: bool,
 ) -> anyhow::Result<()> {
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, false) else { return Ok(()) };
-    let Some(state) = c.store.read()? else { return Ok(()) };
-    if !requested && state.identities.is_empty() && state.checkouts.is_empty() {
+    // A normal launch can still show its session text when the workspace is unreadable.
+    // A requested checkout must pass the locked validation below.
+    if !requested && !matches!(c.store.read(), Ok(Some(state)) if !state.identities.is_empty() || !state.checkouts.is_empty()) {
         return Ok(());
     }
     let result = c.store.update_existing(snapshot::HOOK_WAIT, &mut |ws| {
