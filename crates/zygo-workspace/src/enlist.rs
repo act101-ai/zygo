@@ -1014,8 +1014,8 @@ mod tests {
         assert!(!store.dir().exists());
     }
 
-    #[test] // E§5.5: the exit write keeps a record with unread mail as `ended` and commits `pending`
-    fn enlist_leave_commits_pending_when_it_keeps_the_record() {
+    #[test] // Exit removes the active record and retains unread mail privately.
+    fn enlist_leave_retains_unread_mail_privately() {
         let t = TempDir::new().unwrap();
         let p = paths(t.path());
         let f = found(t.path(), false);
@@ -1031,6 +1031,13 @@ mod tests {
             .unwrap();
         leave(&p, &e, SID).unwrap();
         assert!(!store.read().unwrap().unwrap().members.contains_key(&e.key));
+        assert!(!mail_dir(&p, &e.ws_id).join(&e.key).exists());
+        let retained = mail_dir(&p, &e.ws_id).join("retained");
+        let owners: Vec<_> = fs::read_dir(retained).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(owners.len(), 1);
+        let messages: Vec<_> = fs::read_dir(&owners[0]).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(fs::read(&messages[0]).unwrap(), b"{}");
         // A leave of another session changes nothing.
         let before = fs::read(store.dir().join("workspace.json")).unwrap();
         leave(&p, &e, OTHER).unwrap();

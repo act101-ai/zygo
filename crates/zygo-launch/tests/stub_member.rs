@@ -847,8 +847,8 @@ mod enlisted {
         assert_eq!(retained_unread(&rig), 1);
     }
 
-    #[test] // E§5.5: an agent that is not spawned puts back the record that the start took over
-    fn enlist_agent_not_spawned_puts_the_previous_record_back() {
+    #[test] // A failed launch removes its new record and keeps retired mail.
+    fn enlist_agent_not_spawned_keeps_retired_mail() {
         let rig = harness::rig();
         seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
         mail_to(&rig, &derived(&rig, "app"));
@@ -863,7 +863,8 @@ mod enlisted {
         let r = launch(&rig, |o| o.enlist_name = Some(derived(&rig, "app")));
         assert_eq!(r.code, 2, "{}", r.stderr);
         assert!(!r.outcome.spawned);
-        assert_eq!(store(&rig).read().unwrap().unwrap().members[KEY], old);
+        // The stale record is swept, not taken over; rollback removes the new record.
+        assert!(store(&rig).read().unwrap().unwrap().members.is_empty());
         assert_eq!(unread(&rig, KEY), 0);
         assert_eq!(retained_unread(&rig), 1);
         // A new record goes; use another workspace so the retained mail stays intact.
