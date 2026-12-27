@@ -1541,12 +1541,22 @@ fn exit_in_calling_terminal() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
-    let h = common::workspace::Harness::new().unwrap();
-    h.config("");
-    assert!(Command::new("git").args(["init", "-q"]).current_dir(h.repo()).status().unwrap().success());
+    let h = ResumeHome::new();
+    let tmux = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|dir| dir.join("tmux")).find(|path| path.is_file()).expect("tmux 3.2 or later is required");
+    let version = Command::new(&tmux).arg("-V").output().unwrap();
+    let version_text = String::from_utf8_lossy(&version.stdout);
+    let version_number = version_text.split_whitespace().nth(1).unwrap_or("");
+    let mut parts = version_number.split('.');
+    let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|s| s.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok()).unwrap_or(0);
+    assert!(version.status.success() && (major, minor) >= (3, 2), "tmux 3.2 or later is required: {version_text}");
+    std::os::unix::fs::symlink(tmux, h.root().join("bin/tmux")).unwrap();
+    let mut git = Command::new(h.root().join("bin/git"));
+    git.env_clear();
+    common::scratch_home(&mut git, h.root());
+    assert!(git.args(["init", "-q"]).current_dir(h.repo()).status().unwrap().success());
     let tmp = tempfile::Builder::new().prefix("identity-exit-").tempdir_in("/tmp").unwrap();
     let agent = h.root().join("bin/claude");
-    assert!(agent.is_file());
     std::fs::write(
         &agent,
         format!(
@@ -1577,8 +1587,11 @@ case "$case_name" in *fail*) exit 7 ;; *) exit 0 ;; esac
     let shell = h.root().join("shell.sh");
     std::fs::write(&shell, "#!/bin/sh\nif [ \"$1\" = -c ]; then shift; exec /bin/sh -c \"$1\"; fi\nprintf ready > \"$HOME/shell.ready\"\nread -r release < \"$HOME/shell.fifo\"\n").unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::join_paths([h.root().join("bin"), h.root().join("git-bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
-    let output = Command::new("/usr/bin/python3")
+    let path = std::env::join_paths([h.root().join("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
+    let mut command = Command::new("/usr/bin/python3");
+    command.env_clear();
+    common::scratch_home(&mut command, h.root());
+    let output = command
         .args([
             "-I",
             "-c",
@@ -1589,6 +1602,8 @@ home = os.environ['HOME']
 binary = sys.argv[1]
 deadline = time.monotonic() + 8.7
 callers = []
+fifos = {}
+stage = "setup"
 
 def pump():
     remaining = deadline - time.monotonic()
@@ -1617,7 +1632,9 @@ def start(name, *flags):
     with open(os.path.join(home, 'case'), 'w') as f:
         f.write(name + "\n")
     if not (name == 'fast' or name.startswith('direct')):
-        os.mkfifo(os.path.join(home, name + '.fifo'))
+        path = os.path.join(home, name + '.fifo')
+        os.mkfifo(path)
+        fifos[name] = os.open(path, os.O_RDWR | os.O_NONBLOCK)
     pid, fd = pty.fork()
     if pid == 0:
         termios.tcsetwinsize(0, (48, 200))
@@ -1639,9 +1656,7 @@ def tmux(c, *args):
     return subprocess.run(['tmux', '-S', sock, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=max(.1, deadline-time.monotonic()))
 
 def release(name):
-    fd = os.open(os.path.join(home, name + '.fifo'), os.O_WRONLY | os.O_NONBLOCK)
-    os.write(fd, b'go\n')
-    os.close(fd)
+    os.write(fifos[name], b'go\n')
 
 def exited(c):
     if c['status'] is None:
@@ -1659,7 +1674,17 @@ def summary(c, out):
     assert out.count(needle) == 1, (c['name'], out.count(needle), out[-450:])
     return out.index(needle)
 
+def pane_closed(c):
+    result = tmux(c, 'list-panes', '-a', '-F', '#{pane_id}')
+    if result.returncode == 0:
+        return c['pane'].encode() not in result.stdout.splitlines()
+    message = result.stderr.decode(errors='replace').strip()
+    if message.startswith(('no server running on ', 'error connecting to ')) and ('No such file or directory' in message or message.startswith('no server running on ')):
+        return True
+    raise AssertionError('list-panes failed: ' + message)
+
 try:
+    stage = 'overlapping callers'
     a = start('a')
     b = start('b')
     assert a['tmux'] and b['tmux'] and a['pane'] != b['pane']
@@ -1670,16 +1695,19 @@ try:
     assert a['status'] == 0 and b['id'].encode() not in out, out
     pos = summary(a, out)
     assert b'\x1b[?1049l' in out[:pos], out
-    assert a['pane'].encode() not in tmux(b, 'list-panes', '-a', '-F', '#{pane_id}').stdout
-    assert b['pane'].encode() in tmux(b, 'list-panes', '-a', '-F', '#{pane_id}').stdout
+    panes = tmux(b, 'list-panes', '-a', '-F', '#{pane_id}')
+    assert panes.returncode == 0, panes.stderr
+    assert a['pane'].encode() not in panes.stdout.splitlines()
+    assert b['pane'].encode() in panes.stdout.splitlines()
     clients = tmux(b, 'list-clients', '-F', '#{client_tty}').stdout.decode().splitlines()
     assert len(clients) == 1, clients
     assert tmux(b, 'detach-client', '-t', clients[0]).returncode == 0
     out = finish(b)
     assert b'--resume=' not in out, out
     release('b')
-    wait(lambda: b['pane'].encode() not in tmux(b, 'list-panes', '-a', '-F', '#{pane_id}').stdout.splitlines())
+    wait(lambda: pane_closed(b))
 
+    stage = 'fast exit'
     fast = start('fast')
     out = finish(fast)
     assert fast['status'] == 0
@@ -1687,7 +1715,9 @@ try:
     if b'\x1b[?1049l' in out:
         assert b'\x1b[?1049l' in out[:pos], out
 
+    stage = 'failure pane'
     os.mkfifo(os.path.join(home, 'shell.fifo'))
+    fifos['shell'] = os.open(os.path.join(home, 'shell.fifo'), os.O_RDWR | os.O_NONBLOCK)
     fail = start('fail')
     release('fail')
     wait(lambda: os.path.exists(os.path.join(home, 'shell.ready')))
@@ -1698,15 +1728,21 @@ try:
     out = finish(fail)
     assert b'--resume=' not in out.split(b'\x1b[?1049l')[-1]
 
+    stage = 'direct exit'
     for name, code in [('direct', 0), ('direct-fail', 7)]:
         c = start(name, '--no-tmux')
         out = finish(c)
         assert c['status'] == code, (name, c['status'], out)
         assert not c['tmux'] and not c['pane']
         summary(c, out)
+except Exception as e:
+    print(f'{stage}: {type(e).__name__}: {str(e)[-500:]}', file=sys.stderr)
+    sys.exit(1)
 finally:
+    for fd in fifos.values():
+        os.close(fd)
     for sock in {c['tmux'].rsplit(',', 2)[0] for c in callers if c.get('tmux')}:
-        subprocess.run(['tmux', '-S', sock, 'kill-server'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['tmux', '-S', sock, 'kill-server'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
     for c in callers:
         if not exited(c):
             try:
@@ -1719,9 +1755,10 @@ finally:
 "#,
             env!("CARGO_BIN_EXE_zygo"),
         ])
-        .env_clear()
-        .envs(h.env())
         .env("PATH", path)
+        .env("SHELL", &shell)
+        .env("ZYGO_NO_UPDATE_CHECK", "1")
+        .env("GIT_CEILING_DIRECTORIES", h.root().parent().unwrap())
         .env("TERM", "xterm-256color")
         .env("TMUX_TMPDIR", tmp.path())
         .current_dir(h.repo())
