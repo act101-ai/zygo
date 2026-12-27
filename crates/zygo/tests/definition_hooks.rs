@@ -1495,6 +1495,13 @@ mod unix {
             for (name, agent, member) in [("s", "claude-code", false), ("m", "claude-code", true), ("o", "opencode", true)] {
                 let kind = if agent == "opencode" { "opencode".parse::<Agent>().unwrap() } else { "claude-code".parse::<Agent>().unwrap() };
                 let sd = session(fx, name, kind, member);
+                if member {
+                    fx.h.seed(WS_ID, &mut |w| {
+                        w.common_dir = fx.app.join(".git");
+                        w.main_root = fx.app.clone();
+                        w.members.get_mut(KEY).unwrap().zygo_session = Some(name.into());
+                    });
+                }
                 let stored = zygo_results::Store::put(&sd.results(), "Bash", None, RESULT.as_bytes()).unwrap();
                 let args = ["mcp", "--agent", agent];
                 let list = format!("{INIT}{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}}\n");

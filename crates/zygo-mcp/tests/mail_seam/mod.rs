@@ -63,6 +63,11 @@ pub fn live_sessions(paths: &Paths, ids: &[String]) -> Vec<FileLock> {
         .collect()
 }
 
+/// Install the mail selection in the session that calls the tools.
+pub fn activate_mail(paths: &Paths, dir: &zygo_core::session_dir::SessionDir) {
+    zygo_plugins::testing::default_set_active(paths, &["mail"]).unwrap().save(dir).unwrap();
+}
+
 /// The start of the sync child of a workspace: a recorder.
 pub trait Spawner: Send + Sync {
     fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()>;
