@@ -46,7 +46,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     blocks_prompt_while_stopping: false,
     arg_flags: ARG_FLAGS,
     cluster_value: |_, letter, rest| {
-        if letter == 'r' {
+        if letter == 'r' && !rest.is_empty() {
             Some(rest.strip_prefix('=').map_or(("", rest), |value| ("=", value)))
         } else {
             None

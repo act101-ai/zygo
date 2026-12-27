@@ -1419,12 +1419,11 @@ fn select_checkout(agent: Agent, opts: &mut LaunchOpts) -> anyhow::Result<()> {
     } else {
         request
     };
-    let verb = agent.spec().verb;
-    let native =
-        (verb == "claude" && !agent.spec().is_print(&opts.args)) || (verb == "opencode" && opts.args.first().is_some_and(|arg| arg == "run"));
+    let native = (agent == Agent::DEFAULT && !agent.spec().is_print(&opts.args))
+        || (agent.spec().session_id_flags == ["--session"] && opts.args.first().is_some_and(|arg| arg == "run"));
     match zygo_workspace::checkout::prepare(&main, &name, native)? {
         Some(path) => opts.cwd = path,
-        None if verb == "claude" => {
+        None if agent == Agent::DEFAULT => {
             let at = opts.args.iter().position(|arg| arg == "--").unwrap_or(opts.args.len());
             opts.args.splice(at..at, ["--worktree".to_string(), name]);
             opts.cwd = main;

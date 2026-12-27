@@ -12,8 +12,11 @@ fn inline_json(value: &str) -> bool {
     value.trim_start().starts_with('{')
 }
 
-fn lookup(table: &'static [ArgFlag], name: &str) -> Option<&'static ArgFlag> {
-    table.iter().find(|f| f.names.contains(&name))
+fn lookup(agent: Agent, name: &str) -> Option<&'static ArgFlag> {
+    static RESUME: ArgFlag = ArgFlag { names: &["--resume"], arity: Arity::Required, class: ArgClass::Session };
+    agent.spec().arg_flags.iter().find(|f| f.names.contains(&name)).or_else(|| {
+        (agent.spec().session_id_flags == ["--session"] && name == "--resume").then_some(&RESUME)
+    })
 }
 
 /// The launch arguments that AU30 lets the workspace save.
@@ -159,7 +162,6 @@ fn yields_to_subcommand(agent: Agent, token: &str, after: Option<&str>) -> bool 
 }
 
 fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
-    let table = agent.spec().arg_flags;
     let mut out = Walk::default();
     let mut next = 0;
     while next < args.len() {
@@ -184,7 +186,7 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
                 Some((name, value)) => (name, Some(value)),
                 None => (token.as_str(), None),
             };
-            let Some(flag) = lookup(table, name) else {
+            let Some(flag) = lookup(agent, name) else {
                 out.kept.push(token.clone());
                 let after = args.get(next).map(String::as_str);
                 if (agent.spec().unlisted_takes_value)(token, after) && !yields_to_subcommand(agent, token, after) {
@@ -199,10 +201,13 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
             let bool_value =
                 flag.arity == Arity::None && attached.is_none() && (agent.spec().unlisted_takes_value)(token, args.get(next).map(String::as_str));
             // OC-12 review L1: a subcommand word is not the value of a flag that is not a root value flag
-            let yields = attached.is_none() && yields_to_subcommand(agent, token, args.get(next).map(String::as_str));
+            let wrapper_resume = agent.spec().session_id_flags == ["--session"] && name == "--resume";
+            let yields = attached.is_none()
+                && ((!wrapper_resume && yields_to_subcommand(agent, token, args.get(next).map(String::as_str)))
+                    || (wrapper_resume && args.get(next).is_some_and(|value| value == "--")));
             let read = if bool_value {
                 ArgFlag { arity: Arity::Required, ..*flag }
-            } else if yields || (agent.spec().id == "agy" && args.get(next).is_some_and(|value| value == "--")) {
+            } else if yields || (agent.spec().session_id_flags == ["--conversation"] && args.get(next).is_some_and(|value| value == "--")) {
                 ArgFlag { arity: Arity::None, ..*flag }
             } else {
                 *flag
@@ -231,7 +236,7 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
             let mut ended = false;
             for (at, letter) in body.char_indices() {
                 let rest = &body[at + letter.len_utf8()..];
-                let flag = lookup(table, &format!("-{letter}"));
+                let flag = lookup(agent, &format!("-{letter}"));
                 let attached = attached_value(agent, flag, letter, rest);
                 let Some(flag) = flag else {
                     if attached.is_some() {
@@ -253,7 +258,7 @@ fn walk(agent: Agent, args: &[String], base: Option<&Path>) -> Walk {
                 let outcome = if !rest.is_empty() {
                     settle(flag, value, &[], &mut 0, base)
                 } else if yields_to_subcommand(agent, token, args.get(next).map(String::as_str))
-                    || (agent.spec().id == "agy" && args.get(next).is_some_and(|value| value == "--"))
+                    || (agent.spec().session_id_flags == ["--conversation"] && args.get(next).is_some_and(|value| value == "--"))
                 {
                     settle(&ArgFlag { arity: Arity::None, ..*flag }, value, args, &mut next, base)
                 } else {
