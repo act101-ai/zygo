@@ -48,6 +48,9 @@ pub(crate) struct LaunchOpenCode {
     pub(crate) yolo: bool,
     #[arg(long)]
     pub(crate) name: Option<String>,
+    /// Start in a linked checkout, with an optional name.
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    pub(crate) worktree: Option<String>,
     /// R§7.4: the saved pin of a `ws run` start; never a flag.
     #[arg(skip)]
     pub(crate) definition: Option<zygo_config::repo_def::Pin>,
@@ -72,6 +75,66 @@ pub(crate) const SHIM: Shim = Shim { id: zygo_launch::client::opencode::ID, memb
 /// The client of this shim: the launch adapter's id read as a client of `Agent::ALL`.
 pub(crate) fn this_client() -> Agent {
     zygo_launch::client::opencode::ID.parse().expect("the shim's ID is the id of a client of Agent::ALL")
+}
+
+/// Convert the wrapper selector while retaining the last effective selection.
+pub(crate) fn normalize_resume(args: &mut Vec<String>) {
+    let agent = this_client();
+    let all = zygo_workspace::args::occurrences(agent, args);
+    let end =
+        all.iter().find(|o| o.name == "--resume" && o.tokens.len() > 1 && args[o.tokens.end - 1] == "--").map_or(args.len(), |o| o.tokens.end - 1);
+    let occurrences = zygo_workspace::args::occurrences(agent, &args[..end]);
+    let selections: Vec<_> = occurrences.iter().filter(|o| matches!(o.name, "--resume" | "--session" | "--continue")).collect();
+    if !selections.iter().any(|o| o.name == "--resume") {
+        return;
+    }
+    let last = selections.len() - 1;
+    let mut output = Vec::with_capacity(args.len());
+    let mut at = 0;
+    while at < args.len() {
+        let token = &args[at];
+        let group: Vec<_> = selections.iter().enumerate().filter(|(_, o)| o.tokens.start == at).collect();
+        if group.is_empty() {
+            output.push(token.clone());
+            at += 1;
+            continue;
+        }
+        if token.starts_with("--") {
+            let (n, occurrence) = group[0];
+            if n == last {
+                output.push(if occurrence.name == "--resume" { token.replacen("--resume", "--session", 1) } else { token.clone() });
+                output.extend(args[at + 1..occurrence.tokens.end].iter().cloned());
+            }
+            at = occurrence.tokens.end;
+            continue;
+        }
+        let mut rebuilt = String::from("-");
+        let body = &token[1..];
+        let mut skip_value = false;
+        for (offset, letter) in body.char_indices() {
+            let rest = &body[offset + letter.len_utf8()..];
+            let flag = agent.spec().arg_flags.iter().find(|f| f.names.iter().any(|name| *name == format!("-{letter}")));
+            let attached = (agent.spec().cluster_value)(flag.map(|f| f.arity), letter, rest);
+            let selected = group.iter().find(|(_, o)| matches!((letter, o.name), ('c', "--continue") | ('s', "--session")));
+            let keep = selected.is_none_or(|(n, _)| *n == last);
+            if keep {
+                rebuilt.push(letter);
+                if attached.is_some() {
+                    rebuilt.push_str(rest);
+                }
+            } else if let Some((_, occurrence)) = selected {
+                skip_value |= occurrence.tokens.end > at + 1;
+            }
+            if attached.is_some() {
+                break;
+            }
+        }
+        if rebuilt.len() > 1 {
+            output.push(rebuilt);
+        }
+        at += 1 + usize::from(skip_value);
+    }
+    *args = output;
 }
 
 /// `zygo opencode`: launches OpenCode (§8.2); returns the process exit code.
@@ -125,6 +188,8 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
     let role_effort = parse_role_effort_flags(this_client().spec().verb, &a.role_effort)?;
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = a.rest.clone();
+    normalize_resume(&mut o.args);
+    o.worktree = a.worktree.clone();
     o.profile = a.profile.clone();
     o.server = a.server.clone();
     o.transport = a.transport;
@@ -174,6 +239,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
         compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         name: None,
+        worktree: None,
         definition: l.definition.clone(),
         tmux: false,
         no_tmux: false,
@@ -254,6 +320,7 @@ mod tests {
             learn_capture: None,
             yolo: true,
             name: None,
+            worktree: None,
             definition: None,
             tmux: false,
             no_tmux: false,

@@ -22,6 +22,8 @@ use zygo_workspace::up::{find_checkout, GIT_BOUND};
 use super::verbs::VerbCtx;
 use super::{cwd_error, op5, user_config, UsageError};
 
+pub(super) const VERB: &str = "mail";
+
 /// The line when neither `ZYGO_WORKSPACE` nor the checkout of the current folder names a workspace: the text of
 /// `zygo workspace`, with the `zygo: ` prefix of every mail CLI error line (FX-28 step 10; the slash form gives the
 /// same line, N42).
@@ -90,7 +92,7 @@ impl MailPlugin {
             let opts = opts.clone();
             let Some(plugins) = super::plugin_verbs::open_with(paths, sd, &|| super::plugin_verbs::local_merged(paths), opts) else { continue };
             let (session, _scratch) = plugins.into_parts();
-            let Some(verb) = session.first_party_contribution(Point::Verb, "zygo-mail", "mail") else { continue };
+            let Some(verb) = session.first_party_contribution(Point::Verb, "zygo-mail", VERB) else { continue };
             return Some(MailPlugin { session, verb, _scratch });
         }
         None
@@ -120,6 +122,14 @@ fn verb_result(r: Result<VerbOut, String>) -> anyhow::Result<String> {
 /// `/zygo:mail [ls [<name>]]` (D2): lists only; any other args are a usage error and read nothing.
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     op5()?;
+    if args.first().is_some_and(|a| a == "pair" || a == "unpair") {
+        return Err(anyhow!("Run zygo mail pair or zygo mail unpair in your own terminal."));
+    }
+    if args == ["pairs"] {
+        let cwd = std::env::current_dir().map_err(|e| anyhow!(cwd_error(&e)))?;
+        let ws = workspace_of(&ctx.paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), SLASH_GIT_BOUND)?;
+        return super::mail_pair::list_for(&ctx.paths, &ws.id);
+    }
     let name = match args {
         [] => None,
         [l] if l == "ls" => None,

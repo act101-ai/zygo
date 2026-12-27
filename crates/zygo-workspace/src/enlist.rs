@@ -162,8 +162,12 @@ pub fn next_name(ws: &mut Workspace, names: &[String]) -> Option<String> {
 /// The agent session that a launch with the arguments `args` resumes: the value of its own session argument. A fork is
 /// a new identity.
 pub fn resume_of(kind: Agent, args: &[String]) -> Option<String> {
-    let fork = args.iter().take_while(|a| *a != "--").any(|a| a == "--fork-session" || a == "--fork");
-    own_session(kind, args).filter(|_| !fork)
+    let (resume, session, fork) = crate::selection::effective(kind, args);
+    if resume && !fork {
+        session
+    } else {
+        None
+    }
 }
 
 /// What a resume of a listed agent session gets back.
@@ -175,6 +179,17 @@ pub struct Resumed {
     pub key: String,
     /// A record of another session, or a saved pane of one, has the name now.
     pub held: bool,
+}
+
+/// The launch that currently owns a member, including an unconfirmed start.
+pub fn owner(m: &MemberRecord) -> Option<&str> {
+    m.pending.as_ref().map(|p| p.zygo_session.as_str()).or(m.zygo_session.as_deref())
+}
+
+/// Check that no member was replaced while the mail lock was held.
+pub fn same_owners(before: &Workspace, after: &Workspace) -> bool {
+    before.members.len() == after.members.len()
+        && before.members.iter().all(|(key, member)| after.members.get(key).is_some_and(|current| owner(member) == owner(current)))
 }
 
 /// A record of the agent session `own` of client `kind`.
@@ -317,9 +332,26 @@ fn sweep_with(store: &Store, keep: Duration, now: u64, bound: Duration, closed: 
         if !mail_held {
             return Vec::new();
         }
+        let Ok(Some(ws)) = store.read() else { return Vec::new() };
+        for (key, member) in &ws.members {
+            if store.live_session(member).is_none()
+                && (member.direct
+                    || (closed
+                        && member.state == MemberState::Ended
+                        && !ws.saved_panes().any(|pane| pane.key == *key)
+                        && !ws.fresh_members.contains(key)))
+                && let Some(owner) = owner(member)
+                && crate::mail::retire_locked(store, key, owner).is_err()
+            {
+                return Vec::new();
+            }
+        }
         let mut gone: Vec<String> = Vec::new();
-        let written = store.update_existing(bound, &mut |ws| {
-            gone = sweep_held(store, ws, keep, at, closed);
+        let written = store.update_existing(bound, &mut |current| {
+            if !same_owners(&ws, current) {
+                bail!("workspace members changed during mail retirement");
+            }
+            gone = sweep_held(store, current, keep, at, closed);
             Ok(())
         });
         if !matches!(written, Ok(Some(_))) {
@@ -436,6 +468,35 @@ pub fn join_at(
     keep: Duration,
     mail_wait: Duration,
 ) -> Result<Enlisted, JoinError> {
+    join_at_inner(paths, found, session, start, name, keep, mail_wait, false)
+}
+
+/// Joins for a launcher that confirms the selected session through its callback.
+#[allow(clippy::too_many_arguments)]
+pub fn join_at_deferred(
+    paths: &Paths,
+    found: &Found,
+    session: &str,
+    start: &JoinStart,
+    name: Option<&str>,
+    keep: Duration,
+    mail_wait: Duration,
+) -> Result<Enlisted, JoinError> {
+    join_at_inner(paths, found, session, start, name, keep, mail_wait, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn join_at_inner(
+    paths: &Paths,
+    found: &Found,
+    session: &str,
+    start: &JoinStart,
+    name: Option<&str>,
+    keep: Duration,
+    mail_wait: Duration,
+    defer_confirmation: bool,
+) -> Result<Enlisted, JoinError> {
+    let trust_selection = !defer_confirmation || start.events_off;
     let failed = |t: String| JoinError::Failed(t);
     if !valid_session_id(session) {
         return Err(failed("invalid session id".into()));
@@ -453,14 +514,30 @@ pub fn join_at(
     let gone_line = format!("no workspace state for {id}");
     let own = own_session(start.kind, &start.args);
     let resume = resume_of(start.kind, &start.args);
-    with_exclusive(&store, mail_wait, |mail_held| {
+    let enlisted = with_exclusive(&store, mail_wait, |mail_held| {
+        if !mail_held {
+            return Err(failed("mail lock busy".into()));
+        }
+        let before = store.read().map_err(|e| failed(e.to_string()))?;
+        if let Some(ws) = &before {
+            for (key, member) in &ws.members {
+                if member.direct
+                    && store.live_session(member).is_none()
+                    && let Some(owner) = owner(member)
+                {
+                    crate::mail::retire_locked(&store, key, owner).map_err(|e| failed(e.to_string()))?;
+                }
+            }
+        }
         let mut out = None;
         let mut held_line = None;
         let mut reason = None;
         let mut gone: Vec<String> = Vec::new();
-        let mut moved: Vec<String> = Vec::new();
         let mut note = None;
         let mut write = |ws: &mut Workspace| {
+            if before.as_ref().is_some_and(|old| !same_owners(old, ws)) {
+                bail!("workspace members changed during mail retirement");
+            }
             gone.clear();
             let mut created = false;
             if ws.name.is_empty() {
@@ -485,12 +562,12 @@ pub fn join_at(
                 reason = Some(format!("agent session {own} belongs to pane {other}"));
                 bail!("W-C9");
             }
-            // The key of the stale record whose name this session takes, or none for a new key.
+            // Only a confirmed resume can recover an earlier key; a reused name gets a fresh key.
             let mut back: Option<Resumed> = None;
             let (taken_key, member_name) = match name {
                 Some(n) => match holder(&store, ws, n, mail_held) {
                     None => (None, Some(n.to_string())),
-                    Some((k, true)) => (Some(k), Some(n.to_string())),
+                    Some((_k, true)) => (None, Some(n.to_string())),
                     Some((k, false)) => {
                         let line = if ws.members.get(&k).is_some_and(|m| m.direct) {
                             format!("zygo: name {n} belongs to a running session ({k}); nothing started")
@@ -519,7 +596,11 @@ pub fn join_at(
             };
             let key = taken_key.unwrap_or_else(|| loop {
                 let k = new_pane_key();
-                if !ws.members.contains_key(&k) && !ws.saved_panes().any(|p| p.key == k) && !ws.fresh_members.contains(&k) {
+                if !ws.members.contains_key(&k)
+                    && !before.as_ref().is_some_and(|old| old.members.contains_key(&k))
+                    && !ws.saved_panes().any(|p| p.key == k)
+                    && !ws.fresh_members.contains(&k)
+                {
                     break k;
                 }
             });
@@ -539,14 +620,25 @@ pub fn join_at(
             rec.program = start.program.clone();
             rec.state = MemberState::Running;
             rec.name_derived = back.as_ref().map_or(name.is_none() && member_name.is_some(), |r| r.name_derived);
-            // A listed session is known before a hook commits it.
-            rec.agent_session = back.as_ref().and_then(|_| resume.clone());
+            // A deferred selection is confirmed only by the callback.
+            rec.agent_session = trust_selection.then(|| resume.clone()).flatten();
             rec.name = member_name.clone();
             rec.direct = true;
-            if let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
-                moved = take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
+            if trust_selection && let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
+                take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
+            if trust_selection
+                && note.is_none()
+                && let Some(selected) = resume.as_deref()
+            {
+                if crate::selection::commit(ws, &key, session, selected, name, false).is_none() {
+                    held_line = Some("zygo: the selected session identity is already in use; nothing started".to_string());
+                    bail!("the selected session identity is already in use");
+                }
+                rec = ws.members.get(&key).cloned().unwrap_or(rec);
+            }
+            let member_name = rec.name.clone();
             out = Some(Enlisted {
                 ws_id: id.clone(),
                 key,
@@ -578,11 +670,19 @@ pub fn join_at(
         for k in &gone {
             let _ = remove_maildir_held(&store, k);
         }
-        if mail_held && let Some(e) = &out {
-            move_mail(&store, &moved, &e.key);
-        }
         out.ok_or_else(|| failed("could not write the member record".into()))
-    })
+    })?;
+    if trust_selection
+        && let Some(selected) = resume.as_deref()
+        && let Err(err) = crate::mail::restore(&store, &enlisted.key, session, start.kind, selected)
+    {
+        let message = match leave(paths, &enlisted, session) {
+            Ok(()) => err.to_string(),
+            Err(cleanup) => format!("{err}; could not clean up failed launch: {cleanup}"),
+        };
+        return Err(failed(message));
+    }
+    Ok(enlisted)
 }
 
 /// The commit of the exit write (E§5.5, as `record_exit` of the member wrapper): a `pending` of `session` that no hook
@@ -605,35 +705,50 @@ fn commit_pending(m: &mut MemberRecord, session: &str) {
 /// The undo of a direct start whose agent was not spawned (E§5.5, the rule of `undo_start` of the member wrapper),
 /// under `lock` (at most [`WAIT`]): when the record of `e.key` is still exactly `e.written`, the record of `e.previous`
 /// comes back, or the key loses its record when there was none. A record that another write changed since, and a state
-/// that is gone, do not change. The maildir is not touched.
+/// that is gone, do not change. Restored mail is retired before the record is reverted.
 pub fn undo(paths: &Paths, e: &Enlisted) -> anyhow::Result<()> {
     let store = Store::open(paths, &e.ws_id);
-    let mut same = false;
-    let written = store.update_existing(WAIT, &mut |ws| {
-        same = ws.members.get(&e.key) == Some(&e.written);
-        if !same {
-            bail!("the record changed");
+    with_exclusive(&store, WAIT, |mail_held| {
+        if !mail_held {
+            bail!("mail lock busy");
         }
-        match &e.previous {
-            Some(r) => {
-                ws.members.insert(e.key.clone(), r.clone());
+        if !store.read()?.is_some_and(|ws| ws.members.get(&e.key) == Some(&e.written)) {
+            return Ok(());
+        }
+        let mut expected = e.written.clone();
+        if expected.agent_session.is_some()
+            && let Some(session) = owner(&expected).map(str::to_owned)
+        {
+            crate::mail::retire_locked(&store, &e.key, &session)?;
+            expected.extra.insert("mail_retired".into(), serde_json::Value::String(session));
+        }
+        let mut same = false;
+        let written = store.update_existing(WAIT, &mut |ws| {
+            same = ws.members.get(&e.key) == Some(&expected);
+            if !same {
+                bail!("the record changed");
             }
-            None if no_unread(paths, &e.ws_id, &e.key) => {
-                ws.members.remove(&e.key);
-            }
-            None => {
-                if let Some(m) = ws.members.get_mut(&e.key) {
-                    m.state = MemberState::Ended;
+            match &e.previous {
+                Some(r) => {
+                    ws.members.insert(e.key.clone(), r.clone());
+                }
+                None if no_unread(paths, &e.ws_id, &e.key) => {
+                    ws.members.remove(&e.key);
+                }
+                None => {
+                    if let Some(m) = ws.members.get_mut(&e.key) {
+                        m.state = MemberState::Ended;
+                    }
                 }
             }
+            Ok(())
+        });
+        match written {
+            Ok(_) => Ok(()),
+            Err(_) if !same => Ok(()),
+            Err(err) => Err(anyhow!("{err}")),
         }
-        Ok(())
-    });
-    match written {
-        Ok(_) => Ok(()),
-        Err(_) if !same => Ok(()),
-        Err(err) => Err(anyhow!("{err}")),
-    }
+    })
 }
 
 /// The end of the session of [`join`] (E§5.5), under `mail/lock` held exclusive and then `lock`: the record of `e.key`,
@@ -642,6 +757,7 @@ pub fn undo(paths: &Paths, e: &Enlisted) -> anyhow::Result<()> {
 /// and the sweep removes it later. A state that is gone and a record of another session change nothing.
 pub fn leave(paths: &Paths, e: &Enlisted, session: &str) -> anyhow::Result<()> {
     let store = Store::open(paths, &e.ws_id);
+    crate::mail::retire(&store, &e.key, session)?;
     with_exclusive(&store, WAIT, |mail_held| {
         let (mut own, mut removed) = (false, false);
         let written = store.update_existing(WAIT, &mut |ws| {
@@ -789,7 +905,7 @@ mod tests {
             (m.state, m.direct, m.name_derived, m.name.as_deref()),
             (MemberState::Running, true, true, Some(name_candidates("app", &e.ws_id)[0].as_str()))
         );
-        assert_eq!((m.zygo_session.as_deref(), m.agent_session.as_deref()), (Some(SID), None));
+        assert_eq!((m.zygo_session.as_deref(), m.agent_session.as_deref()), (Some(SID), Some(OWN)));
         let pd = m.pending.clone().unwrap();
         assert_eq!((pd.zygo_session.as_str(), pd.agent_session.as_deref(), pd.own_session), (SID, Some(OWN), true));
         assert_ne!(pd.started_at, 0);
@@ -821,7 +937,7 @@ mod tests {
         assert_eq!(fs::read(store.dir().join("workspace.json")).unwrap(), before);
         // Another id, or a value after `--`, is no conflict.
         assert!(join(&p, &f, &start(&["--", "--resume", OWN])).is_ok());
-        assert!(join(&p, &f, &start(&["--resume", "x-9"])).is_ok());
+        join(&p, &f, &start(&["--resume", "22222222-2222-4222-8222-222222222222"])).unwrap();
     }
 
     #[test] // W-C9 (E§5.4): an ended record and a stale record hold no id
@@ -865,11 +981,10 @@ mod tests {
         stale.name_derived = true;
         let store = seed(&p, &f, &[("kaaaaaaaa", stale.clone())]);
         unread_mail(&p, &workspace_id(&f.common_dir), "kaaaaaaaa");
-        let e = join(&p, &f, &start(&["--resume", "c-1"])).unwrap();
-        assert_eq!((e.key.as_str(), e.previous.clone()), ("kaaaaaaaa", Some(stale.clone())));
-        assert_ne!(store.read().unwrap().unwrap().members["kaaaaaaaa"], stale);
+        let e = join(&p, &f, &start(&[])).unwrap();
+        assert_eq!(e.previous, None);
         undo(&p, &e).unwrap();
-        assert_eq!(store.read().unwrap().unwrap().members["kaaaaaaaa"], stale);
+        assert!(!store.read().unwrap().unwrap().members.contains_key(&e.key));
     }
 
     #[test] // E§5.5: a new record goes; a record that another write changed since stays
@@ -899,8 +1014,8 @@ mod tests {
         assert!(!store.dir().exists());
     }
 
-    #[test] // E§5.5: the exit write keeps a record with unread mail as `ended` and commits `pending`
-    fn enlist_leave_commits_pending_when_it_keeps_the_record() {
+    #[test] // Exit removes the active record and retains unread mail privately.
+    fn enlist_leave_retains_unread_mail_privately() {
         let t = TempDir::new().unwrap();
         let p = paths(t.path());
         let f = found(t.path(), false);
@@ -915,11 +1030,14 @@ mod tests {
             })
             .unwrap();
         leave(&p, &e, SID).unwrap();
-        let m = store.read().unwrap().unwrap().members[&e.key].clone();
-        assert_eq!((m.state, m.pending.clone(), m.zygo_session.as_deref()), (MemberState::Ended, None, Some(SID)));
-        assert!(m.first_started_at.is_some_and(|s| s != 0));
-        // The own session argument is not committed: only a hook commits it.
-        assert_eq!(m.agent_session, None);
+        assert!(!store.read().unwrap().unwrap().members.contains_key(&e.key));
+        assert!(!mail_dir(&p, &e.ws_id).join(&e.key).exists());
+        let retained = mail_dir(&p, &e.ws_id).join("retained");
+        let owners: Vec<_> = fs::read_dir(retained).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(owners.len(), 1);
+        let messages: Vec<_> = fs::read_dir(&owners[0]).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(fs::read(&messages[0]).unwrap(), b"{}");
         // A leave of another session changes nothing.
         let before = fs::read(store.dir().join("workspace.json")).unwrap();
         leave(&p, &e, OTHER).unwrap();

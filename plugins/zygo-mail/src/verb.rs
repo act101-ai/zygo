@@ -88,23 +88,51 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
         Ok(None) => return Output::err(format!("zygo: no workspace with id {id}"), 1),
         Err(e) => return Output::err(e, 1),
     };
+    if matches!(a.first(), Some(&"ls" | &"read")) {
+        if let Err(e) = mail::peer_intake(host, &p) {
+            eprintln!("{e}");
+        }
+    }
     match a.as_slice() {
+        ["pairs", _] => match host.peer_command(&["mail".into(), "pairs".into(), "--ws-id".into(), id.into()], 2000) {
+            Ok(text) => Output::out(text),
+            Err(e) => Output::err(e, 1),
+        },
+        ["pair" | "unpair", _, ..] => Output::err("zygo: run pairing changes in your own shell with zygo mail pair or zygo mail unpair\n".into(), 1),
         ["ls", _] => {
+            let (_lock, ws) = match mail::checked_mail(host, &p, None) {
+                Ok(pair) => pair,
+                Err(e) => return Output::err(e.to_string(), 1),
+            };
             let mut text = ls_members(&p, &ws);
+            drop(_lock);
             if let Some(l) = cli::sync_line(&sync_paths, &ws) {
                 text.push('\n');
                 text.push_str(&l);
             }
             Output::out(text)
         }
-        ["ls", _, member, shown] => match one_member(&ws, member, shown, "ls") {
-            Ok(key) => match store::list(&p.mail_dir(), &key) {
-                Ok(l) if l.is_empty() => Output::out("no new messages".into()),
-                Ok(l) => Output::out(l.iter().map(|s| format!("{} {} {}", esc(&s.id), esc(&s.from), esc(&s.subject))).collect::<Vec<_>>().join("\n")),
-                Err(e) => Output::err(e.to_string(), 1),
-            },
-            Err(o) => o,
-        },
+        ["ls", _, member, shown] => {
+            let (_lock, current) = match mail::checked_mail(host, &p, None) {
+                Ok(pair) => pair,
+                Err(e) => return Output::err(e.to_string(), 1),
+            };
+            match one_member(&current, member, shown, "ls") {
+                Ok(key) => {
+                    if let Err(e) = mail::check_caller(host, &p, &current, Some(&key)) {
+                        return Output::err(e.to_string(), 1);
+                    }
+                    match store::list(&p.mail_dir(), &key) {
+                        Ok(l) if l.is_empty() => Output::out("no new messages".into()),
+                        Ok(l) => Output::out(
+                            l.iter().map(|s| format!("{} {} {}", esc(&s.id), esc(&s.from), esc(&s.subject))).collect::<Vec<_>>().join("\n"),
+                        ),
+                        Err(e) => Output::err(e.to_string(), 1),
+                    }
+                }
+                Err(o) => o,
+            }
+        }
         ["key", _, member, verb] => match one_member(&ws, member, member, verb) {
             Ok(key) => Output::out(key),
             Err(o) => o,
@@ -117,7 +145,25 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
         ["send", _, pane, to, subject, body] => {
             let pane = (*pane != "-").then_some(*pane);
             let mut to = to.to_string();
+            if to.split_once('@').is_some_and(|(_, host)| host.starts_with("ws:")) {
+                return match mail::peer_send(host, &p, pane, &to, subject, body) {
+                    Ok(reply) => {
+                        match reply.get("sent").and_then(|s| s.as_array()).and_then(|s| s.first()).and_then(|s| s.get("id")).and_then(|s| s.as_str())
+                        {
+                            Some(id) => Output::out(format!("sent {} to {}\n", esc(id), esc(&to))),
+                            None => Output::err("zygo: invalid peer send reply\n".into(), 1),
+                        }
+                    }
+                    Err(e) => Output::err(format!("{e}\n"), 1),
+                };
+            }
             if to.contains('@') {
+                {
+                    let (_lock, _) = match mail::checked_mail(host, &p, pane) {
+                        Ok(pair) => pair,
+                        Err(e) => return Output::err(format!("{e}\n"), 1),
+                    };
+                }
                 match cli::route(&sync_paths, &ws, pane, &to, subject, body, "mail send") {
                     Err(e) => return Output::err(format!("{e}\n"), 1),
                     Ok(Route::Sent { id, to }) => {
@@ -202,7 +248,10 @@ fn member(ws: &Workspace, key: &str) -> String {
 /// resolve error (exit 1).
 fn one_member(ws: &Workspace, m: &str, shown: &str, verb: &str) -> Result<String, Output> {
     let m = cli::member_arg(ws, m).map_err(|e| Output::err(e, 1))?;
-    let mut t = mail::resolve(ws, &m, None).map_err(|e| Output::err(e.to_string(), 1))?;
+    let mut t = mail::resolve(ws, &m, None).map_err(|e| match e {
+        store::MailError::AmbiguousTarget { .. } => Output::err(format!("zygo mail {verb}: {shown} is not one member"), 2),
+        e => Output::err(e.to_string(), 1),
+    })?;
     if t.len() != 1 {
         return Err(Output::err(format!("zygo mail {verb}: {shown} is not one member"), 2));
     }

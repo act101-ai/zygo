@@ -321,13 +321,59 @@ pub(crate) fn has_session_id(m: &MemberRecord) -> bool {
     m.agent_session.is_some() || m.pending.as_ref().is_some_and(|p| p.agent_session.is_some())
 }
 
+/// Retire the selected launches before a state update removes their records.
+/// The mail lock prevents delivery while the update rechecks the launch owners.
+pub(crate) fn update_retiring(
+    store: &Store,
+    selected: &dyn Fn(&Workspace, &str, &MemberRecord) -> bool,
+    update: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>,
+) -> anyhow::Result<Workspace> {
+    if store.read()?.is_none() {
+        return Ok(store.update(LOCK_WAIT, &mut |ws| {
+            if ws.members.iter().any(|(key, m)| selected(ws, key, m)) {
+                anyhow::bail!("member appeared during workspace creation");
+            }
+            update(ws)
+        })?);
+    }
+    mail::ensure_mail_root(&store.dir().join("mail"))?;
+    mail::with_exclusive(store, MAIL_LOCK_WAIT, |locked| {
+        if !locked {
+            anyhow::bail!("mail lock busy");
+        }
+        let owners = |ws: &Workspace| -> BTreeMap<String, (Option<String>, Option<String>)> {
+            ws.members
+                .iter()
+                .filter(|(key, m)| selected(ws, key, m))
+                .map(|(key, m)| (key.clone(), (m.zygo_session.clone(), m.pending.as_ref().map(|p| p.zygo_session.clone()))))
+                .collect()
+        };
+        let current = store.read()?.ok_or_else(|| anyhow::anyhow!("workspace missing"))?;
+        let before = owners(&current);
+        if before.keys().any(|key| member_live(store, &current, key)) {
+            anyhow::bail!("cannot retire a live member");
+        }
+        for (key, (committed, pending)) in &before {
+            if let Some(session) = pending.as_deref().or(committed.as_deref()) {
+                mail::retire_locked(store, key, session)?;
+            }
+        }
+        Ok(store.update(LOCK_WAIT, &mut |ws| {
+            if owners(ws) != before || before.keys().any(|key| member_live(store, ws, key)) {
+                anyhow::bail!("member launch changed during mail retirement");
+            }
+            update(ws)
+        })?)
+    })
+}
+
 /// The line of AU67 for a `building` state that names no build plan (a file of an older zygo).
 pub(crate) fn no_build_plan_line(name: &str) -> String {
     format!("zygo: {}: the state has no build plan (an older zygo wrote it); its layout and members stay", esc(name))
 }
 
 /// Takes back the plan of a build that did not finish (Round 3 R3-2), in the write that sets `phase = down`: a loadout
-/// plan clears `windows[]` and `panes[]`, deletes the `fresh_members` records that have no agent session id and adds 1
+/// plan clears `windows[]` and `panes[]`, deletes `fresh_members` records without a launch or agent session and adds 1
 /// to `snapshot_seq`; a restore plan keeps everything. Then `build_plan` and `fresh_members` are cleared. `false` when
 /// no plan is saved (a file of an older zygo): everything stays, and the caller prints [`no_build_plan_line`].
 pub(crate) fn take_back_plan(c: &mut Workspace) -> bool {
@@ -336,7 +382,7 @@ pub(crate) fn take_back_plan(c: &mut Workspace) -> bool {
             c.windows.clear();
             c.panes.clear();
             for k in &c.fresh_members {
-                if c.members.get(k).is_some_and(|m| !has_session_id(m)) {
+                if c.members.get(k).is_some_and(|m| !has_session_id(m) && m.zygo_session.is_none() && m.pending.is_none()) {
                     c.members.remove(k);
                 }
             }
@@ -1805,8 +1851,14 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     let planned_names: Vec<String> =
         if plan.from_loadout { plan.fresh.values().filter_map(|m| m.valid_name().map(String::from)).collect() } else { Vec::new() };
     fire(store.dir(), "before_plan_write").map_err(tmux_err)?;
-    let written = store
-        .update(LOCK_WAIT, &mut |cur| {
+    let written = update_retiring(
+        &store,
+        &|ws, key, m| {
+            plan.from_loadout
+                && direct_name_clash(&store, ws, &planned_names).is_none()
+                && ((opts.reset && !m.direct) || plan.fresh.contains_key(key))
+        },
+        &mut |cur| {
             let names: Vec<String> =
                 if plan.from_loadout { planned_names.clone() } else { cur.saved_panes().filter_map(|p| p.valid_name().map(String::from)).collect() };
             if let Some(line) = direct_name_clash(&store, cur, &names) {
@@ -1877,8 +1929,9 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             }
             cur.snapshot_seq += 1;
             Ok(())
-        })
-        .map_err(write_err)?;
+        },
+    )
+    .map_err(|e| fail(format!("zygo: {e:#}")))?;
     if let Some(line) = clash_line {
         return Err(fail(line));
     }
@@ -2067,7 +2120,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             .update(LOCK_WAIT, &mut |c| {
                 c.panes.retain(|p| !not_built.contains(&p.key));
                 for k in &not_built {
-                    if plan.fresh.contains_key(k) {
+                    if plan.fresh.contains_key(k) && c.members.get(k).is_some_and(|m| m.zygo_session.is_none() && m.pending.is_none()) {
                         c.members.remove(k);
                     }
                 }
@@ -2182,7 +2235,7 @@ fn apply_restore(cur: &mut Workspace, plan: &Plan, forgotten: &mut BTreeMap<Stri
     }
     for k in &plan.forget {
         // The record as it is under `lock`: one that got an id or a pending start since the read stays.
-        if cur.members.get(k).is_some_and(|m| !has_session_id(m) && m.pending.is_none())
+        if cur.members.get(k).is_some_and(|m| !has_session_id(m) && m.zygo_session.is_none() && m.pending.is_none())
             && let Some(m) = cur.members.remove(k)
         {
             forgotten.insert(k.clone(), m);

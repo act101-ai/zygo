@@ -60,6 +60,7 @@ fn ws() -> Workspace {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
         m.zygo_session = Some(session_of(k));
+        m.state = zygo_workspace::state::MemberState::Running;
         ws.members.insert(k.into(), m);
     }
     ws
@@ -97,7 +98,7 @@ struct X {
 fn setup() -> X {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path());
-    let sd = SessionDir::new(d.path().join("session"));
+    let sd = SessionDir::new(p.sessions_dir.join(session_of(LEAD)));
     sd.create().unwrap();
     // PH-21: the mail tools are of the plugin `zygo-mail` of the default set, as a launch installs it.
     zygo_plugins::testing::install_default_set(&p).unwrap();
@@ -326,11 +327,17 @@ fn subjects(v: &Value) -> Vec<String> {
 
 #[test]
 fn read_returns_at_most_max_oldest_first_and_moves_them() {
-    let x = setup();
+    let mut x = setup();
+    x.sd = SessionDir::new(x.p.sessions_dir.join(session_of(ELENA)));
+    mail_seam::activate_mail(&x.p, &x.sd);
     seed(&x.p, 12);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
     let r = |a: Value| call(&t, "mail_read", a);
+    state(&x.p, |w| w.members.get_mut(ELENA).unwrap().zygo_session = Some("newlauncher".into()));
+    assert!(r(json!({})).is_err(), "a stale launcher must not read mail");
+    assert_eq!(new_ids(&x.p, ELENA).len(), 12);
+    state(&x.p, |_| {});
     let v = r(json!({})).unwrap();
     assert_eq!(subjects(&v), (0..10).map(|i| format!("s{i}")).collect::<Vec<_>>());
     assert_eq!(new_ids(&x.p, ELENA).len(), 2);
@@ -341,7 +348,9 @@ fn read_returns_at_most_max_oldest_first_and_moves_them() {
 
 #[test]
 fn read_bad_max_is_invalid_params() {
-    let x = setup();
+    let mut x = setup();
+    x.sd = SessionDir::new(x.p.sessions_dir.join(session_of(ELENA)));
+    mail_seam::activate_mail(&x.p, &x.sd);
     seed(&x.p, 2);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
@@ -353,7 +362,9 @@ fn read_bad_max_is_invalid_params() {
 
 #[test]
 fn list_returns_count_subjects_and_current_names_without_a_move() {
-    let x = setup();
+    let mut x = setup();
+    x.sd = SessionDir::new(x.p.sessions_dir.join(session_of(ELENA)));
+    mail_seam::activate_mail(&x.p, &x.sd);
     seed(&x.p, 2);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());

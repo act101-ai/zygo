@@ -596,6 +596,14 @@ mod enlisted {
         mail_store::unread(&mail_dir(&rig.paths, &ws_id(rig)), key).unwrap()
     }
 
+    fn retained_unread(rig: &Rig) -> usize {
+        let retained = mail_dir(&rig.paths, &ws_id(rig)).join("retained");
+        if !retained.exists() {
+            return 0;
+        }
+        std::fs::read_dir(retained).unwrap().map(|owner| std::fs::read_dir(owner.unwrap().path()).unwrap().count()).sum()
+    }
+
     fn state_bytes(rig: &Rig) -> Vec<u8> {
         std::fs::read(store(rig).dir().join("workspace.json")).unwrap()
     }
@@ -752,12 +760,21 @@ mod enlisted {
         assert_eq!(snapshot_files(store(&rig).dir()), Vec::<String>::new());
     }
 
-    #[test] // E§5.3: a new session is a new identity: a stale record keeps its name, its key and its mail
+    #[test] // A new session cannot access a stale session's retained mail.
     fn enlist_start_takes_no_mailbox_of_a_stale_record() {
         let rig = harness::rig();
         seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
         mail_to(&rig, &derived(&rig, "app"));
-        let (r, ws) = running(&rig, "a", |_| {}, || store(&rig).read().unwrap().unwrap());
+        let (r, (ws, new_unread)) = running(
+            &rig,
+            "a",
+            |_| {},
+            || {
+                let ws = store(&rig).read().unwrap().unwrap();
+                let key = captured(&rig, "env.json")["ZYGO_PANE"].as_str().unwrap().to_string();
+                (ws, unread(&rig, &key))
+            },
+        );
         assert_eq!(r.code, 0, "{}", r.stderr);
         let key = r.cap.env.get("ZYGO_PANE").cloned().unwrap();
         assert_ne!(key, KEY);
@@ -765,8 +782,11 @@ mod enlisted {
         let second = name_candidates("app", &ws_id(&rig)).remove(1);
         assert_eq!((m.agent_session.clone(), m.state, m.name.as_deref()), (None, MemberState::Running, Some(second.as_str())));
         assert_eq!(m.zygo_session.as_deref(), r.cap.env.get("ZYGO_SESSION").map(String::as_str));
-        assert_eq!(ws.members[KEY].state, MemberState::Ended);
-        assert_eq!(unread(&rig, KEY), 1);
+        // Retirement closes the address and retains unread mail for the old session, not its replacement.
+        assert!(!ws.members.contains_key(KEY));
+        assert_eq!(new_unread, 0);
+        assert_eq!(unread(&rig, KEY), 0);
+        assert_eq!(retained_unread(&rig), 1);
     }
 
     #[test] // E§5.3: an explicit name that is held stops the launch; nothing starts and nothing is written
@@ -804,35 +824,52 @@ mod enlisted {
         assert!(!mail_dir(&rig.paths, &ws_id(&rig)).join(&key).exists());
     }
 
-    #[test] // E§5.5: at the exit with unread mail, the record stays `ended` with its start committed
-    fn enlist_exit_with_unread_mail_keeps_the_record_as_ended() {
+    #[test] // Exit closes the active mailbox and retains unread mail privately.
+    fn enlist_exit_with_unread_mail_retains_it_privately() {
+        let rig = harness::rig();
+        seed(&rig, Phase::Down, &[]);
+        let (r, key) = running(
+            &rig,
+            "a",
+            |_| {},
+            || {
+                let env = captured(&rig, "env.json");
+                let key = env["ZYGO_PANE"].as_str().unwrap().to_string();
+                mail_to(&rig, &derived(&rig, "app"));
+                assert_eq!(unread(&rig, &key), 1);
+                key
+            },
+        );
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        // The session identity design replaces ended active mailboxes with private retention.
+        assert!(!store(&rig).read().unwrap().unwrap().members.contains_key(&key));
+        assert_eq!(unread(&rig, &key), 0);
+        assert_eq!(retained_unread(&rig), 1);
+    }
+
+    #[test] // A failed launch removes its new record and keeps retired mail.
+    fn enlist_agent_not_spawned_keeps_retired_mail() {
         let rig = harness::rig();
         seed(&rig, Phase::Down, &[(KEY, stale(&rig, MemberState::Running))]);
         mail_to(&rig, &derived(&rig, "app"));
-        let r = launch(&rig, |o| o.enlist_name = Some(derived(&rig, "app")));
-        assert_eq!(r.code, 0, "{}", r.stderr);
-        let m = store(&rig).read().unwrap().unwrap().members[KEY].clone();
-        assert_eq!((m.state, m.pending.clone()), (MemberState::Ended, None));
-        assert_eq!(m.zygo_session.as_deref(), r.cap.env.get("ZYGO_SESSION").map(String::as_str));
-        assert_eq!(unread(&rig, KEY), 1);
-    }
-
-    #[test] // E§5.5: an agent that is not spawned puts back the record that the start took over
-    fn enlist_agent_not_spawned_puts_the_previous_record_back() {
-        let rig = harness::rig();
-        let old = stale(&rig, MemberState::Ended);
+        zygo_workspace::mail::retire(&store(&rig), KEY, DEAD).unwrap();
+        let mut old = store(&rig).read().unwrap().unwrap().members[KEY].clone();
+        old.state = MemberState::Ended;
         seed(&rig, Phase::Down, &[(KEY, old.clone())]);
-        mail_to(&rig, &derived(&rig, "app"));
+        assert_eq!(unread(&rig, KEY), 0);
+        assert_eq!(retained_unread(&rig), 1);
         // The managed settings turn hooks off: the preflight stops the launch before the spawn (exit 2).
         std::fs::write(rig.root.join("managed-settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
         let r = launch(&rig, |o| o.enlist_name = Some(derived(&rig, "app")));
         assert_eq!(r.code, 2, "{}", r.stderr);
         assert!(!r.outcome.spawned);
-        assert_eq!(store(&rig).read().unwrap().unwrap().members[KEY], old);
-        assert_eq!(unread(&rig, KEY), 1);
-        // A new record goes.
-        std::fs::remove_file(store(&rig).dir().join("workspace.json")).unwrap();
-        std::fs::remove_dir_all(store(&rig).dir()).unwrap();
+        // The stale record is swept, not taken over; rollback removes the new record.
+        assert!(store(&rig).read().unwrap().unwrap().members.is_empty());
+        assert_eq!(unread(&rig, KEY), 0);
+        assert_eq!(retained_unread(&rig), 1);
+        // A new record goes; use another workspace so the retained mail stays intact.
+        let rig = harness::rig();
+        std::fs::write(rig.root.join("managed-settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
         let r = launch(&rig, |_| {});
         assert_eq!(r.code, 2, "{}", r.stderr);
         assert!(store(&rig).read().unwrap().unwrap().members.is_empty());

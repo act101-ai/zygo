@@ -19,6 +19,23 @@ use super::{
     session_target, window_target, HookScope, Multiplexer, MuxError, NewSession, NewWindow, SessionAnswer, Split, BOUND, PANE_FORMAT,
 };
 
+/// Queue the fixed receiver-side mail hook on the target socket.
+pub fn queue_mail_wake(program: &Path, socket: &Path, zygo: &Path, session: &Path, bound: Duration) -> Result<(), MuxError> {
+    fn safe(p: &Path) -> Option<&str> {
+        p.to_str().filter(|s| !s.chars().any(|c| matches!(c, '\'' | '"' | '\\' | '$') || c.is_control()))
+    }
+    let zygo = safe(zygo).ok_or_else(|| MuxError::Failed { message: "unsafe wake executable path".into() })?;
+    let session = safe(session).ok_or_else(|| MuxError::Failed { message: "unsafe wake session path".into() })?;
+    let job = format!("sleep 0; printf '%s' '{{\"try\":1}}' | ZYGO_SESSION_DIR='{session}' '{zygo}' hook workspace --agent claude-code --event mail-wake >/dev/null 2>&1").replace('#', "##");
+    let mut cmd = Command::new(program);
+    cmd.arg("-S").arg(socket).args(["-u", "run-shell", "-b", &job]);
+    let result = run_bounded(cmd, bound)?;
+    if result.status.is_some_and(|s| !s.success()) {
+        return Err(MuxError::Failed { message: "could not queue receiver wake".into() });
+    }
+    Ok(())
+}
+
 /// How often the runner checks for the exit.
 const POLL: Duration = Duration::from_millis(5);
 
@@ -230,6 +247,12 @@ impl Tmux {
 
     pub fn socket(&self) -> Option<&Path> {
         self.socket.as_deref()
+    }
+
+    /// Check the server-wide window id, not a session index that another window can reuse.
+    pub fn window_exists(&self, id: &str) -> Result<bool, MuxError> {
+        let windows = self.call(&["list-windows", "-a", "-F", "#{window_id}"])?;
+        Ok(windows.lines().any(|window| window == id))
     }
 
     /// The pid of the server (round 2 item 7): the first line of `list-sessions -F '#{pid}'` (one line per session,

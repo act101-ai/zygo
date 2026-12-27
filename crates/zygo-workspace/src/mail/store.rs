@@ -10,6 +10,277 @@ use crate::identity::valid_pane_key;
 /// A file in `tmp/` older than this is a failed write; the sweep deletes it (M§10 "Write fails partway").
 const TMP_MAX_AGE: Duration = Duration::from_secs(3600);
 
+/// Delivery of mail between locally paired workspaces.
+pub mod peer_delivery {
+    use super::*;
+    use crate::mail::{names, peer, recipient, Delivery};
+    use crate::state::{Phase, Store};
+    use anyhow::{anyhow, bail, Context};
+    use std::time::Instant;
+
+    fn remaining(deadline: Instant) -> anyhow::Result<Duration> {
+        deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| anyhow!("peer mail deadline expired"))
+    }
+
+    fn address(s: &str) -> anyhow::Result<(&str, &str)> {
+        let (member, workspace) = s.split_once("@ws:").ok_or_else(|| anyhow!("invalid peer address"))?;
+        // Validate the shape only. The resolver below decides whether an
+        // initial capital is the display form of a generated agent name.
+        if !zygo_core::ids::valid_member_name(&member.to_ascii_lowercase())
+            || matches!(member, "all" | "cli" | "zygo")
+            || crate::identity::valid_pane_key(member)
+            || !crate::identity::valid_name(workspace)
+        {
+            bail!("invalid peer address");
+        }
+        Ok((member, workspace))
+    }
+
+    fn valid_message(msg: &Message, id: &str) -> bool {
+        msg.version == 1 && msg.id == id && msg.subject.len() <= SUBJECT_MAX && msg.body.len() <= BODY_MAX
+    }
+
+    // Invalid content is a definite refusal. I/O failures must leave the staged item intact.
+    fn read_item<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = match options.open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() > FILE_MAX {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.take(FILE_MAX + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > FILE_MAX {
+            return Ok(None);
+        }
+        Ok(serde_json::from_slice(&bytes).ok())
+    }
+
+    fn max_unread(store: &Store, ws: &crate::state::Workspace) -> u32 {
+        let context = zygo_config::LoadContext { paths: store.paths().clone(), repo: Some(PathBuf::from(&ws.main_root)), team: None };
+        zygo_config::load(&context).map(|merged| merged.config.mail.max_unread).unwrap_or_else(|_| zygo_config::MailConfig::default().max_unread)
+    }
+
+    /// Consume an outgoing handoff and stage it at the selected workspace.
+    pub fn stage(store: &Store, from_key: &str, id: &str, bound: Duration) -> anyhow::Result<(String, String, String)> {
+        if !valid_id(id) {
+            bail!("invalid message identifier");
+        }
+        let path = store.dir().join("mail/peer/out").join(file_name(id));
+        let result = stage_inner(store, from_key, id, &path, Instant::now() + bound);
+        let _ = fs::remove_file(&path);
+        result
+    }
+
+    fn stage_inner(store: &Store, from_key: &str, id: &str, path: &Path, deadline: Instant) -> anyhow::Result<(String, String, String)> {
+        let f = open_regular(path).ok_or_else(|| anyhow!("invalid outgoing handoff"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        let mut msg = parse(&f).ok_or_else(|| anyhow!("invalid outgoing handoff"))?;
+        if !valid_message(&msg, id) {
+            bail!("invalid outgoing message");
+        }
+        let (target_name, target_ws) = address(&msg.to)?;
+        let target_name = target_name.to_owned();
+        let target_ws = target_ws.to_owned();
+        let sender = Delivery::begin(store, remaining(deadline)?.min(Duration::from_secs(1)))?;
+        let own = sender.workspace();
+        if own.phase == Phase::Stopping {
+            bail!("workspace is stopping");
+        }
+        let sender_name = own.members.get(from_key).and_then(|m| m.valid_name()).ok_or_else(|| anyhow!("peer mail needs a named sender"))?;
+        let member = &own.members[from_key];
+        // Member shells may lack a session directory. A launcher that supplies one
+        // must still own the sending mailbox when core consumes the handoff.
+        if let Some(dir) = std::env::var_os("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
+            let launch = Path::new(&dir).file_name().and_then(|v| v.to_str()).context("invalid sender session")?;
+            if !super::super::active(own, from_key, launch) {
+                bail!("inactive sender session");
+            }
+        }
+        if !zygo_core::agent_name::matches(&own.name, sender_name, member.name_derived, &msg.from) || !super::super::addressable(own, from_key) {
+            bail!("invalid sender");
+        }
+        let own_id = own.id.clone();
+        let own_name = own.name.clone();
+        let target = peer::lookup(store.paths(), &own_id, &target_ws, remaining(deadline)?)?
+            .ok_or_else(|| anyhow!("this workspace may not send to ws:{target_ws}; the operator pairs workspaces with: zygo mail pair <path>"))?;
+        let delivery = Delivery::begin(&target, remaining(deadline)?.min(Duration::from_secs(1)))?;
+        let ws = delivery.workspace();
+        let choices = names::resolve(ws, &target_name, None)?;
+        let selected = choices.first().ok_or_else(|| anyhow!("unknown recipient"))?;
+        let key = selected.key.clone();
+        let owner = recipient(ws, &key).ok_or_else(|| anyhow!("recipient has no committed session"))?;
+        let target_id = ws.id.clone();
+        msg.from = format!("{sender_name}@ws:{own_name}");
+        let peer_dir = target.dir().join("mail/peer");
+        make_dir_in_place(&peer_dir)?;
+        let root = peer_dir.join("in");
+        make_dir_in_place(&root)?;
+        let _guard = crate::state::lock_file_as(&root.join("lock"), remaining(deadline)?.min(Duration::from_secs(1)), false)?
+            .ok_or_else(|| anyhow!("peer staging busy"))?;
+        let dir = root.join(&own_id);
+        let tmp = root.join("tmp");
+        make_dir(&dir)?;
+        make_dir(&tmp)?;
+        let binding = dir.join(format!("{id}.owner"));
+        let bytes = serde_json::to_vec(&(key.clone(), owner))?;
+        let staged_path = dir.join(file_name(id));
+        if staged_path.exists() {
+            let existing: Option<Message> = read_item(&staged_path)?;
+            let existing_binding: Option<(String, (zygo_core::Agent, String))> = read_item(&binding)?;
+            if existing.as_ref().is_some_and(|m| serde_json::to_vec(m).ok() == serde_json::to_vec(&msg).ok())
+                && existing_binding.as_ref().is_some_and(|b| serde_json::to_vec(b).ok().as_deref() == Some(bytes.as_slice()))
+            {
+                sync_dir(&dir)?;
+                return Ok((target_id, key, msg.to));
+            }
+            bail!("message identifier already staged");
+        }
+        let max = max_unread(&target, ws);
+        if ids(&dir)?.len() >= max as usize {
+            bail!("ws:{target_ws} has {max} messages of this workspace that wait for delivery");
+        }
+        write_synced(&binding, &bytes)?;
+        let partial = tmp.join(file_name(id));
+        let mut linked = false;
+        let result = (|| -> anyhow::Result<()> {
+            write_synced(&partial, &serde_json::to_vec(&msg)?)?;
+            fs::hard_link(&partial, &staged_path)?;
+            linked = true;
+            sync_dir(&dir).context("staged message durability uncertain")?;
+            Ok(())
+        })();
+        let _ = fs::remove_file(&partial);
+        if result.is_err() && !linked {
+            let _ = fs::remove_file(&binding);
+        }
+        result?;
+        Ok((target_id, key, msg.to))
+    }
+
+    /// Deliver authorized staged messages, retaining temporary failures for a later intake.
+    pub fn intake(store: &Store, bound: Duration) -> anyhow::Result<usize> {
+        let deadline = Instant::now() + bound;
+        let root = store.dir().join("mail/peer/in");
+        let entries = match fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        let mut sources = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if crate::identity::valid_ws_id(&name) && entry.file_type()?.is_dir() {
+                sources.push(name);
+            }
+        }
+        if sources.is_empty() {
+            return Ok(0);
+        }
+        let mut staged = Vec::new();
+        for source in sources {
+            let dir = root.join(&source);
+            for id in ids(&dir)? {
+                staged.push((id, source.clone()));
+            }
+        }
+        staged.sort();
+        if staged.is_empty() {
+            return Ok(0);
+        }
+        let delivery = Delivery::begin(store, remaining(deadline)?.min(Duration::from_secs(1)))?;
+        let own = delivery.workspace();
+        if own.phase == Phase::Stopping {
+            return Ok(0);
+        }
+        let max = max_unread(store, own);
+        let mut delivered = 0;
+        let mut prepared = std::collections::HashMap::new();
+        for (id, source) in staged {
+            remaining(deadline)?;
+            let path = root.join(&source).join(file_name(&id));
+            let binding = root.join(&source).join(format!("{id}.owner"));
+            if !prepared.contains_key(&source) {
+                let name = if peer::granted(store.paths(), &source, &own.id, remaining(deadline)?)? {
+                    let sender = Store::open(store.paths(), &source).read()?.ok_or_else(|| anyhow!("sender workspace missing"))?;
+                    Some(sender.name)
+                } else {
+                    None
+                };
+                prepared.insert(source.clone(), name);
+            }
+            let sender_name = &prepared[&source];
+            if sender_name.is_none() {
+                match fs::remove_file(&path) {
+                    Ok(()) => sync_dir(path.parent().expect("staged path has a parent"))?,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+                let _ = fs::remove_file(&binding);
+                let _ = sync_dir(path.parent().expect("staged path has a parent"));
+                store.log_error(&format!("peer mail dropped: no grant: {id} from {source}"));
+                continue;
+            }
+            let msg: Option<Message> = read_item(&path)?;
+            let owner: Option<(String, (zygo_core::Agent, String))> = read_item(&binding)?;
+            let matched: Vec<_> = owner
+                .as_ref()
+                .map(|(_, owner)| own.members.keys().filter(|key| recipient(own, key).as_ref() == Some(owner)).cloned().collect())
+                .unwrap_or_default();
+            let checked = msg.as_ref().is_some_and(|m| {
+                valid_message(m, &id)
+                    && address(&m.from).is_ok_and(|(_, ws)| Some(ws) == sender_name.as_deref())
+                    && address(&m.to).is_ok_and(|(_, ws)| ws == own.name)
+                    && matched.len() == 1
+            });
+            if !checked {
+                match fs::remove_file(&path) {
+                    Ok(()) => sync_dir(path.parent().expect("staged path has a parent"))?,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+                let _ = fs::remove_file(&binding);
+                let _ = sync_dir(path.parent().expect("staged path has a parent"));
+                store.log_error(&format!("peer mail dropped: invalid recipient or message: {id} from {source}"));
+                continue;
+            }
+            let key = &matched[0];
+            match delivery.deliver_staged(key, &id, &path, max) {
+                Ok(new) => {
+                    if new {
+                        delivered += 1;
+                    }
+                    // The delivery helper can leave the staged name after an interrupted remove.
+                    // Keep its binding so the next intake can safely deduplicate it.
+                    if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+                        let _ = sync_dir(path.parent().expect("staged path has a parent"));
+                        let _ = fs::remove_file(&binding);
+                        let _ = sync_dir(path.parent().expect("staged path has a parent"));
+                    }
+                }
+                Err(MailError::Full { .. }) => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(delivered)
+    }
+}
+
 /// The largest message file read, 8 MiB (S§8.5: a 1 MiB body can grow to 6 MiB with JSON escapes).
 pub const FILE_MAX: u64 = 8 * 1024 * 1024;
 
@@ -381,6 +652,29 @@ pub fn drop_unread_older(mail_dir: &Path, key: &str, keep: Duration, now: System
 /// are not pane keys (such as `sync/`) are never touched. A `cur/` or `tmp/` that is not a real folder is skipped,
 /// and a symlink in one is deleted itself, never its target. Every error is ignored.
 pub fn sweep(mail_dir: &Path, keep: Duration, now: SystemTime) {
+    // Only partial and outgoing peer writes expire. Staged messages never expire.
+    let peer = mail_dir.join("peer");
+    let incoming = peer.join("in");
+    if real_dir(mail_dir).unwrap_or(false) && real_dir(&peer).unwrap_or(false) {
+        let mut dirs = vec![peer.join("out")];
+        if real_dir(&incoming).unwrap_or(false) {
+            dirs.push(incoming.join("tmp"));
+        }
+        for dir in dirs {
+            if !real_dir(&dir).unwrap_or(false) {
+                continue;
+            }
+            let Ok(files) = fs::read_dir(dir) else { continue };
+            for file in files.flatten() {
+                let Ok(meta) = fs::symlink_metadata(file.path()) else { continue };
+                if (meta.is_file() || meta.is_symlink())
+                    && meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > TMP_MAX_AGE)
+                {
+                    let _ = fs::remove_file(file.path());
+                }
+            }
+        }
+    }
     let Ok(entries) = fs::read_dir(mail_dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name();

@@ -2315,6 +2315,12 @@ fn text_walk() -> Walk {
     for i in [B, A, B] {
         w.sync(i);
     }
+    w.h(B).seed(WS_ID, &mut |ws| {
+        let bob = ws.members.get_mut(BOB).unwrap();
+        assert!(bob.pending.is_none());
+        bob.zygo_session = Some(LAUNCHER.into());
+        bob.state = zygo_workspace::state::MemberState::Running;
+    });
     let dir = hook_session(w.h(B));
     let subject = format!("\u{1b}[2J{SUBJ}-esc");
     let id = put_msg(w.h(A), (A_NAME, HOST_A), (B_NAME, HOST_B), &subject, &format!("{BODY}-esc"));

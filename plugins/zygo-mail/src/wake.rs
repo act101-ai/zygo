@@ -319,6 +319,9 @@ pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_m
 /// The live session of a member (D14): the pending one when live, else the member's own; an id that is not ASCII
 /// letters and digits is not looked up.
 fn live_session<S: WakeSys>(sys: &S, m: &crate::store::Record) -> Option<String> {
+    if !m.addressable() {
+        return None;
+    }
     let pending = m.pending.as_ref().map(|p| p.zygo_session.as_str());
     pending
         .into_iter()

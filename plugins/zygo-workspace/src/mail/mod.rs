@@ -15,7 +15,32 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::identity::valid_pane_key;
-use crate::state::{lock_file_as, lock_is_at, Store, Workspace};
+use crate::state::{lock_file_as, lock_is_at, MemberState, Store, Workspace};
+
+fn retired(m: &crate::state::MemberRecord) -> bool {
+    let owner = m.pending.as_ref().map(|p| p.zygo_session.as_str()).or(m.zygo_session.as_deref());
+    m.extra.get("mail_retired").and_then(serde_json::Value::as_str).is_some_and(|id| Some(id) == owner)
+}
+
+fn addressable(m: &crate::state::MemberRecord) -> bool {
+    let legacy = m.zygo_session.is_none() && m.pending.is_none() && m.agent_session.is_none() && !m.extra.contains_key("mail_retired");
+    (m.state != MemberState::Ended || legacy) && !retired(m)
+}
+
+pub fn active(ws: &Workspace, key: &str, session: &str) -> bool {
+    ws.members.get(key).is_some_and(|m| {
+        let owner = m.pending.as_ref().map(|p| p.zygo_session.as_str()).or(m.zygo_session.as_deref());
+        owner == Some(session) && m.state != MemberState::Ended && !retired(m)
+    })
+}
+
+pub fn recipient(ws: &Workspace, key: &str) -> Option<(crate::zcore::Agent, String)> {
+    let m = ws.members.get(key)?;
+    if m.state == MemberState::Ended || retired(m) {
+        return None;
+    }
+    Some((m.launch.kind, m.agent_session.as_ref().filter(|s| !s.is_empty())?.clone()))
+}
 
 /// The largest subject in bytes (M§5).
 pub const SUBJECT_MAX: usize = 200;
@@ -102,6 +127,9 @@ pub enum MailError {
     UnknownTarget {
         known: Vec<String>,
     },
+    AmbiguousTarget {
+        choices: Vec<String>,
+    },
     /// `mail/lock` stayed held for the whole bound (M§5 P1).
     Busy,
     /// The workspace has no state folder or no `workspace.json` (M§5 P1).
@@ -133,6 +161,11 @@ impl fmt::Display for MailError {
             MailError::UnknownTarget { known } => {
                 write!(f, "zygo: unknown target; known names: {}", known.join(", "))
             }
+            MailError::AmbiguousTarget { choices } => write!(
+                f,
+                "zygo: ambiguous target; nothing sent; choices: {}; retry with zygo mail send <pane-key> --subject <subject> --file <file>",
+                choices.join(", ")
+            ),
             MailError::Busy => write!(f, "zygo: mail is busy; try again"),
             MailError::NoWorkspace => write!(f, "zygo: the workspace has no state; nothing sent"),
             MailError::NoRecord { key } => write!(f, "zygo: pane {key} has no member record; nothing delivered"),
@@ -247,7 +280,7 @@ impl Delivery {
     /// [`store::deliver`] to `key` when `key` has a member record in the read under the lock; else `NoRecord`, and
     /// nothing is made.
     pub fn deliver(&self, key: &str, label: &str, msg: &Message, max_unread: u32) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(addressable) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::deliver(&self.mail_dir, key, label, msg, max_unread)
@@ -257,7 +290,7 @@ impl Delivery {
     /// has a member record in the read under the lock; else `NoRecord`, nothing is made, and the staged file stays for
     /// the caller.
     pub fn deliver_staged(&self, key: &str, id: &str, staged: &Path, max_unread: u32) -> Result<bool, MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(addressable) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::deliver_staged(&self.mail_dir, key, id, staged, max_unread)
@@ -267,7 +300,7 @@ impl Delivery {
     /// lock; else `NoRecord`, and nothing is made. The mail sync makes it before it stages a file for `key` (mail sync
     /// design S§8.5 step 1), so a staged file is kept while its maildir exists (S§8.5 step 5).
     pub fn make_maildir(&self, key: &str) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(addressable) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         store::make_maildir(&self.mail_dir, key)
@@ -456,4 +489,112 @@ pub fn send(
         }
     }
     Ok(SendReport { sent, refused, workspace: d.ws })
+}
+
+use crate::zcore::Agent;
+use anyhow::{anyhow, bail, Context};
+use sha2::{Digest, Sha256};
+
+fn owner_path(mail: &Path, kind: Agent, session: &str) -> anyhow::Result<std::path::PathBuf> {
+    let identity = serde_json::to_vec(&(kind, session))?;
+    let digest = Sha256::digest(identity);
+    let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(mail.join("retained").join(name))
+}
+
+// Links first, then removes the original. A retry can safely finish an interrupted move.
+fn move_unread(from: &Path, to: &Path, read: Option<&Path>) -> anyhow::Result<()> {
+    if !store::real_dir(from)? {
+        return Ok(());
+    }
+    store::make_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let target = to.join(&name);
+        if read.is_some_and(|dir| dir.join(&name).exists()) {
+            fs::remove_file(entry.path())?;
+            continue;
+        }
+        match fs::hard_link(entry.path(), &target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+        fs::remove_file(entry.path())?;
+    }
+    Ok(())
+}
+
+fn lock_mail(store: &Store) -> anyhow::Result<crate::zcore::file_lock::FileLock> {
+    let mail = store.dir().join("mail");
+    store::make_dir_in_place(&mail)?;
+    let lock = lock_file_as(&mail.join("lock"), MAIL_LOCK_WAIT, false)?.ok_or_else(|| anyhow!("mail lock busy"))?;
+    if !lock_is_at(lock.file(), &mail.join("lock")) {
+        bail!("mail lock changed");
+    }
+    Ok(lock)
+}
+
+/// Retire a launch under the exclusive mail lock. Call without either lock held.
+pub fn retire(store: &Store, key: &str, zygo_session: &str) -> anyhow::Result<()> {
+    let _lock = lock_mail(store)?;
+    retire_locked(store, key, zygo_session)
+}
+
+/// Retire a launch while the caller holds the exclusive mail lock, but not the state lock.
+pub fn retire_locked(store: &Store, key: &str, zygo_session: &str) -> anyhow::Result<()> {
+    if !valid_pane_key(key) {
+        bail!("invalid member key");
+    }
+    let mut identity = None;
+    store.update_existing(MAIL_LOCK_WAIT, &mut |ws| {
+        let Some(member) = ws.members.get_mut(key) else { return Ok(()) };
+        let owner = member.pending.as_ref().map(|p| p.zygo_session.as_str()).or(member.zygo_session.as_deref());
+        if owner != Some(zygo_session) {
+            return Ok(());
+        }
+        let native = member.agent_session.as_deref().filter(|s| !s.is_empty());
+        identity = Some((member.launch.kind, native.map(str::to_owned)));
+        member.extra.insert("mail_retired".into(), serde_json::Value::String(zygo_session.to_owned()));
+        Ok(())
+    })?;
+    let Some((kind, native)) = identity else { return Ok(()) };
+    let mail = store.dir().join("mail");
+    let retained = mail.join("retained");
+    store::make_dir_in_place(&retained)?;
+    // Unknown native identities are quarantined, never matched to a later name or pane.
+    let id = native.unwrap_or_else(|| format!("\0launch:{zygo_session}"));
+    let target = owner_path(&mail, kind, &id)?;
+    store::make_dir_in_place(&target)?;
+    move_unread(&mail.join(key).join("new"), &target, None).context("retain unread mail")
+}
+
+/// Restore unread mail only to the same committed native conversation.
+pub fn restore(store: &Store, key: &str, zygo_session: &str, kind: Agent, agent_session: &str) -> anyhow::Result<()> {
+    if !valid_pane_key(key) || agent_session.is_empty() {
+        bail!("invalid mailbox identity");
+    }
+    let _lock = lock_mail(store)?;
+    let ws = store.read()?.ok_or_else(|| anyhow!("workspace missing"))?;
+    if !active(&ws, key, zygo_session) || recipient(&ws, key) != Some((kind, agent_session.to_owned())) {
+        return Ok(());
+    }
+    let mail = store.dir().join("mail");
+    let retained = mail.join("retained");
+    if !store::real_dir(&retained)? {
+        return Ok(());
+    }
+    let source = owner_path(&mail, kind, agent_session)?;
+    if !store::real_dir(&source)? {
+        return Ok(());
+    }
+    store::make_maildir(&mail, key)?;
+    let md = mail.join(key);
+    move_unread(&source, &md.join("new"), Some(&md.join("cur"))).context("restore unread mail")?;
+    fs::remove_dir(source)?;
+    Ok(())
 }

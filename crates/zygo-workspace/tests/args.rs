@@ -402,6 +402,8 @@ const CC_REMOVED: &[&str] = &[
     "--print",
     "--system-prompt",
     "--append-system-prompt",
+    "-w",
+    "--worktree",
 ];
 const CC_CONTENT: &[&str] = &["--agents", "--mcp-config", "--json-schema", "--plugin-url"];
 /// The Keep names of V§6.3.1; every other flag of the 2.x help is removed (Session, Remove, or not in the table).

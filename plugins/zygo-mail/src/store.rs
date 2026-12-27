@@ -55,6 +55,7 @@ pub enum MailError {
     Full { label: String, max: u32 },
     Duplicate { id: String },
     UnknownTarget { known: Vec<String> },
+    AmbiguousTarget { choices: Vec<String> },
     Busy,
     NoWorkspace,
     NoRecord { key: String },
@@ -72,6 +73,11 @@ impl std::fmt::Display for MailError {
             MailError::Duplicate { id } => write!(f, "zygo: message {id} was already delivered"),
             MailError::UnknownTarget { known } if known.is_empty() => write!(f, "zygo: unknown target; known names: none"),
             MailError::UnknownTarget { known } => write!(f, "zygo: unknown target; known names: {}", known.join(", ")),
+            MailError::AmbiguousTarget { choices } => write!(
+                f,
+                "zygo: ambiguous target; nothing sent; choices: {}; retry with zygo mail send <pane-key> --subject <subject> --file <file>",
+                choices.join(", ")
+            ),
             MailError::Busy => write!(f, "zygo: mail is busy; try again"),
             MailError::NoWorkspace => write!(f, "zygo: the workspace has no state; nothing sent"),
             MailError::NoRecord { key } => write!(f, "zygo: pane {key} has no member record; nothing delivered"),
@@ -99,6 +105,13 @@ pub struct Record {
     /// The zygo session of the member's launcher (the wake looks for a live one).
     #[serde(default)]
     pub zygo_session: Option<String>,
+    #[serde(default)]
+    pub agent_session: Option<String>,
+    /// Ended records remain for recovery but are not mail recipients.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub mail_retired: Option<String>,
     /// The start that is not committed yet: its session is tried first by the wake.
     #[serde(default)]
     pub pending: Option<Pending>,
@@ -121,6 +134,17 @@ pub struct Launch {
 }
 
 impl Record {
+    pub fn addressable(&self) -> bool {
+        let owner = self.pending.as_ref().map(|p| p.zygo_session.as_str()).or(self.zygo_session.as_deref());
+        let legacy = owner.is_none() && self.agent_session.is_none() && self.mail_retired.is_none();
+        (self.state != "ended" || legacy) && !(self.mail_retired.is_some() && self.mail_retired.as_deref() == owner)
+    }
+
+    pub fn active(&self, session: &str) -> bool {
+        let owner = self.pending.as_ref().map(|p| p.zygo_session.as_str()).or(self.zygo_session.as_deref());
+        self.addressable() && owner == Some(session)
+    }
+
     /// The stored name when it is a valid member name (AU84).
     pub fn valid_name(&self) -> Option<&str> {
         self.name.as_deref().filter(|n| valid_member_name(n))

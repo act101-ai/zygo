@@ -48,6 +48,36 @@ use crate::{session_dir, signals};
 /// probe (spec §7 note 2026-11-19: as act-lite, §10.5).
 const BOUND: Duration = Duration::from_secs(2);
 
+thread_local! {
+    static EXIT_LINES: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Capture the formatted summary for one wrapped launch instead of printing it.
+pub fn capture_exit_lines<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            EXIT_LINES.with(|lines| *lines.borrow_mut() = None);
+        }
+    }
+    EXIT_LINES.with(|lines| *lines.borrow_mut() = Some(Vec::new()));
+    let _reset = Reset;
+    let result = run();
+    let lines = EXIT_LINES.with(|lines| lines.borrow_mut().take().unwrap_or_default());
+    (result, lines)
+}
+
+fn capture_exit_line(line: &str) -> bool {
+    EXIT_LINES.with(|lines| {
+        if let Some(lines) = lines.borrow_mut().as_mut() {
+            lines.push(line.to_owned());
+            true
+        } else {
+            false
+        }
+    })
+}
+
 pub struct Launcher;
 
 /// How a launch ended (workspaces design AU34, AU60, AU73).
@@ -179,6 +209,8 @@ pub struct LaunchOpts {
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
+    /// Requested linked checkout; an empty name requests a generated name.
+    pub worktree: Option<String>,
     pub paths: Paths,
     /// `Some`: this launch is a workspace member (workspaces design AU58, AU102).
     pub member: Option<Member>,
@@ -273,6 +305,7 @@ impl LaunchOpts {
             yolo: false,
             env,
             cwd,
+            worktree: None,
             paths,
             member: None,
             enlist: false,
@@ -359,8 +392,8 @@ struct Session<'a> {
     def_top: Option<PathBuf>,
     def_cd: Option<PathBuf>,
     repo_def: RepoDefState,
-    /// The tokens of a member pre-assign that this launch added to `opts.args`; the restore record leaves them out.
-    preassigned: Option<std::ops::Range<usize>>,
+    /// The arguments for restore, before checkout creation arguments are added.
+    restore_args: Vec<String>,
 }
 
 impl Launcher {
@@ -378,7 +411,9 @@ impl Launcher {
         // The tokens of a member pre-assign that this launch added to `opts.args`; a `NotMember` callback removes them
         // (AU34; M3 diff review round 2, finding 3). A user's own session argument is never in this range.
         let mut preassigned: Option<std::ops::Range<usize>> = None;
-        if let Some(s) = &opts.agent_session {
+        if let Some(s) = &opts.agent_session
+            && !(matches!(s, AgentSession::Resume(_)) && zygo_workspace::selection::effective(adapter.agent(), &opts.args).0)
+        {
             let extra = match s {
                 AgentSession::Preassign(id) => adapter.preassign_args(id),
                 AgentSession::Resume(id) => adapter.resume_args(id),
@@ -1004,7 +1039,8 @@ impl Launcher {
             *heartbeat =
                 client.try_clone().ok().map(|hc| Heartbeat::start(hc, session.clone(), heartbeat_every(&opts), Box::new(move |m| beat_out.line(m))));
         }
-        let guard = Finish { sd: sd.clone(), end: Some(end), paths: &opts.paths, _pid: pid };
+        let finish_paths = opts.paths.clone();
+        let guard = Finish { sd: sd.clone(), end: Some(end), paths: &finish_paths, _pid: pid };
         if transport == zygo_core::Transport::LocalOnly
             && let Err(e) = (SessionView { session: session.clone(), transport, ..Default::default() }).save(&sd)
         {
@@ -1096,7 +1132,7 @@ impl Launcher {
             let joined = match &opts.enlist_at {
                 Some(found) => {
                     let start = enlist_start(adapter.agent(), &opts, &probe_env, &program);
-                    Some(zygo_workspace::enlist::join_at(
+                    Some(zygo_workspace::enlist::join_at_deferred(
                         &opts.paths,
                         found,
                         &session,
@@ -1141,6 +1177,32 @@ impl Launcher {
                 }
             }
         }
+        let restore_args = args_without(&opts.args, preassigned.as_ref());
+        if let Err(e) = select_checkout(adapter.agent(), &mut opts) {
+            out.line(&format!("zygo: {e}"));
+            if let Some(e) = &enlisted {
+                let _ = zygo_workspace::enlist::undo(&opts.paths, e);
+            }
+            return signals::or_stopped(1);
+        }
+        let (resuming, selected, fork) = zygo_workspace::selection::effective(adapter.agent(), &opts.args);
+        let events_off = enlist_start(adapter.agent(), &opts, &probe_env, &program).events_off;
+        if opts.member.is_some() && resuming && !events_off && (selected.is_none() || enlisted.is_some()) {
+            let expected = if fork { None } else { selected.as_deref() };
+            let data = serde_json::json!({ "pending": true, "explicit": opts.enlist_name, "fork": fork, "expected": expected });
+            if let Err(e) = zygo_core::session_dir::write_atomic(&sd.identity_selection_json(), data.to_string().as_bytes()) {
+                out.line(&format!("zygo: cannot save pending identity selection: {e}"));
+                if let Some(enlisted) = &enlisted {
+                    let _ = zygo_workspace::enlist::undo(&opts.paths, enlisted);
+                }
+                return signals::or_stopped(1);
+            }
+            if selected.is_none()
+                && let Some(member) = &mut opts.member
+            {
+                member.name = None;
+            }
+        }
         if let Some(e) = store_err {
             sd.append_log(&format!("act-lite store: {e}"));
         }
@@ -1176,7 +1238,7 @@ impl Launcher {
             def_top,
             def_cd,
             repo_def,
-            preassigned,
+            restore_args,
         };
         let code = s.run(adapter, marks);
         let open = marks.restore.take();
@@ -1307,7 +1369,9 @@ impl Launcher {
                 )
             };
             for l in lines {
-                out.line(&l);
+                if !capture_exit_line(&l) {
+                    out.line(&l);
+                }
             }
         }
         let state = || read_zygo(&opts.paths.cache_dir);
@@ -1323,30 +1387,66 @@ impl Launcher {
     }
 }
 
+/// Resolve a saved checkout or prepare a new one after the member name is known.
+fn select_checkout(agent: Agent, opts: &mut LaunchOpts) -> anyhow::Result<()> {
+    opts.env.0.retain(|(key, _)| key != "ZYGO_CHECKOUT_REQUESTED");
+    let workspace = opts.member.as_ref().and_then(|member| zygo_workspace::state::Store::open(&opts.paths, &member.ws_id).read().ok().flatten());
+    let main = workspace.as_ref().map(|ws| ws.main_root.clone()).or_else(|| opts.enlist_at.as_ref().map(|found| found.main_root.clone()));
+    let (resuming, selected, fork) = zygo_workspace::selection::effective(agent, &opts.args);
+    let selected = selected.or_else(|| match &opts.agent_session {
+        Some(AgentSession::Resume(id)) => Some(id.clone()),
+        _ => None,
+    });
+    if !fork && (resuming || selected.is_some()) {
+        if let (Some(ws), Some(id), Some(main)) = (workspace.as_ref(), selected.as_deref(), main.as_ref())
+            && let Some(path) = zygo_workspace::checkout::saved(ws, agent, id)
+        {
+            opts.cwd = zygo_workspace::checkout::verify(main, &path)
+                .map_err(|e| anyhow::anyhow!("saved checkout {} is unavailable: {e}", path.display()))?;
+        }
+        return Ok(());
+    }
+    let Some(request) = opts.worktree.take() else { return Ok(()) };
+    let main = main.ok_or_else(|| anyhow::anyhow!("--worktree requires a Git workspace"))?;
+    let name = if request.is_empty() {
+        let agent_name = opts
+            .member
+            .as_ref()
+            .and_then(|member| member.name.as_deref())
+            .or(opts.enlist_name.as_deref())
+            .ok_or_else(|| anyhow::anyhow!("cannot generate a checkout name without an agent name"))?;
+        zygo_workspace::checkout::generated(agent_name)
+    } else {
+        request
+    };
+    let native = (agent == Agent::DEFAULT && !agent.spec().is_print(&opts.args))
+        || (agent.spec().session_id_flags == ["--session"] && opts.args.first().is_some_and(|arg| arg == "run"));
+    match zygo_workspace::checkout::prepare(&main, &name, native)? {
+        Some(path) => opts.cwd = path,
+        None if agent == Agent::DEFAULT => {
+            let at = opts.args.iter().position(|arg| arg == "--").unwrap_or(opts.args.len());
+            opts.args.splice(at..at, ["--worktree".to_string(), name]);
+            opts.cwd = main;
+        }
+        None => {
+            opts.args.insert(1, format!("--worktree={name}"));
+            opts.cwd = main;
+        }
+    }
+    opts.env.0.push(("ZYGO_CHECKOUT_REQUESTED".into(), "1".into()));
+    Ok(())
+}
+
 fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) -> (bool, Option<String>) {
-    if let Some(AgentSession::Resume(id)) = session {
+    if !zygo_workspace::selection::effective(agent, args).0
+        && let Some(AgentSession::Resume(id)) = session
+    {
         return (true, Some(id.clone()));
     }
     let client = agent.spec().id;
     if client == "agy" {
-        let mut iter = args.iter();
-        while let Some(arg) = iter.next() {
-            if arg == "--" {
-                break;
-            }
-            if arg == "--continue" || arg == "-c" {
-                return (true, None);
-            }
-            let value = if arg == "--conversation" { iter.next().map(String::as_str) } else { arg.strip_prefix("--conversation=") };
-            if let Some(val) = value {
-                let id = Some(val).filter(|id| native_id(client, id)).map(str::to_owned);
-                return (true, id);
-            }
-            if arg == "--conversation" {
-                return (true, None);
-            }
-        }
-        return (false, None);
+        let (resume, id, _) = zygo_workspace::selection::effective(agent, args);
+        return (resume, id.filter(|id| native_id(client, id)));
     }
     for occurrence in zygo_workspace::args::occurrences(agent, args) {
         if occurrence.name == "--continue" {
@@ -1403,7 +1503,7 @@ impl Session<'_> {
             profile: self.applied_profile().map(|p| p.name.clone()),
             folder: opts.cwd.clone(),
             branch: zygo_work::repo::branch(&opts.cwd, Instant::now() + BOUND),
-            args: args_without(&opts.args, self.preassigned.as_ref()),
+            args: self.restore_args.clone(),
             flags: launch_flags(opts),
             agent_pid: Some(agent_pid),
             name: opts.enlist_name.clone(),

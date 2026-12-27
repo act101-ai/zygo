@@ -231,10 +231,32 @@ fn unread_mail(c: &Ctx) -> usize {
     unread_ids(c).len()
 }
 
+/// Intake staged peer mail before a member hook reads its inbox.
+pub fn peer_preflight(event: &str, payload: &Value, dir: &SessionDir, paths: &Paths) {
+    if !["prompt", "stop", "session", "message", "mail-wake"].contains(&event) || !main_loop(payload) {
+        return;
+    }
+    if let Ok(Some(c)) = member(event, dir, paths) {
+        peer_intake(&c);
+    }
+}
+
+fn peer_intake(c: &Ctx) {
+    if mail_enabled(c)
+        && let Err(e) = zygo_workspace::mail::peer::intake(&c.store, Duration::from_secs(2))
+    {
+        c.store.log_error(&format!("workspace hook {}: peer intake: {e:#}", c.event));
+    }
+}
+
+fn mail_enabled(c: &Ctx) -> bool {
+    c.view.mail
+}
+
 /// The ids of the unread messages of the member, oldest first, by the rules of `unread_mail` (an error or mail off:
 /// none).
 fn unread_ids(c: &Ctx) -> Vec<String> {
-    if !c.view.mail {
+    if !mail_enabled(c) {
         return Vec::new();
     }
     match store::unread_ids(&mail_dir(c.paths, &c.ws_id), &c.pane) {
@@ -349,6 +371,56 @@ fn record_session(c: &Ctx, id: Option<&str>, zygo: &Path) {
     let taken = snapshot::take_pending(c.paths, &c.ws_id);
     if want.is_some() || taken.is_some() {
         start_snapshot(c, zygo, taken == Some(true));
+    }
+}
+
+/// Check the observed checkout while the member and its session are locked.
+pub(crate) fn confirm_checkout(
+    dir: &SessionDir,
+    view: &SessionView,
+    paths: &Paths,
+    id: &str,
+    cwd: Option<&Path>,
+    requested: bool,
+    cleared: bool,
+) -> anyhow::Result<()> {
+    let Some(c) = ctx_of("session-start", dir, view.clone(), paths, false) else { return Ok(()) };
+    // A normal launch can still show its session text when the workspace is unreadable.
+    // A requested checkout must pass the locked validation below.
+    if !requested && !matches!(c.store.read(), Ok(Some(state)) if !state.identities.is_empty() || !state.checkouts.is_empty()) {
+        return Ok(());
+    }
+    let result = c.store.update_existing(snapshot::HOOK_WAIT, &mut |ws| {
+        let Some(m) = ws.members.get(&c.pane) else { return Err(Unchanged.into()) };
+        if m.direct
+            && m.pending.is_none()
+            && record_of(m, &view.session)
+            && !cleared
+            && let Some(current) = m.agent_session.as_deref()
+            && current != id
+            && ws.identities.iter().any(|i| i.kind == m.launch.kind && i.agent_session == current && i.key == c.pane)
+        {
+            bail!("callback conversation does not match the committed direct session; retry with the saved conversation");
+        }
+        let owned = match &m.pending {
+            Some(p) => p.zygo_session == view.session && p.agent_session.as_deref().is_none_or(|s| s == id),
+            None => record_of(m, &view.session) && m.agent_session.as_deref().is_none_or(|s| s == id),
+        };
+        if !owned {
+            return Err(Unchanged.into());
+        }
+        let kind = m.launch.kind;
+        let before = ws.checkouts.clone();
+        zygo_workspace::selection::check_checkout(ws, kind, id, cwd, requested)?;
+        if ws.checkouts == before {
+            return Err(Unchanged.into());
+        }
+        Ok(())
+    });
+    match result {
+        Err(StateError::Refused(e)) if e.is::<Unchanged>() => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(_) => Ok(()),
     }
 }
 
@@ -554,6 +626,9 @@ pub fn session_start_with_sync(
         SessionText::PerRequest | SessionText::Unavailable => false,
     };
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, log) else { return Ok(Some(text.to_string())) };
+    if main_loop(payload) && matches!(view.agent.spec().session_text, SessionText::StartHook) {
+        peer_intake(&c);
+    }
     let inputs = view.workspace.as_ref().and_then(|w| w.resume_note.as_ref());
     // M§8a item 1: item 8 after the mechanics text, before the resume note, from `workspace.json` read at this start,
     // with the S§10.4 clause when sync is on and the member cache is not empty.
@@ -562,7 +637,8 @@ pub fn session_start_with_sync(
     let mut built = || {
         c.store.read().ok().flatten().and_then(|ws| {
             let remote = mail.get().map(|p| p.remote(&c.ws_id)).unwrap_or_default();
-            crate::mail::session_item_for(&ws, &c.pane, view.agent, &remote)
+            let (peers, incoming) = zygo_workspace::mail::peer::discovery(paths, &c.ws_id, Duration::from_secs(2)).unwrap_or_default();
+            crate::mail::session_item_with_peers(&ws, &c.pane, view.agent, &remote, &peers, incoming)
         })
     };
     // FX-9: OpenCode calls this per model request; the main-loop SessionStart of M§8a item 1 is the first request of

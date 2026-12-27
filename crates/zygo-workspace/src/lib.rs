@@ -2,6 +2,7 @@
 pub mod activity;
 pub mod admin;
 pub mod args;
+pub mod checkout;
 pub mod down;
 pub mod drain;
 pub mod enlist;
@@ -13,6 +14,7 @@ pub mod mux;
 pub mod names;
 pub mod pool;
 pub mod repair;
+pub mod selection;
 pub mod snapshot;
 pub mod state;
 pub mod up;

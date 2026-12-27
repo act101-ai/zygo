@@ -283,13 +283,10 @@ fn send_to_a_shared_name_reaches_each_holder() {
     let mut w = ws();
     w.members.get_mut(ANON).unwrap().name = Some("elena".into());
     let w = stored_as(&p, w);
-    let r = send(&p, &w, Some(LEAD), "elena", "s", "b", &MailConfig::default(), at(T0)).unwrap();
-    assert_eq!(keys(&r), (vec![ANON, ELENA], vec![]), "{r:?}");
-    for s in &r.sent {
-        let got = new_files(&p, &s.key);
-        assert_eq!(got.len(), 1, "{}", s.key);
-        assert_eq!((got[0].id.as_str(), got[0].to.as_str()), (s.id.as_str(), "elena"));
-    }
+    let err = send(&p, &w, Some(LEAD), "elena", "s", "b", &MailConfig::default(), at(T0)).unwrap_err();
+    assert!(matches!(err, MailError::AmbiguousTarget { .. }), "{err:?}");
+    assert!(new_files(&p, ANON).is_empty());
+    assert!(new_files(&p, ELENA).is_empty());
 }
 
 #[test]

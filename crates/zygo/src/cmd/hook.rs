@@ -144,6 +144,7 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     zygo_hooks::workspace::check_folder(&sd)?;
     let paths = Paths::from_env();
     let ctx = HookCtx { session_dir: &sd, paths: &paths };
+    zygo_hooks::workspace::peer_preflight(event, &input.raw, &sd, &paths);
     let output = match plugin_texts(WORKSPACE, event, input, &ctx) {
         Some(texts) => workspace_output(event, texts, &ctx),
         None if ActiveSet::load(&sd).is_none() && zygo_hooks::workspace::read_view(&sd).ok().flatten().is_some_and(|v| v.workspace.is_some()) => {
@@ -482,11 +483,34 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
             }
             bytes
         };
+        if name == STATUSLINE && zygo_workspace::selection::identity_pending(&sd) {
+            return 0;
+        }
         if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE, name == "guard") {
             return 0;
         }
+        if name != STATUSLINE && name != "guard" && zygo_workspace::selection::identity_pending(&sd) {
+            let Some(id) = agy_main_conversation_id(&bytes, false) else { return 0 };
+            let cwd = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|v| v.get("cwd").and_then(|v| v.as_str()).map(PathBuf::from))
+                .filter(|p| p.is_absolute())
+                .or_else(|| std::env::current_dir().ok());
+            let requested = std::env::var_os("ZYGO_CHECKOUT_REQUESTED").is_some_and(|v| v == "1");
+            match zygo_workspace::selection::bind_identity_at(&sd, &Paths::from_env(), &id, cwd.as_deref(), requested) {
+                Ok(true) if !zygo_workspace::selection::identity_pending(&sd) => {}
+                Ok(_) => return 0,
+                Err(e) => {
+                    error_line(&format!("{e:#}; return to the saved checkout and retry"));
+                    return 0;
+                }
+            }
+        }
         record_agy_proxy_mode(&sd, &Paths::from_env(), &bytes, name == STATUSLINE);
         agy_stdin = Some(bytes);
+    }
+    if name == STATUSLINE && session_dir_from_env().is_some_and(|sd| zygo_workspace::selection::identity_pending(&sd)) {
+        return 0;
     }
     // The session folder of the plugin hooks, read only for a hook that can have them (not `token`, `statusline`).
     let plugin_sd = || session_dir_from_env().filter(|sd| has_plugins(Some(sd)));
@@ -538,7 +562,11 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         // has no plugin hooks, as its output is not a hook reply. A stdin that does not parse already gave the core
         // hook's error line, so the plugin hooks do not run on it. The member hook ran its plugin hooks itself.
         match plugin_sd() {
-            Some(sd) if ![WORKSPACE, WORK].contains(&hook.name) && HookInput::parse(agent, &stdin).is_ok() => {
+            Some(sd)
+                if (name != "session-start" || !zygo_workspace::selection::identity_pending(&sd))
+                    && ![WORKSPACE, WORK].contains(&hook.name)
+                    && HookInput::parse(agent, &stdin).is_ok() =>
+            {
                 (with_plugins(core, guarded_plugins(name, agent, &event, &sd, &stdin).unwrap_or(HookOutput::None)), code)
             }
             _ => (core, code),

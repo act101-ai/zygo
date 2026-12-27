@@ -106,7 +106,23 @@ fn text_of(dir: &SessionDir, paths: &Paths, v: &SessionView, co: Option<&Checkou
     } else {
         Vec::new()
     };
-    build_with(&v, &sentences)
+    let text = build_with(&v, &sentences);
+    let identity = v.workspace.as_ref().and_then(|view| {
+        let ws = zygo_workspace::state::Store::open(paths, &view.member.ws_id).read().ok().flatten()?;
+        if !zygo_workspace::identity::valid_name(&ws.name) {
+            return None;
+        }
+        let record = ws.members.get(&view.member.pane)?;
+        let name = record.valid_name()?;
+        if view.member.name.as_deref() != Some(name) {
+            return None;
+        }
+        Some(format!("You are agent {} in workspace {}", zygo_core::agent_name::display(&ws.name, name, record.name_derived), ws.name))
+    });
+    match identity {
+        Some(line) => format!("{line}\n\n{text}"),
+        None => text,
+    }
 }
 
 /// `mechanics(v)` with the session overrides of the module toggles applied (T-C5) and the sentences of the
@@ -539,6 +555,17 @@ fn agent_session_id(raw: &Value) -> Option<&str> {
 /// `HookOutput::None`; an OpenCode member's item 8 is fixed per OpenCode session id there (`fixed_item`, FX-9). A `view.json` that is a FIFO is a load error of `SessionView::load` (`<path>: is a FIFO`), with
 /// no wait, for every launch (FIX-22).
 pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Path, out: &mut dyn Write) -> anyhow::Result<HookOutput> {
+    if zygo_workspace::selection::identity_pending(dir) {
+        if input.has_agent_id || input.cli_event.as_deref() == Some("subagent") {
+            return Ok(HookOutput::None);
+        }
+        let Some(id) = agent_session_id(&input.raw) else { return Ok(HookOutput::None) };
+        let requested = std::env::var_os("ZYGO_CHECKOUT_REQUESTED").is_some_and(|v| v == "1");
+        if !zygo_workspace::selection::bind_identity_at(dir, paths, id, cwd_of(input), requested)? || zygo_workspace::selection::identity_pending(dir)
+        {
+            return Ok(HookOutput::None);
+        }
+    }
     if input.has_agent_id {
         return subagent(input, dir);
     }
@@ -571,6 +598,12 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         Err(e) => return Err(e),
     };
+    let cleared =
+        input.raw.pointer("/source").and_then(Value::as_str) == Some("clear") && matches!(v.agent.spec().session_text, SessionText::StartHook);
+    if let Some(id) = agent_session_id(&input.raw) {
+        let requested = std::env::var_os("ZYGO_CHECKOUT_REQUESTED").is_some_and(|v| v == "1");
+        workspace::confirm_checkout(dir, &v, paths, id, cwd_of(input), requested, cleared)?;
+    }
     end_run_at_clear(input, dir);
     if v.workspace.as_ref().is_none_or(|w| w.member.direct) {
         // Restore design D5, D10: a direct session (no workspace, or an enlisted direct member) keeps the agent session id in its restore record. OpenCode calls

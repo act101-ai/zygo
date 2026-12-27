@@ -360,10 +360,20 @@ pub fn members(ws: &Workspace) -> Vec<Target> {
 
 /// The targets of `to` (M§8; `names::resolve`).
 pub fn resolve(ws: &Workspace, to: &str, sender_key: Option<&str>) -> Result<Vec<Target>, MailError> {
-    crate::mail::resolve(ws, to, sender_key).map_err(|e| match e {
-        crate::store::MailError::UnknownTarget { known } => MailError::UnknownTarget { known },
-        other => MailError::Io(std::io::Error::other(other.to_string())),
-    })
+    let all = members(ws);
+    if to == "all" {
+        return Ok(all.into_iter().filter(|t| Some(t.key.as_str()) != sender_key).collect());
+    }
+    let found: Vec<Target> = if valid_pane_key(to) && ws.members.contains_key(to) {
+        all.iter().filter(|t| t.key == to).cloned().collect()
+    } else {
+        all.iter().filter(|t| t.name.as_deref() == Some(to)).cloned().collect()
+    };
+    if found.is_empty() {
+        let known: std::collections::BTreeSet<String> = all.into_iter().filter_map(|t| t.name).collect();
+        return Err(MailError::UnknownTarget { known: known.into_iter().collect() });
+    }
+    Ok(found)
 }
 
 /// `^[0-9A-HJKMNP-TV-Z]{26}$` on the whole string (S§8.5 without `.json`).
@@ -586,7 +596,7 @@ impl Delivery {
 
     /// [`deliver`] to `key` when `key` has a member record in the read under the lock; else `NoRecord`.
     pub fn deliver(&self, key: &str, label: &str, msg: &Message, max_unread: u32) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(|m| m.addressable()) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         deliver(&self.mail_dir, key, label, msg, max_unread)
@@ -595,7 +605,7 @@ impl Delivery {
     /// [`deliver_staged`] to `key` when `key` has a member record in the read under the lock; else `NoRecord`, and
     /// the staged file stays for the caller.
     pub fn deliver_staged(&self, key: &str, id: &str, staged: &Path, max_unread: u32) -> Result<bool, MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(|m| m.addressable()) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         deliver_staged(&self.mail_dir, key, id, staged, max_unread)
@@ -603,7 +613,7 @@ impl Delivery {
 
     /// Makes `mail/<key>/` and its three folders when `key` has a member record in the read under the lock.
     pub fn make_maildir(&self, key: &str) -> Result<(), MailError> {
-        if !self.ws.members.contains_key(key) {
+        if !self.ws.members.get(key).is_some_and(|m| m.addressable()) {
             return Err(MailError::NoRecord { key: key.to_string() });
         }
         let md = maildir(&self.mail_dir, key)?;

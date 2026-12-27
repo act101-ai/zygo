@@ -8,7 +8,7 @@ mod common;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -410,13 +410,21 @@ fn a_repository_launch_is_a_window_of_the_workspace_and_survives_a_detach() {
     assert_eq!((ws.phase, ws.name.as_str(), ws.tmux_session.as_str()), (Phase::Up, "repo", "zygo-repo"));
     assert!(until(|| state(&rig, &id).unwrap().members.values().any(|m| !m.direct)), "a pane member");
     // No value of the environment stays in a file, a command line or the session environment.
-    assert_eq!(left_in_wrap_folder(&rig), Vec::<String>::new());
+    let entries = left_in_wrap_folder(&rig);
+    assert_eq!(entries.len(), 1, "unexpected wrap files: {entries:?}");
+    assert!(entries[0].ends_with(".exit"), "unexpected wrap file: {entries:?}");
+    let exit_dir = rig.h.paths.cache_dir.join("wrap").join(&entries[0]);
+    let metadata = std::fs::symlink_metadata(&exit_dir).unwrap();
+    assert!(metadata.file_type().is_dir());
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_dir(&exit_dir).unwrap().count(), 0, "exit handoff must start empty");
     assert!(!rig.run(&["show-environment", "-t", "=zygo-repo:"]).unwrap().contains("s3cret"));
     assert!(!rig.run(&["list-panes", "-s", "-t", "=zygo-repo:", "-F", "#{pane_start_command}"]).unwrap().contains("s3cret"));
     assert!(until(|| rig.views() == 1), "the grouped view");
 
     t.detach();
     assert_eq!(t.code(), Some(0), "{}", t.screen());
+    assert!(until(|| left_in_wrap_folder(&rig).is_empty()), "{:?}", left_in_wrap_folder(&rig));
     assert!(until(|| rig.views() == 0));
     assert!(a.alive());
     assert_eq!(rig.windows("zygo-repo"), ["lead"]);

@@ -279,6 +279,12 @@ pub(crate) fn adopt_env(_file: &Path) -> Adopted {
 }
 
 #[cfg(unix)]
+pub(crate) use run::publish_exit;
+
+#[cfg(not(unix))]
+pub(crate) fn publish_exit(_file: &Path, _window: &str, _lines: &[String]) {}
+
+#[cfg(unix)]
 mod run {
     use std::ffi::{OsStr, OsString};
     use std::io::Write;
@@ -409,6 +415,68 @@ mod run {
         Ok(file)
     }
 
+    /// The caller owns this fresh folder; it never removes other entries from it.
+    struct ExitFolder(PathBuf);
+
+    impl ExitFolder {
+        fn create(file: &Path) -> std::io::Result<Self> {
+            let dir = file.with_extension("exit");
+            std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            Ok(Self(dir))
+        }
+
+        fn show(&self, mux: &Mux, window: &str) {
+            let Ok(body) = std::fs::read_to_string(self.0.join("ready")) else { return };
+            let Some((id, lines)) = body.split_once('\n') else { return };
+            if id != window || !valid_window(id) || (!lines.is_empty() && !lines.ends_with('\n')) || lines.contains('\0') {
+                return;
+            }
+            let until = Instant::now() + Duration::from_secs(2);
+            loop {
+                match mux.window_exists(window) {
+                    Ok(false) | Err(mux::MuxError::Gone { .. }) => {
+                        super::super::print_err(lines);
+                        return;
+                    }
+                    _ => {}
+                }
+                if Instant::now() >= until {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    impl Drop for ExitFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0.join("ready"));
+            let _ = std::fs::remove_file(self.0.join("tmp"));
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+
+    fn valid_window(window: &str) -> bool {
+        window.strip_prefix('@').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    /// Called by the clean wrapper before it closes the grouped views.
+    pub(crate) fn publish_exit(file: &Path, window: &str, lines: &[String]) {
+        if !valid_window(window) || lines.iter().any(|line| line.contains(['\n', '\r', '\0'])) {
+            return;
+        }
+        let dir = file.with_extension("exit");
+        let mut body = format!("{window}\n");
+        for line in lines {
+            body.push_str(line);
+            body.push('\n');
+        }
+        let tmp = dir.join("tmp");
+        if write_private(&tmp, body.as_bytes()).is_ok() {
+            let _ = std::fs::rename(tmp, dir.join("ready"));
+        }
+    }
+
     /// Whether no launcher will release the environment file `file`: its staged file is gone or no longer locked.
     fn abandoned(file: &Path) -> bool {
         let mut staged = file.as_os_str().to_os_string();
@@ -509,12 +577,24 @@ mod run {
             let _ = std::fs::remove_file(&env.staged);
         })?;
         let mux = mux::open(tmux, Some(made.socket.clone()));
+        let exit = match ExitFolder::create(&env.path) {
+            Ok(exit) => exit,
+            Err(e) => {
+                env.cancel();
+                return Err(cannot_write(e));
+            }
+        };
+        let window = mux.display(&made.pane, "#{window_id}").ok().filter(|id| valid_window(id));
         if let Err(e) = env.release() {
             env.cancel();
             return Err(cannot_write(e));
         }
         drop(signals);
-        Ok(Some(attach(&mux, &made)))
+        let code = attach(&mux, &made);
+        if let Some(window) = &window {
+            exit.show(&mux, window);
+        }
+        Ok(Some(code))
     }
 
     /// Whether tmux can attach a client on a terminal of type `term`: it needs `clear`. `tput`, when there is one,

@@ -50,6 +50,14 @@ pub trait Host {
     fn wake_own(&self, p: &store::Paths<'_>, ws: &store::Workspace, key: &str, own: wake::Own, budget_ms: Option<u32>) -> wake::Outcome;
     /// `member.get`.
     fn member(&self) -> Option<Member>;
+    /// Run a bounded core mail command.
+    fn peer_command(&self, _args: &[String], _bound_ms: u64) -> Result<String, String> {
+        Err("zygo: peer mail is unavailable".into())
+    }
+    /// The trusted launch identifier; absent only for test hosts.
+    fn launch_session(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The default of `[mail] max_unread` (`zygo_config::MailConfig`).
@@ -112,6 +120,17 @@ mod component {
     struct Wasm;
 
     impl Host for Wasm {
+        fn peer_command(&self, args: &[String], bound_ms: u64) -> Result<String, String> {
+            let opts = spawn::Options { cwd: None, set_env: Vec::new(), unset_env: Vec::new(), terminal: false };
+            // The host resolves the manifest verb to this running executable.
+            let output = spawn::run_until("zygo", args, &[], &opts, bound_ms)?;
+            if output.status == 0 {
+                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+            }
+        }
+
         fn now_ms(&self) -> u64 {
             clock::wall_ms()
         }
@@ -161,6 +180,13 @@ mod component {
 
         fn member(&self) -> Option<Member> {
             member::get().map(|f| Member { workspace: f.workspace, pane: f.pane, direct: f.direct, mail: f.mail })
+        }
+
+        fn launch_session(&self) -> Option<String> {
+            let id = invocation::root_path("session")
+                .and_then(|root| Path::new(&root).parent()?.parent()?.file_name()?.to_str().map(str::to_owned))
+                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()));
+            Some(id.unwrap_or_default())
         }
     }
 

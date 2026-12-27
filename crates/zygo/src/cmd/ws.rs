@@ -106,7 +106,7 @@ pub fn dispatch(args: WsArgs) -> i32 {
             Adopted::Ready => {}
             // The launch that made this window gave up.
             Adopted::Cancelled => {
-                close_window(&Paths::from_env(), None);
+                close_window(&Paths::from_env(), None, None);
                 return 0;
             }
             // Its launcher is gone (auto-tmux M7): the window ends and the workspace is set right. The paths are those
@@ -114,7 +114,7 @@ pub fn dispatch(args: WsArgs) -> i32 {
             Adopted::Missing => {
                 print_err("zygo: the launch of this window was not completed\n");
                 auto_tmux::discard_env(file);
-                close_window(&Paths::from_env(), ws_id.as_deref().filter(|id| valid_ws_id(id)));
+                close_window(&Paths::from_env(), ws_id.as_deref().filter(|id| valid_ws_id(id)), None);
                 return 0;
             }
         }
@@ -171,7 +171,7 @@ pub fn dispatch(args: WsArgs) -> i32 {
             0
         }
         WsCmd::Run { ws_id, pane, shell } => run_cmd(&paths, &ws_id, &pane, shell),
-        WsCmd::Wrap { ws_id, env_file: _, argv } => wrap_cmd(&paths, ws_id.as_deref(), &argv),
+        WsCmd::Wrap { ws_id, env_file, argv } => wrap_cmd(&paths, ws_id.as_deref(), env_file.as_deref(), &argv),
     }
 }
 
@@ -463,7 +463,7 @@ pub fn is_clean_exit(outcome: &LaunchOutcome) -> bool {
 /// this process. After a clean exit the process ends, so the tmux window closes. After each other end it becomes
 /// `$SHELL` in the caller's folder, so the lines of the launch stay on the screen. `ws_id` is the workspace of the
 /// launch and of the shell; a launch outside a repository has none.
-fn wrap_cmd(paths: &Paths, ws_id: Option<&str>, argv: &[String]) -> i32 {
+fn wrap_cmd(paths: &Paths, ws_id: Option<&str>, env_file: Option<&Path>, argv: &[String]) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let shell = |ws_id: Option<&str>| exec_shell(zygo_workspace::env::cleaned(std::env::vars_os().collect()), ws_id, &cwd);
     let valid = ws_id.filter(|id| valid_ws_id(id));
@@ -478,12 +478,19 @@ fn wrap_cmd(paths: &Paths, ws_id: Option<&str>, argv: &[String]) -> i32 {
         print_err(&format!("zygo: invalid workspace id {}\n", zygo_core::esc(bad)));
         return shell(None);
     }
-    match inner_launch(argv) {
+    let (outcome, lines) =
+        if env_file.is_some() { zygo_launch::launcher::capture_exit_lines(|| inner_launch(argv)) } else { (inner_launch(argv), Vec::new()) };
+    match outcome {
         Some(o) if is_clean_exit(&o) => {
-            close_window(paths, valid);
+            close_window(paths, valid, env_file.map(|file| (file, lines.as_slice())));
             0
         }
-        _ => shell(valid),
+        _ => {
+            for line in lines {
+                print_err(&format!("{line}\n"));
+            }
+            shell(valid)
+        }
     }
 }
 
@@ -520,7 +527,7 @@ fn inner_launch(argv: &[String]) -> Option<LaunchOutcome> {
 /// The end of an auto-wrapped pane after a clean exit: the workspace goes `down` when this was its last pane, the
 /// window closes with this process whatever `remain-on-exit` says, and each grouped view that shows the window ends, so
 /// its terminal returns to its shell instead of another window. Outside tmux there is nothing to do.
-fn close_window(paths: &Paths, ws_id: Option<&str>) {
+fn close_window(paths: &Paths, ws_id: Option<&str>, summary: Option<(&Path, &[String])>) {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
     let (Some(tmux_env), Some(pane_var)) = (var("TMUX"), var("TMUX_PANE")) else { return };
     let Some(pane) = member::pane_id(&pane_var) else { return };
@@ -536,6 +543,13 @@ fn close_window(paths: &Paths, ws_id: Option<&str>) {
     }
     if let Err(e) = mux.set_window_option(pane, "remain-on-exit", "off") {
         print_err(&format!("zygo: tmux: {}\n", zygo_core::esc(&e.to_string())));
+    }
+    if let Some((file, lines)) = summary {
+        if mux.display(pane, "#{window_panes}").ok().as_deref() == Some("1") {
+            if let Ok(window) = mux.display(pane, "#{window_id}") {
+                auto_tmux::publish_exit(file, &window, lines);
+            }
+        }
     }
     close_views(&mux, pane);
 }

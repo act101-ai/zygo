@@ -81,6 +81,9 @@ pub struct Workspace {
     /// mailbox back also when its record is gone. [`Workspace::remember`] writes it, at most [`IDENTITIES_MAX`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identities: Vec<Identity>,
+    /// Checkout paths saved independently of name records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checkouts: Vec<CheckoutRecord>,
     /// A token that `Workspace::new` writes once and no update changes (ML-1): a `ws forget` and a new workspace of the
     /// same repository give the same id and name, and this token tells them apart. Absent in a file of an older zygo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +97,14 @@ pub const IDENTITIES_MAX: usize = 500;
 
 /// The longest agent session id that [`Workspace::identities`] keeps.
 const SESSION_ID_MAX: usize = 200;
+
+/// The checkout associated with an agent session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckoutRecord {
+    pub kind: Agent,
+    pub agent_session: String,
+    pub path: PathBuf,
+}
 
 /// The name that an agent session had.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -551,6 +562,7 @@ impl Workspace {
             auto_enlisted: false,
             name_next: 0,
             identities: Vec::new(),
+            checkouts: Vec::new(),
             created: Some(format!("{:016x}", rand::random::<u64>())),
             extra: Extra::new(),
         }
@@ -718,13 +730,18 @@ pub struct Store {
     id: String,
     dir: PathBuf,
     sessions_dir: PathBuf,
+    paths: Paths,
 }
 
 impl Store {
     /// Names the state directory of `ws_id`; it creates nothing and reads nothing. Each operation checks the id
     /// before it reads or writes a path made from it (AU84).
     pub fn open(paths: &Paths, ws_id: &str) -> Store {
-        Store { id: ws_id.to_string(), dir: paths.workspaces_dir().join(ws_id), sessions_dir: paths.sessions_dir.clone() }
+        Store { id: ws_id.to_string(), dir: paths.workspaces_dir().join(ws_id), sessions_dir: paths.sessions_dir.clone(), paths: paths.clone() }
+    }
+
+    pub(crate) fn paths(&self) -> &Paths {
+        &self.paths
     }
 
     /// The state directory: `workspace.json`, `lock`, `op.lock`, `errors.log` and the files of other modules.

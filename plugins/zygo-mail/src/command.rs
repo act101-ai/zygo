@@ -513,8 +513,15 @@ fn watch(
     loop {
         // S§8.1 row 3, S§8.4: the child under the `last_start` rate limit; the look does not wait for it.
         crate::sync::cli::sync_start(&env, ws, "watch");
-        let dir = p.mail_dir();
-        match store::unread(&dir, &key).and_then(|n| if n > 0 { store::list(&dir, &key).map(Some) } else { Ok(None) }) {
+        if let Err(e) = crate::mail::peer_intake(host, &p) {
+            eprintln!("{e}");
+        }
+        let result = (|| {
+            let (_lock, _) = crate::mail::checked_mail(host, &p, Some(&key))?;
+            let dir = p.mail_dir();
+            store::unread(&dir, &key).and_then(|n| if n > 0 { store::list(&dir, &key).map(Some) } else { Ok(None) })
+        })();
+        match result {
             Err(e) => return Output::err(format!("{e}\n"), 1),
             Ok(Some(l)) => {
                 let text: String = l.iter().map(|s| format!("{} {} {}\n", esc(&s.id), esc(&s.from), esc(&s.subject))).collect();

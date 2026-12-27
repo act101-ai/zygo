@@ -57,6 +57,60 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
     SHIMS.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
 }
 
+/// Translate the effective saved name to its native identifier in the selected workspace.
+/// Unknown identifiers and selectors without an identifier stay as typed.
+pub(crate) fn resolve_selection(ws: &zygo_workspace::state::Workspace, kind: Agent, args: &mut Vec<String>) -> Result<(), String> {
+    if kind == opencode::this_client() {
+        opencode::normalize_resume(args);
+    }
+    let end = if kind == opencode::this_client() {
+        zygo_workspace::args::occurrences(kind, args)
+            .iter()
+            .find(|o| o.name == "--session" && o.tokens.len() > 1 && args[o.tokens.end - 1] == "--")
+            .map_or(args.len(), |o| o.tokens.end - 1)
+    } else {
+        args.len()
+    };
+    let (_, Some(query), _) = zygo_workspace::selection::effective(kind, &args[..end]) else { return Ok(()) };
+    let Some(occurrence) = zygo_workspace::args::occurrences(kind, &args[..end])
+        .into_iter()
+        .rev()
+        .find(|o| matches!(o.name, "--resume" | "--conversation" | "--session" | "--continue"))
+    else {
+        return Ok(());
+    };
+    let replace = |args: &mut Vec<String>, id: &str| {
+        let index = occurrence.tokens.end - 1;
+        if occurrence.tokens.len() > 1 {
+            args[index] = id.to_string();
+        } else if let Some(prefix) = args[index].strip_suffix(&query) {
+            args[index] = format!("{prefix}{id}");
+        }
+    };
+    match zygo_workspace::selection::saved(ws, kind, &query) {
+        Ok(Some(identity)) => replace(args, &identity.agent_session),
+        Ok(None) => {}
+        Err(ids) => {
+            let retries = ids
+                .iter()
+                .map(|id| {
+                    let mut retry = args.clone();
+                    replace(&mut retry, id);
+                    let words = retry.iter().map(|v| super::member::shell_word(std::ffi::OsStr::new(v))).collect::<Vec<_>>().join(" ");
+                    format!("  zygo {} -- {words}", kind.spec().verb)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(format!(
+                "zygo {}: selection `{}` is ambiguous; retry with a session identifier:\n{retries}",
+                kind.spec().verb,
+                zygo_core::esc(&query)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// PS§6.11: the approval question of an interactive launch of the client `spec`, for each shim. `term` gives the
 /// terminal state (`ZYGO_TEST_ASSUME_TTY=1` under `test-hooks`, else stdin and stderr); the answer is read from the
 /// process's terminal.
@@ -144,6 +198,26 @@ pub fn listed(spec: &ClientSpec) -> bool {
 mod tests {
     use super::*;
     use zygo_core::registry::{table_faults, Words};
+
+    #[test]
+    fn opencode_wrapper_resume_preserves_selection_boundaries() {
+        let cases: &[(&[&str], &[&str])] = &[
+            (&["--resume", "one"], &["--session", "one"]),
+            (&["--resume=one"], &["--session=one"]),
+            (&["--resume", "one", "--session", "two"], &["--session", "two"]),
+            (&["-s", "one", "--resume=two"], &["--session=two"]),
+            (&["--resume=one", "--continue"], &["--continue"]),
+            (&["--prompt", "--resume=one", "--", "--resume=two"], &["--prompt", "--resume=one", "--", "--resume=two"]),
+            (&["-vcs", "one", "--resume=two"], &["-v", "--session=two"]),
+            (&["--resume", "--", "--resume=two"], &["--session", "--", "--resume=two"]),
+        ];
+        let workspace = zygo_workspace::state::Workspace::new("workspace");
+        for (input, expected) in cases {
+            let mut args: Vec<String> = input.iter().map(|s| (*s).into()).collect();
+            resolve_selection(&workspace, opencode::this_client(), &mut args).unwrap();
+            assert_eq!(args, *expected);
+        }
+    }
 
     #[test] // K§6.1.1: one shim row per client of Agent::ALL, as the adapter table has
     fn the_shim_table_has_one_row_per_client() {

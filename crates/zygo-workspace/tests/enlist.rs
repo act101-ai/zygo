@@ -103,6 +103,15 @@ fn send(p: &Paths, store: &Store, from: Option<&str>, to: &str, subject: &str) {
     assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
 }
 
+fn assert_retained(md: &Path, subject: &str) {
+    let entries: Vec<_> = fs::read_dir(md.join("retained"))
+        .unwrap()
+        .flat_map(|dir| fs::read_dir(dir.unwrap().path()).unwrap().map(|file| fs::read_to_string(file.unwrap().path()).unwrap()).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].contains(subject));
+}
+
 #[test] // E AU3, E AU4: no state: the state is created with no tmux session, and the member has no pane
 fn enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check() {
     assert_eq!((enlist::LOCK_WAIT, enlist::WAIT), (Duration::from_secs(5), Duration::from_secs(2)));
@@ -174,18 +183,21 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     enlist::leave(&p, &b, SID2).unwrap();
     assert_eq!(store.read().unwrap().unwrap().members.keys().collect::<Vec<_>>(), [&a.key]);
     assert!(!md.join(&b.key).exists());
-    // The end of `a`, which has unread mail: the record stays `ended` with its mailbox.
+    hooked(&store, &a.key, "conversation-a");
+    // The end of `a` retains its unread mail privately.
     enlist::leave(&p, &a, SID).unwrap();
     let ws = store.read().unwrap().unwrap();
-    assert_eq!(ws.members[&a.key].state, MemberState::Ended);
-    assert_eq!(mail_store::unread(&md, &a.key).unwrap(), 1);
+    assert!(!ws.members.contains_key(&a.key));
+    assert_eq!(mail_store::unread(&md, &a.key).unwrap(), 0);
     // E§5.3: the next session in that worktree is a new identity; the mail stays with the record of `a`.
     drop(_l1);
     let _l3 = live_session(&p, SID3);
     let c = join(&p, &side, SID3);
     assert_ne!(c.key, a.key);
     assert_eq!(c.name.as_deref(), Some(names[2].as_str()));
-    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &c.key).unwrap()), (1, 0));
+    assert_eq!(mail_store::unread(&md, &c.key).unwrap(), 0);
+    let resumed = join_with(&p, &side, SID, agent(), &["--resume", "conversation-a"], None);
+    assert_eq!(mail_store::list(&md, &resumed.key).unwrap().iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["hello"]);
 }
 
 #[test] // E§5.3: two sessions in one folder have two names: the second gets the next word
@@ -251,14 +263,21 @@ fn enlist_sweep_keeps_a_stale_record_with_unread_mail_as_ended() {
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
     git(&root, &["worktree", "add", "-q", "-b", "side", "side"]);
-    let a = join(&p, &root, SID); // dead: no session folder
+    let live = live_session(&p, SID);
+    let a = join(&p, &root, SID);
     let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "sweep-conversation");
     send(&p, &store, None, &app_names(&root)[0], "kept");
+    drop(live);
     let _live = live_session(&p, SID2);
     let b = try_join(&p, &root.join("side"), SID2, Some("side")).unwrap(); // `--name`: not the stale name
     let ws = store.read().unwrap().unwrap();
-    assert_eq!((ws.members[&a.key].state, ws.members[&b.key].state), (MemberState::Ended, MemberState::Running));
-    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &a.key).unwrap(), 1);
+    assert!(!ws.members.contains_key(&a.key));
+    assert_eq!(ws.members[&b.key].state, MemberState::Running);
+    let md = mail_dir(&p, &a.ws_id);
+    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 0);
+    let resumed = join_with(&p, &root, SID, agent(), &["--resume", "sweep-conversation"], None);
+    assert_eq!(mail_store::list(&md, &resumed.key).unwrap().iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["kept"]);
 }
 
 #[test] // E AU5, E§5.3: `--name` is the name; a name that a pane member or a running direct member holds stops the launch
@@ -467,26 +486,26 @@ fn takes_a_stale_record(name: &str) {
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
     let (expect, name) = (name, Some(name));
-    let a = try_join(&p, &root, SID, name).unwrap(); // no session folder: the launcher is not live
+    let live = live_session(&p, SID);
+    let a = try_join(&p, &root, SID, name).unwrap();
     let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "11111111-1111-4111-8111-111111111111");
     send(&p, &store, None, expect, "kept");
-    store
-        .update(S5, &mut |ws| {
-            ws.members.get_mut(&a.key).unwrap().agent_session = Some("old".into());
-            Ok(())
-        })
-        .unwrap();
+    drop(live);
     let _live = live_session(&p, SID2);
     let b = try_join(&p, &root, SID2, name).unwrap();
-    assert_eq!((b.key.as_str(), b.name.as_deref()), (a.key.as_str(), Some(expect)));
+    assert_ne!(b.key, a.key);
+    assert_eq!(b.name.as_deref(), Some(expect));
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.len(), 1);
     let m = &ws.members[&b.key];
     // The record is new: no field of the old session stays.
     assert_eq!((m.state, m.zygo_session.as_deref(), m.agent_session.as_deref()), (MemberState::Running, Some(SID2), None));
     assert_eq!((m.direct, m.name_derived, m.name.as_deref()), (true, false, Some(expect)));
-    // The mailbox goes with the key.
-    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 1);
+    // The new owner cannot read the retired mail. The original session can restore it.
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 0);
+    let resumed = join_with(&p, &root, SID3, agent(), &["--resume", "11111111-1111-4111-8111-111111111111"], None);
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &resumed.key).unwrap(), 1);
 }
 
 #[test] // E§5.3: `--name` with a name that a stale record has is not held
@@ -541,31 +560,36 @@ fn enlist_old_mail_of_a_stale_record_is_not_handed_over() {
     git(&root, &["worktree", "add", "-q", "-b", "third", "third"]);
     let cfg = zygo_config::MailConfig::default();
     let old = SystemTime::now() - Duration::from_secs(40 * 86_400);
-    // Two dead sessions: `a` with one old and one new message, `b` with one old message only.
+    // Populate both mailboxes while their launches are live.
+    let (live_a, live_b) = (live_session(&p, SID), live_session(&p, SID2));
     let a = join(&p, &root, SID);
     let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "expiry-conversation");
+    let b = try_join(&p, &root.join("side"), SID2, Some("side")).unwrap();
     let post = |to: &str, subject: &str, at: SystemTime| {
         let ws = store.read().unwrap().unwrap();
         let r = mail_send::send(&p, &ws, None, to, subject, "the body", &cfg, at).unwrap();
         assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
     };
     let names = app_names(&root);
-    post(&names[0], "old", old);
-    post(&names[0], "new", SystemTime::now());
-    let b = try_join(&p, &root.join("side"), SID2, Some("side")).unwrap(); // `--name`: not the name of `a`
-    post("side", "old", old);
+    post(&names[0], "old-a", old);
+    post(&names[0], "new-a", SystemTime::now());
+    post("side", "old-b", old);
     let md = mail_dir(&p, &a.ws_id);
-    // The sweep at the join of `b` already deleted the old message of `a`.
-    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 1));
-    // A session with the `--name` of `a` takes the key of `a` and sees only the new message.
+    // Expire old unread mail before the launches are retired.
+    assert_eq!(mail_store::drop_unread_older(&md, &a.key, KEEP, SystemTime::now()).unwrap(), 1);
+    assert_eq!(mail_store::drop_unread_older(&md, &b.key, KEEP, SystemTime::now()).unwrap(), 1);
+    drop((live_a, live_b));
     let _live = live_session(&p, SID3);
     let c = try_join(&p, &root, SID3, Some(&names[0])).unwrap();
-    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some(names[0].as_str())));
-    let got = mail_store::list(&md, &c.key).unwrap();
-    assert_eq!(got.iter().map(|s| s.subject.as_str()).collect::<Vec<_>>(), ["new"]);
-    // All mail of `b` was older: its record and its maildir are gone.
+    assert_ne!(c.key, a.key);
+    assert_eq!(c.name.as_deref(), Some(names[0].as_str()));
+    assert!(mail_store::list(&md, &c.key).unwrap().is_empty());
     let ws = store.read().unwrap().unwrap();
     assert!(!ws.members.contains_key(&b.key) && !md.join(&b.key).exists());
+    let resumed = join_with(&p, &root, SID, agent(), &["--resume", "expiry-conversation"], None);
+    assert_eq!(mail_store::list(&md, &resumed.key).unwrap().iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["new-a"]);
+    assert!(mail_store::list(&md, &c.key).unwrap().is_empty());
 }
 
 #[test] // `zygo up`: a pane name that a live direct member holds refuses the plan with one line
@@ -601,32 +625,33 @@ fn enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
-    let a = join(&p, &root, SID); // no session folder: the launcher is not live
+    let live = live_session(&p, SID);
+    let a = join(&p, &root, SID);
     let store = Store::open(&p, &a.ws_id);
     let names = app_names(&root);
     send(&p, &store, None, &names[0], "kept");
+    drop(live);
     let before = store.read().unwrap().unwrap().members[&a.key].clone();
     let lock = fs::OpenOptions::new().read(true).write(true).open(store.dir().join("mail/lock")).unwrap();
     fs4::FileExt::try_lock(&lock).unwrap();
     let (_l2, _l3) = (live_session(&p, SID2), live_session(&p, SID3));
     let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
     // The bound of `mail/lock` is zero, so the join does not wait for the held lock.
-    let b = enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO).unwrap();
-    assert_ne!(b.key, a.key);
-    assert_eq!(b.name.as_ref(), Some(&names[1]));
+    assert!(matches!(enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO), Err(JoinError::Failed(_))));
     let ws = store.read().unwrap().unwrap();
-    assert_eq!(ws.members.len(), 2);
+    assert_eq!(ws.members.len(), 1);
     // No sweep: the stale record is as it was.
     assert_eq!(ws.members[&a.key], before);
     // `--name` with the name of the stale record is refused, as today.
     assert!(matches!(
         enlist::join_within(&p, &co.top, &co.common_dir, SID3, agent(), Some(&names[0]), S5, KEEP, Duration::ZERO),
-        Err(JoinError::NameHeld(_))
+        Err(JoinError::Failed(_))
     ));
     drop(lock);
-    // With `mail/lock` free, `--name` takes the key and the name of the stale record.
+    // With the lock free, the name can be used with a fresh key.
     let c = try_join(&p, &root, SID3, Some(&names[0])).unwrap();
-    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some(names[0].as_str())));
+    assert_ne!(c.key, a.key);
+    assert_eq!(c.name.as_deref(), Some(names[0].as_str()));
 }
 
 const WS: &str = "0123456789abcdef";
@@ -661,7 +686,7 @@ fn direct(session: &str, name: &str) -> MemberRecord {
 fn post(p: &Paths, store: &Store, to: &str, at: u64) {
     let ws = store.read().unwrap().unwrap();
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
-    let r = mail_send::send(p, &ws, None, to, "s", "the body", &zygo_config::MailConfig::default(), at).unwrap();
+    let r = mail_send::send(p, &ws, None, to, to, "the body", &zygo_config::MailConfig::default(), at).unwrap();
     assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
 }
 
@@ -669,18 +694,20 @@ fn post(p: &Paths, store: &Store, to: &str, at: u64) {
 fn enlist_sweep_removes_a_stale_record_whose_unread_mail_is_older_than_keep() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
-    // No session folder: each launcher is not live.
+    let (live_a, live_b) = (live_session(&p, SID), live_session(&p, SID2));
     let store = state(&p, &[("kaaaaaaab", direct(SID, "old")), ("kaaaaaaac", direct(SID2, "edge")), ("kaaaaaaad", direct(SID3, "none"))]);
     post(&p, &store, "old", T0); // age at the sweep: keep + 1 s
     post(&p, &store, "edge", T0 + 1); // age at the sweep: keep, which is not older
     let md = mail_dir(&p, WS);
     let now = T0 + KEEP.as_secs() + 1;
-    assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, now, S5), ["kaaaaaaab", "kaaaaaaad"]);
+    assert_eq!(mail_store::drop_unread_older(&md, "kaaaaaaab", KEEP, SystemTime::UNIX_EPOCH + Duration::from_secs(now)).unwrap(), 1);
+    drop((live_a, live_b));
+    assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, now, S5), ["kaaaaaaab", "kaaaaaaac", "kaaaaaaad"]);
     let ws = store.read().unwrap().unwrap();
-    assert_eq!(ws.members.keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaac"]);
-    assert_eq!(ws.members["kaaaaaaac"].state, MemberState::Ended);
+    assert!(ws.members.is_empty());
     assert!(!md.join("kaaaaaaab").exists());
-    assert_eq!(mail_store::unread(&md, "kaaaaaaac").unwrap(), 1);
+    assert_eq!(mail_store::unread(&md, "kaaaaaaac").unwrap(), 0);
+    assert_retained(&md, "edge");
     // A second sweep at the same time removes nothing.
     assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, now, S5).is_empty());
     assert_eq!(store.read().unwrap().unwrap(), ws);
@@ -738,7 +765,7 @@ fn enlist_sweep_removes_ended_pane_records_that_no_layout_holds() {
     let p = paths(t.path());
     let ended = |name: &str| {
         let mut m = MemberRecord::new(agent());
-        m.state = MemberState::Ended;
+        m.state = MemberState::Running;
         m.name = Some(name.into());
         m
     };
@@ -752,10 +779,40 @@ fn enlist_sweep_removes_ended_pane_records_that_no_layout_holds() {
         })
         .unwrap();
     post(&p, &store, "mail", T0);
+    store
+        .update(S5, &mut |ws| {
+            for member in ws.members.values_mut() {
+                member.state = MemberState::Ended;
+            }
+            Ok(())
+        })
+        .unwrap();
     assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, S5).is_empty(), "E§5.6 keeps pane records");
     assert_eq!(enlist::sweep_closed(&store, KEEP, T0, S5), ["kaaaaaaaa"]);
     let ws = store.read().unwrap().unwrap();
     assert_eq!(ws.members.keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaab", "kaaaaaaac", "kaaaaaaad"]);
+}
+
+#[test]
+fn enlist_sweep_closed_does_not_retire_saved_pane_mail() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let mut member = direct(SID, "saved");
+    member.direct = false;
+    member.agent_session = Some("session-1".into());
+    let store = state(&p, &[(PANE, member)]);
+    post(&p, &store, "saved", T0);
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(PANE).unwrap().state = MemberState::Ended;
+            ws.panes.push(Pane { key: PANE.into(), ..Pane::default() });
+            Ok(())
+        })
+        .unwrap();
+    assert!(enlist::sweep_closed(&store, KEEP, T0, S5).is_empty());
+    let ws = store.read().unwrap().unwrap();
+    assert!(!ws.members[PANE].extra.contains_key("mail_retired"));
+    assert_eq!(mail_store::unread(&mail_dir(&p, WS), PANE).unwrap(), 1);
 }
 
 /// Ends the launch of `e`: its record loses the live launcher and stays only for unread mail.
@@ -771,14 +828,18 @@ fn enlist_a_later_session_never_takes_an_earlier_name_or_mail() {
     let names = app_names(&root);
     let a = join(&p, &root, SID);
     let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "later-conversation");
     send(&p, &store, None, &names[0], "old");
     end(&p, &a, SID);
     let md = mail_dir(&p, &a.ws_id);
     let b = join(&p, &root, SID2);
     assert_eq!((b.name.as_deref(), b.previous.as_ref()), (Some(names[1].as_str()), None));
     assert_ne!(b.key, a.key);
-    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 0));
-    assert_eq!(store.read().unwrap().unwrap().members[&a.key].name.as_deref(), Some(names[0].as_str()));
+    assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (0, 0));
+    assert!(!store.read().unwrap().unwrap().members.contains_key(&a.key));
+    let resumed = join_with(&p, &root, SID, agent(), &["--resume", "later-conversation"], None);
+    assert_eq!(mail_store::list(&md, &resumed.key).unwrap().iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(), ["old"]);
+    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 0);
     // With no unread mail the record goes, and its name is still not given again.
     end(&p, &b, SID2);
     assert!(!store.read().unwrap().unwrap().members.contains_key(&b.key));
@@ -928,11 +989,36 @@ fn enlist_a_resume_with_a_taken_key_moves_the_unread_mail() {
     assert_eq!(b.name, a.name);
     let md = mail_dir(&p, &a.ws_id);
     assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (0, 1));
-    assert_eq!(store.read().unwrap().unwrap().members[&a.key].name, None);
-    // The start is undone: the moved mail stays with the new record.
+    assert!(store.read().unwrap().unwrap().members.get(&a.key).and_then(|m| m.name.as_ref()).is_none());
+    // Undo retires the mail again; only the same conversation can restore it.
     enlist::undo(&p, &b).unwrap();
-    assert_eq!(store.read().unwrap().unwrap().members[&b.key].state, MemberState::Ended);
-    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 1);
+    assert_eq!(mail_store::unread(&md, &b.key).unwrap(), 0);
+    let other = join(&p, &root, SID3);
+    assert_eq!(mail_store::unread(&md, &other.key).unwrap(), 0);
+    let resumed = join_with(&p, &root, SID2, agent(), &["--resume", "s-1"], None);
+    assert_eq!(mail_store::unread(&md, &resumed.key).unwrap(), 1);
+    assert_eq!(mail_store::unread(&md, &other.key).unwrap(), 0);
+}
+
+#[test]
+fn enlist_deferred_resume_waits_for_confirmation_before_restoring_mail() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(t.path(), "app");
+    let a = join(&p, &root, SID);
+    let store = Store::open(&p, &a.ws_id);
+    hooked(&store, &a.key, "s-1");
+    send(&p, &store, None, a.name.as_deref().unwrap(), "kept");
+    end(&p, &a, SID);
+    let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
+    let found = Found { top: co.top.clone(), common_dir: co.common_dir, main_root: co.top, state_seen: true };
+    let start = JoinStart { args: vec!["--resume".into(), "s-1".into()], ..JoinStart::of(agent()) };
+    let b = enlist::join_at_deferred(&p, &found, SID2, &start, None, KEEP, S5).unwrap();
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 0);
+    assert_eq!(store.read().unwrap().unwrap().members[&b.key].agent_session, None);
+    enlist::undo(&p, &b).unwrap();
+    let resumed = join_with(&p, &root, SID3, agent(), &["--resume", "s-1"], None);
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &resumed.key).unwrap(), 1);
 }
 
 #[test] // another member has the name now: a new derived name and one line

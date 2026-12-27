@@ -221,6 +221,14 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8], 
         if !allowed {
             return (Some(error(id, -32602, "Invalid params: AGY identity rejected")), None);
         }
+        if let Some(sd) = session
+            && zygo_workspace::selection::identity_pending(sd)
+        {
+            let root = params.pointer("/_meta/antigravity.google~1root_conversation_id").and_then(Value::as_str).unwrap_or_default();
+            if zygo_workspace::selection::bind_identity(sd, &zygo_core::paths::Paths::from_env(), &root.to_ascii_lowercase()).is_err() {
+                return (Some(error(id, -32602, "Session identity is not resolved")), None);
+            }
+        }
     }
     let (reply, called) = dispatch(agent, tools, defs, id, method, &params);
     (Some(reply), called)

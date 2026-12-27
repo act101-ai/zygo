@@ -147,6 +147,7 @@ fn ws(root: &Path) -> Workspace {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
         m.zygo_session = Some(session_of(k));
+        m.state = zygo_workspace::state::MemberState::Running;
         ws.members.insert(k.into(), m);
     }
     ws
@@ -193,7 +194,7 @@ fn setup(pane: &str) -> X {
             Ok(())
         })
         .unwrap();
-    let sd = SessionDir::new(d.path().join("session"));
+    let sd = SessionDir::new(p.sessions_dir.join(session_of(pane)));
     sd.create().unwrap();
     // PH-21: the mail tools are of the plugin `zygo-mail` of the default set, as a launch installs it.
     zygo_plugins::testing::install_default_set(&p).unwrap();
