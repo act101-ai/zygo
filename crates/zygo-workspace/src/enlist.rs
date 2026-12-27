@@ -616,9 +616,7 @@ fn join_at_inner(
             rec.agent_session = trust_selection.then(|| resume.clone()).flatten();
             rec.name = member_name.clone();
             rec.direct = true;
-            if trust_selection
-                && let Some(own) = back.as_ref().and_then(|_| resume.as_deref())
-            {
+            if trust_selection && let Some(own) = back.as_ref().and_then(|_| resume.as_deref()) {
                 take_from_old(ws, start.kind, own, &key, &|m| store.live_session(m).is_some());
             }
             let previous = ws.members.insert(key.clone(), rec.clone());
