@@ -73,3 +73,4 @@
 | 2026-12-26 | N6 attempt 3: keep failed: acceptance exit 101 |
 | 2026-12-26 | N6 attempt 3: list-panes lost its connection during final server shutdown. Retry only that transient response within the same deadline until the pane or private server is confirmed gone. |
 | 2026-12-26 | completion review: 0cc9c4be5044d19195d3aa1d3446e8a07386b20e; fixed 8 high and 2 medium findings. Retained six named acceptance passes; release metadata, six focused repair checks, CLI build and both format checks passed. No publication. |
+| 2026-12-26 | completion review: f86fe3119bd2d3ab62af434cf019a4e1496977f2; standalone rollback and deferred-confirmation cases passed (one each). Seven mechanical scope entries reviewed: D10, D12-D17. Both formatting checks passed; no backlog. Release from merged main only. |
