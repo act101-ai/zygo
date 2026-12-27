@@ -60,6 +60,9 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
 /// Translate the effective saved name to its native identifier in the selected workspace.
 /// Unknown identifiers and selectors without an identifier stay as typed.
 pub(crate) fn resolve_selection(ws: &zygo_workspace::state::Workspace, kind: Agent, args: &mut Vec<String>) -> Result<(), String> {
+    if kind == opencode::this_client() {
+        opencode::normalize_resume(args);
+    }
     let (_, Some(query), _) = zygo_workspace::selection::effective(kind, args) else { return Ok(()) };
     let Some(occurrence) = zygo_workspace::args::occurrences(kind, args)
         .into_iter()
@@ -187,6 +190,23 @@ pub fn listed(spec: &ClientSpec) -> bool {
 mod tests {
     use super::*;
     use zygo_core::registry::{table_faults, Words};
+
+    #[test]
+    fn opencode_wrapper_resume_preserves_selection_boundaries() {
+        let cases: &[(&[&str], &[&str])] = &[
+            (&["--resume", "one"], &["--session", "one"]),
+            (&["--resume=one"], &["--session=one"]),
+            (&["--resume", "one", "--session", "two"], &["--session", "two"]),
+            (&["-s", "one", "--resume=two"], &["--session=two"]),
+            (&["--resume=one", "--continue"], &["--continue"]),
+            (&["--prompt", "--resume=one", "--", "--resume=two"], &["--prompt", "--resume=one", "--", "--resume=two"]),
+        ];
+        for (input, expected) in cases {
+            let mut args: Vec<String> = input.iter().map(|s| (*s).into()).collect();
+            opencode::normalize_resume(&mut args);
+            assert_eq!(args, *expected);
+        }
+    }
 
     #[test] // K§6.1.1: one shim row per client of Agent::ALL, as the adapter table has
     fn the_shim_table_has_one_row_per_client() {

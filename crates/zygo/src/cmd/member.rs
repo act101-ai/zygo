@@ -105,6 +105,13 @@ pub(crate) enum HandErr {
 pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit) {
     let kind = adapter.agent();
     let mut saved_launch = m.launch.clone();
+    if kind == super::client::opencode::this_client() {
+        let original = opts.args.clone();
+        super::client::opencode::normalize_resume(&mut opts.args);
+        if opts.args != original {
+            saved_launch.args = opts.args.clone();
+        }
+    }
     // Hand starts already resolved their arguments; an agent session supplied by ws run is already a native ID.
     if m.hand.is_none()
         && opts.agent_session.is_none()

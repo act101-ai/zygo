@@ -77,6 +77,23 @@ pub(crate) fn this_client() -> Agent {
     zygo_launch::client::opencode::ID.parse().expect("the shim's ID is the id of a client of Agent::ALL")
 }
 
+/// Convert the wrapper selector while retaining the last effective selection.
+pub(crate) fn normalize_resume(args: &mut Vec<String>) {
+    let occurrences = zygo_workspace::args::occurrences(this_client(), args);
+    let selections: Vec<_> = occurrences.iter().filter(|o| matches!(o.name, "--resume" | "--session" | "--continue")).collect();
+    if !selections.iter().any(|o| o.name == "--resume") {
+        return;
+    }
+    for (index, occurrence) in selections.iter().enumerate().rev() {
+        if index + 1 != selections.len() {
+            args.drain(occurrence.tokens.clone());
+        } else if occurrence.name == "--resume" {
+            let token = &mut args[occurrence.tokens.start];
+            *token = token.replacen("--resume", "--session", 1);
+        }
+    }
+}
+
 /// `zygo opencode`: launches OpenCode (§8.2); returns the process exit code.
 pub(crate) fn run(a: &LaunchOpenCode) -> i32 {
     let cwd = match std::env::current_dir() {
@@ -128,6 +145,7 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
     let role_effort = parse_role_effort_flags(this_client().spec().verb, &a.role_effort)?;
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = a.rest.clone();
+    normalize_resume(&mut o.args);
     o.worktree = a.worktree.clone();
     o.profile = a.profile.clone();
     o.server = a.server.clone();
