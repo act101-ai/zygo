@@ -161,7 +161,7 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
                 {
                     let (_lock, _) = match mail::checked_mail(host, &p, pane) {
                         Ok(pair) => pair,
-                        Err(e) => return Output::err(e.to_string(), 1),
+                        Err(e) => return Output::err(format!("{e}\n"), 1),
                     };
                 }
                 match cli::route(&sync_paths, &ws, pane, &to, subject, body, "mail send") {
@@ -248,7 +248,10 @@ fn member(ws: &Workspace, key: &str) -> String {
 /// resolve error (exit 1).
 fn one_member(ws: &Workspace, m: &str, shown: &str, verb: &str) -> Result<String, Output> {
     let m = cli::member_arg(ws, m).map_err(|e| Output::err(e, 1))?;
-    let mut t = mail::resolve(ws, &m, None).map_err(|e| Output::err(e.to_string(), 1))?;
+    let mut t = mail::resolve(ws, &m, None).map_err(|e| match e {
+        store::MailError::AmbiguousTarget { .. } => Output::err(format!("zygo mail {verb}: {shown} is not one member"), 2),
+        e => Output::err(e.to_string(), 1),
+    })?;
     if t.len() != 1 {
         return Err(Output::err(format!("zygo mail {verb}: {shown} is not one member"), 2));
     }
