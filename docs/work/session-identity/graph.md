@@ -67,3 +67,4 @@
 | 2026-12-26 | N5 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-26 | N5 attempt 1: native checkout created, callback did not store the path. The stub did not mirror the member hook or supplied session id and hid hook errors. Match real input, check the actual id and stderr, request OpenCode run mode, and omit creation flags from restore. |
 | 2026-12-26 | N6 attempt 1: keep failed: acceptance exit 124 |
+| 2026-12-26 | N6 attempt 1: caller result handoff integrated; 10s expired before diagnostics. Full plugin setup precedes the fixture clock. Isolate the home, synchronize pipe readers and require confirmed pane removal. |
