@@ -144,6 +144,7 @@ mod at_session_start {
             .unwrap();
         let mut rec = MemberRecord::new(agent);
         rec.zygo_session = Some(SID.into());
+        rec.state = zygo_workspace::state::MemberState::Running;
         rec.name = Some("elena".into());
         let root = t.path().to_path_buf();
         Store::open(&paths, ID)

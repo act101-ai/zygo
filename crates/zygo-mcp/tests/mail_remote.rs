@@ -147,6 +147,7 @@ fn ws(root: &Path) -> Workspace {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
         m.zygo_session = Some(session_of(k));
+        m.state = zygo_workspace::state::MemberState::Running;
         ws.members.insert(k.into(), m);
     }
     ws

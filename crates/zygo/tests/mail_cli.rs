@@ -126,7 +126,9 @@ mod unix {
                     MemberRecord { name: Some(n.to_string()), direct, ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) },
                 );
             }
-            w.members.get_mut(KEY).unwrap().zygo_session = Some("s1".into());
+            let member = w.members.get_mut(KEY).unwrap();
+            member.zygo_session = Some("s1".into());
+            member.state = zygo_workspace::state::MemberState::Running;
         })
     }
 
