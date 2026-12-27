@@ -378,10 +378,21 @@ pub(crate) fn confirm_checkout(
     id: &str,
     cwd: Option<&Path>,
     requested: bool,
+    cleared: bool,
 ) -> anyhow::Result<()> {
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, true) else { return Ok(()) };
     c.store.update_existing(snapshot::HOOK_WAIT, &mut |ws| {
         let Some(m) = ws.members.get(&c.pane) else { return Ok(()) };
+        if m.direct
+            && m.pending.is_none()
+            && record_of(m, &view.session)
+            && !cleared
+            && let Some(current) = m.agent_session.as_deref()
+            && current != id
+            && ws.identities.iter().any(|i| i.kind == m.launch.kind && i.agent_session == current && i.key == c.pane)
+        {
+            bail!("callback conversation does not match the committed direct session; retry with the saved conversation");
+        }
         let owned = match &m.pending {
             Some(p) => p.zygo_session == view.session && p.agent_session.as_deref().is_none_or(|s| s == id),
             None => record_of(m, &view.session) && m.agent_session.as_deref().is_none_or(|s| s == id),

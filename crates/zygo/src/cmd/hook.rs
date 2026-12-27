@@ -489,13 +489,24 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE, name == "guard") {
             return 0;
         }
-        record_agy_proxy_mode(&sd, &Paths::from_env(), &bytes, name == STATUSLINE);
         if name != STATUSLINE && name != "guard" && zygo_workspace::selection::identity_pending(&sd) {
             let Some(id) = agy_main_conversation_id(&bytes, false) else { return 0 };
-            if zygo_workspace::selection::bind_identity(&sd, &Paths::from_env(), &id).is_err() {
-                return 0;
+            let cwd = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|v| v.get("cwd").and_then(|v| v.as_str()).map(PathBuf::from))
+                .filter(|p| p.is_absolute())
+                .or_else(|| std::env::current_dir().ok());
+            let requested = std::env::var_os("ZYGO_CHECKOUT_REQUESTED").is_some_and(|v| v == "1");
+            match zygo_workspace::selection::bind_identity_at(&sd, &Paths::from_env(), &id, cwd.as_deref(), requested) {
+                Ok(true) if !zygo_workspace::selection::identity_pending(&sd) => {}
+                Ok(_) => return 0,
+                Err(e) => {
+                    error_line(&format!("{e:#}; return to the saved checkout and retry"));
+                    return 0;
+                }
             }
         }
+        record_agy_proxy_mode(&sd, &Paths::from_env(), &bytes, name == STATUSLINE);
         agy_stdin = Some(bytes);
     }
     if name == STATUSLINE && session_dir_from_env().is_some_and(|sd| zygo_workspace::selection::identity_pending(&sd)) {

@@ -561,8 +561,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         let Some(id) = agent_session_id(&input.raw) else { return Ok(HookOutput::None) };
         let requested = std::env::var_os("ZYGO_CHECKOUT_REQUESTED").is_some_and(|v| v == "1");
-        if !zygo_workspace::selection::bind_identity_at(dir, paths, id, cwd_of(input), requested)?
-            || zygo_workspace::selection::identity_pending(dir)
+        if !zygo_workspace::selection::bind_identity_at(dir, paths, id, cwd_of(input), requested)? || zygo_workspace::selection::identity_pending(dir)
         {
             return Ok(HookOutput::None);
         }
@@ -599,6 +598,12 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         Err(e) => return Err(e),
     };
+    let cleared =
+        input.raw.pointer("/source").and_then(Value::as_str) == Some("clear") && matches!(v.agent.spec().session_text, SessionText::StartHook);
+    if let Some(id) = agent_session_id(&input.raw) {
+        let requested = std::env::var_os("ZYGO_CHECKOUT_REQUESTED").is_some_and(|v| v == "1");
+        workspace::confirm_checkout(dir, &v, paths, id, cwd_of(input), requested, cleared)?;
+    }
     end_run_at_clear(input, dir);
     if v.workspace.as_ref().is_none_or(|w| w.member.direct) {
         // Restore design D5, D10: a direct session (no workspace, or an enlisted direct member) keeps the agent session id in its restore record. OpenCode calls
@@ -625,10 +630,6 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
             dir.append_log(&format!("workspace hook session-start: {}: {why}; not read", view.display()));
             return Ok(output(v.agent, text));
         }
-    }
-    if let Some(id) = agent_session_id(&input.raw) {
-        let requested = std::env::var_os("ZYGO_CHECKOUT_REQUESTED").is_some_and(|v| v == "1");
-        workspace::confirm_checkout(dir, &v, paths, id, cwd_of(input), requested)?;
     }
     Ok(match workspace::session_start(&input.raw, dir, &v, paths, zygo, out, &text)? {
         None => HookOutput::None,
