@@ -900,8 +900,8 @@ mod tests {
         assert!(!store.dir().exists());
     }
 
-    #[test] // E§5.5: the exit write keeps a record with unread mail as `ended` and commits `pending`
-    fn enlist_leave_commits_pending_when_it_keeps_the_record() {
+    #[test] // A pending launcher owns its record, but its unconfirmed conversation cannot claim mail.
+    fn enlist_leave_quarantines_unconfirmed_mail() {
         let t = TempDir::new().unwrap();
         let p = paths(t.path());
         let f = found(t.path(), false);
@@ -916,11 +916,14 @@ mod tests {
             })
             .unwrap();
         leave(&p, &e, SID).unwrap();
-        let m = store.read().unwrap().unwrap().members[&e.key].clone();
-        assert_eq!((m.state, m.pending.clone(), m.zygo_session.as_deref()), (MemberState::Ended, None, Some(SID)));
-        assert!(m.first_started_at.is_some_and(|s| s != 0));
-        // The own session argument is not committed: only a hook commits it.
-        assert_eq!(m.agent_session, None);
+        assert!(!store.read().unwrap().unwrap().members.contains_key(&e.key));
+        let mail = mail_dir(&p, &e.ws_id);
+        assert!(!mail.join(&e.key).exists());
+        let owners: Vec<_> = fs::read_dir(mail.join("retained")).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(owners.len(), 1);
+        let messages: Vec<_> = fs::read_dir(&owners[0]).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(fs::read(&messages[0]).unwrap(), b"{}");
         // A leave of another session changes nothing.
         let before = fs::read(store.dir().join("workspace.json")).unwrap();
         leave(&p, &e, OTHER).unwrap();
