@@ -1523,3 +1523,183 @@ fn worktree_create_reuse_resume() {
     assert!(!h.root().join("agy-cwd").exists());
     assert_eq!(std::fs::read_to_string(blocked.join("keep")).unwrap(), "untouched");
 }
+
+#[cfg(unix)]
+#[test]
+fn exit_in_calling_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let h = common::workspace::Harness::new().unwrap();
+    h.config("");
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(h.repo()).status().unwrap().success());
+    let tmp = tempfile::Builder::new().prefix("identity-exit-").tempdir_in("/tmp").unwrap();
+    let agent = h.root().join("bin/claude");
+    assert!(agent.is_file());
+    std::fs::write(
+        &agent,
+        format!(r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+    printf '%s\n' '{}'
+    exit 0
+fi
+read -r case_name < "$HOME/case"
+id=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --session-id) shift; id=$1 ;;
+        --session-id=*) id=${{1#*=}} ;;
+    esac
+    shift
+done
+printf '%s\n%s\n%s\n' "$TMUX" "$TMUX_PANE" "$id" > "$HOME/$case_name.ready.tmp"
+mv "$HOME/$case_name.ready.tmp" "$HOME/$case_name.ready"
+case "$case_name" in fast|direct*) ;; *) read -r release < "$HOME/$case_name.fifo" ;; esac
+case "$case_name" in *fail*) exit 7 ;; *) exit 0 ;; esac
+"#, zygo_config::builtin::min_agent_version(Agent::DEFAULT)),
+    ).unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let shell = h.root().join("shell.sh");
+    std::fs::write(&shell, "#!/bin/sh\nif [ \"$1\" = -c ]; then shift; exec /bin/sh -c \"$1\"; fi\nprintf ready > \"$HOME/shell.ready\"\nread -r release < \"$HOME/shell.fifo\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths([h.root().join("bin"), h.root().join("git-bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
+    let output = Command::new("/usr/bin/python3")
+        .args(["-I", "-c", r#"
+import errno, os, pty, select, signal, subprocess, sys, time
+
+home = os.environ['HOME']
+binary = sys.argv[1]
+deadline = time.monotonic() + 8
+callers = []
+
+def pump():
+    remaining = deadline - time.monotonic()
+    assert remaining > 0, 'deadline expired: ' + repr([(c['name'], c['out']) for c in callers])
+    fds = [c['fd'] for c in callers if c['fd'] is not None]
+    ready, _, _ = select.select(fds, [], [], min(remaining, .02))
+    for c in callers:
+        if c['fd'] in ready:
+            try:
+                data = os.read(c['fd'], 65536)
+            except OSError as e:
+                if e.errno != errno.EIO:
+                    raise
+                data = b''
+            if data:
+                c['out'] += data
+            else:
+                os.close(c['fd'])
+                c['fd'] = None
+
+def wait(predicate):
+    while not predicate():
+        pump()
+
+def start(name, *flags):
+    with open(os.path.join(home, 'case'), 'w') as f:
+        f.write(name)
+    if not (name == 'fast' or name.startswith('direct')):
+        os.mkfifo(os.path.join(home, name + '.fifo'))
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execv(binary, [binary, 'claude', '--name', name, *flags])
+    os.set_blocking(fd, False)
+    c = dict(name=name, pid=pid, fd=fd, out=b'', status=None)
+    callers.append(c)
+    path = os.path.join(home, name + '.ready')
+    wait(lambda: os.path.exists(path))
+    with open(path) as f:
+        c['tmux'], c['pane'], c['id'] = f.read().splitlines()
+    assert c['id'], name
+    return c
+
+def tmux(c, *args):
+    sock = c['tmux'].rsplit(',', 2)[0]
+    return subprocess.run(['tmux', '-S', sock, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=max(.1, deadline-time.monotonic()))
+
+def release(name):
+    fd = os.open(os.path.join(home, name + '.fifo'), os.O_WRONLY | os.O_NONBLOCK)
+    os.write(fd, b'go\n')
+    os.close(fd)
+
+def exited(c):
+    if c['status'] is None:
+        pid, status = os.waitpid(c['pid'], os.WNOHANG)
+        if pid:
+            c['status'] = os.waitstatus_to_exitcode(status)
+    return c['status'] is not None
+
+def finish(c):
+    wait(lambda: exited(c) and c['fd'] is None)
+    return c['out']
+
+def summary(c, out):
+    needle = ('--resume=' + c['id']).encode()
+    assert out.count(needle) == 1, (c['name'], out)
+    return out.index(needle)
+
+try:
+    a = start('a')
+    b = start('b')
+    assert a['tmux'] and b['tmux'] and a['pane'] != b['pane']
+    assert a['tmux'].rsplit(',', 2)[0] == b['tmux'].rsplit(',', 2)[0]
+    wait(lambda: len(tmux(a, 'list-clients', '-F', '#{client_tty}').stdout.splitlines()) >= 2)
+    release('a')
+    out = finish(a)
+    assert a['status'] == 0
+    pos = summary(a, out)
+    assert b'\x1b[?1049l' in out[:pos], out
+    assert a['pane'].encode() not in tmux(b, 'list-panes', '-a', '-F', '#{pane_id}').stdout
+    assert b['pane'].encode() in tmux(b, 'list-panes', '-a', '-F', '#{pane_id}').stdout
+    clients = tmux(b, 'list-clients', '-F', '#{client_tty}').stdout.decode().splitlines()
+    assert len(clients) == 1, clients
+    assert tmux(b, 'detach-client', '-t', clients[0]).returncode == 0
+    out = finish(b)
+    assert b['id'].encode() not in out, out
+    release('b')
+
+    fast = start('fast')
+    out = finish(fast)
+    assert fast['status'] == 0
+    pos = summary(fast, out)
+    assert b'\x1b[?1049l' in out[:pos], out
+
+    os.mkfifo(os.path.join(home, 'shell.fifo'))
+    fail = start('fail')
+    release('fail')
+    wait(lambda: os.path.exists(os.path.join(home, 'shell.ready')))
+    capture = tmux(fail, 'capture-pane', '-p', '-t', fail['pane'])
+    assert capture.returncode == 0, capture.stderr
+    assert b'--resume=' + fail['id'].encode() not in capture.stdout, capture.stdout
+    release('shell')
+    out = finish(fail)
+    assert fail['status'] != 0
+    summary(fail, out)
+
+    for name, code in [('direct', 0), ('direct-fail', 7)]:
+        c = start(name, '--no-tmux')
+        out = finish(c)
+        assert c['status'] == code, (name, c['status'], out)
+        assert not c['tmux'] and not c['pane']
+        summary(c, out)
+finally:
+    for c in callers:
+        if not exited(c):
+            try:
+                os.kill(c['pid'], signal.SIGKILL)
+                os.waitpid(c['pid'], 0)
+            except ProcessLookupError:
+                pass
+        if c['fd'] is not None:
+            os.close(c['fd'])
+"#, env!("CARGO_BIN_EXE_zygo")])
+        .env_clear()
+        .envs(h.env())
+        .env("PATH", path)
+        .env("TERM", "xterm")
+        .env("TMUX_TMPDIR", tmp.path())
+        .current_dir(h.repo())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "stdout: {}\nstderr: {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+}
