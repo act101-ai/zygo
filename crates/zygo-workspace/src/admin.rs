@@ -1120,9 +1120,9 @@ fn forget_pane_run(paths: &Paths, tmux: &Path, name: Option<&str>, cwd: &Path, k
         let pending = member.pending.as_ref().map(|p| p.zygo_session.clone());
         if let Some(session) = pending.as_deref().or(owner.as_deref()) {
             mail::retire(&store, key, session).map_err(|e| cannot(&e))?;
-        } else if has_mail {
-            return Err(cannot(&"mail has no launch owner"));
         }
+        // A never-launched saved pane has no conversation to retain. Explicit forget
+        // removes its maildir under the delivery lock below, as for an orphan.
         // Recheck the launch after retirement, before removing its record.
         let mut live = false;
         let written = store.update(snapshot::OP_WAIT, &mut |c| {
