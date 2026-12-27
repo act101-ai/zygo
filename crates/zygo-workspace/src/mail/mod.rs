@@ -21,7 +21,7 @@ use crate::identity::valid_pane_key;
 use crate::state::{lock_file_as, lock_is_at, MemberState, Store, Workspace};
 use zygo_core::Agent;
 
-pub use retained::{restore, retire, retire_locked};
+pub use retained::{restore, retire, retire_locked, transfer_legacy_locked};
 
 fn retired(member: &crate::state::MemberRecord) -> bool {
     let owner = member.pending.as_ref().map(|p| p.zygo_session.as_str()).or(member.zygo_session.as_deref());

@@ -31,14 +31,21 @@ fn move_unread(from: &Path, to: &Path, read: Option<&Path>, state_dir: &Path, po
         }
         let name = entry.file_name();
         let target = to.join(&name);
-        if read.is_some_and(|dir| dir.join(&name).exists()) {
-            fs::remove_file(entry.path())?;
-            continue;
-        }
-        match fs::hard_link(entry.path(), &target) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.into()),
+        let read_target = read.map(|dir| dir.join(&name));
+        if let Some(path) = read_target.as_ref().filter(|path| path.exists()) {
+            if fs::read(entry.path())? != fs::read(path)? {
+                bail!("mail collision at {}", path.display());
+            }
+        } else {
+            match fs::hard_link(entry.path(), &target) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    if fs::read(entry.path())? != fs::read(&target)? {
+                        bail!("mail collision at {}", target.display());
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
         fs::remove_file(entry.path())?;
         super::fire_point(state_dir, point).map_err(anyhow::Error::msg)?;
@@ -93,6 +100,60 @@ pub fn retire_locked(store: &Store, key: &str, zygo_session: &str) -> anyhow::Re
     let target = owner_path(&mail, kind, &id)?;
     store::make_dir_in_place(&target)?;
     move_unread(&mail.join(key).join("new"), &target, None, store.dir(), "mail_retire_after_move").context("retain unread mail")
+}
+
+/// Transfer legacy unread mail while the caller holds the exclusive mail lock.
+pub fn transfer_legacy_locked(store: &Store, sources: &[String], key: &str, zygo_session: &str, kind: Agent, agent_session: &str) -> anyhow::Result<()> {
+    if !valid_pane_key(key) || agent_session.is_empty() || sources.iter().any(|source| !valid_pane_key(source) || source == key) {
+        bail!("invalid mailbox identity");
+    }
+    let ws = store.read()?.ok_or_else(|| anyhow!("workspace missing"))?;
+    if !active(&ws, key, zygo_session) || recipient(&ws, key) != Some((kind, agent_session.to_owned())) {
+        return Ok(());
+    }
+    let mail = store.dir().join("mail");
+    if !store::real_dir(&mail)? {
+        return Ok(());
+    }
+    for source in sources {
+        let parent = mail.join(source);
+        if store::real_dir(&parent)? {
+            store::real_dir(&parent.join("new"))?;
+        }
+    }
+    store::make_maildir(&mail, key)?;
+    let destination = mail.join(key);
+    let mut names = std::collections::HashMap::new();
+    for source in sources {
+        let parent = mail.join(source);
+        if !store::real_dir(&parent)? || !store::real_dir(&parent.join("new"))? {
+            continue;
+        }
+        for entry in fs::read_dir(parent.join("new"))? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
+            let path = entry.path();
+            for existing in [names.get(&name).cloned(), Some(destination.join("new").join(&name)), Some(destination.join("cur").join(&name))].into_iter().flatten() {
+                match fs::symlink_metadata(&existing) {
+                    Ok(metadata) if metadata.is_file() && fs::read(&path)? == fs::read(&existing)? => {}
+                    Ok(_) => bail!("mail collision at {}", existing.display()),
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            names.insert(name, path);
+        }
+    }
+    for source in sources {
+        let parent = mail.join(source);
+        if store::real_dir(&parent)? {
+            move_unread(&parent.join("new"), &destination.join("new"), Some(&destination.join("cur")), store.dir(), "mail_restore_after_move")?;
+        }
+    }
+    Ok(())
 }
 
 /// Restore unread mail only to the same committed native conversation.

@@ -577,23 +577,10 @@ impl Callback {
                 }
                 Ok(())
             });
-            if written.as_ref().is_ok_and(Option::is_some) {
-                let mail_dir = self.store.dir().join("mail");
-                let destination = mail_dir.join(&self.pane);
-                for key in legacy {
-                    let source = mail_dir.join(&key).join("new");
-                    // Do not overwrite a different message, or restore one already read.
-                    let safe = std::fs::read_dir(source).is_ok_and(|entries| {
-                        entries.into_iter().all(|entry| {
-                            entry.is_ok_and(|entry| {
-                                !destination.join("new").join(entry.file_name()).exists() && !destination.join("cur").join(entry.file_name()).exists()
-                            })
-                        })
-                    });
-                    if safe {
-                        enlist::move_mail(&self.store, &[key], &self.pane);
-                    }
-                }
+            if written.as_ref().is_ok_and(Option::is_some)
+                && let Some(selected) = &self.selected
+            {
+                mail::transfer_legacy_locked(&self.store, &legacy, &self.pane, &start.zygo_session, kind, selected).map_err(StateError::Refused)?;
             }
             written
         });
