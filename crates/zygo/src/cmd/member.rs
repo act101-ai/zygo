@@ -526,6 +526,27 @@ impl Callback {
                     }
                 }
             }
+            // Only a saved, committed legacy conversation can own mail without a launch ID.
+            let legacy = self
+                .selected
+                .as_deref()
+                .and_then(|id| {
+                    before.as_ref().map(|ws| {
+                        ws.members
+                            .iter()
+                            .filter(|(key, member)| {
+                                *key != &self.pane
+                                    && member.state == MemberState::Ended
+                                    && member.launch.kind == kind
+                                    && member.agent_session.as_deref() == Some(id)
+                                    && enlist::owner(member).is_none()
+                                    && live(member).is_none()
+                            })
+                            .map(|(key, _)| key.clone())
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .unwrap_or_default();
             let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
                 if before.as_ref().is_some_and(|old| !enlist::same_owners(old, ws)) {
                     anyhow::bail!("workspace members changed during mail retirement");
@@ -556,6 +577,23 @@ impl Callback {
                 }
                 Ok(())
             });
+            if written.as_ref().is_ok_and(Option::is_some) {
+                let mail_dir = self.store.dir().join("mail");
+                let destination = mail_dir.join(&self.pane);
+                for key in legacy {
+                    let source = mail_dir.join(&key).join("new");
+                    // Do not overwrite a different message, or restore one already read.
+                    let safe = std::fs::read_dir(source).is_ok_and(|entries| {
+                        entries.into_iter().all(|entry| entry.is_ok_and(|entry| {
+                            !destination.join("new").join(entry.file_name()).exists()
+                                && !destination.join("cur").join(entry.file_name()).exists()
+                        }))
+                    });
+                    if safe {
+                        enlist::move_mail(&self.store, &[key], &self.pane);
+                    }
+                }
+            }
             written
         });
         if written.as_ref().is_ok_and(Option::is_some) {
