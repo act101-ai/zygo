@@ -63,8 +63,16 @@ pub(crate) fn resolve_selection(ws: &zygo_workspace::state::Workspace, kind: Age
     if kind == opencode::this_client() {
         opencode::normalize_resume(args);
     }
-    let (_, Some(query), _) = zygo_workspace::selection::effective(kind, args) else { return Ok(()) };
-    let Some(occurrence) = zygo_workspace::args::occurrences(kind, args)
+    let end = if kind == opencode::this_client() {
+        zygo_workspace::args::occurrences(kind, args)
+            .iter()
+            .find(|o| o.name == "--session" && o.tokens.len() > 1 && args[o.tokens.end - 1] == "--")
+            .map_or(args.len(), |o| o.tokens.end - 1)
+    } else {
+        args.len()
+    };
+    let (_, Some(query), _) = zygo_workspace::selection::effective(kind, &args[..end]) else { return Ok(()) };
+    let Some(occurrence) = zygo_workspace::args::occurrences(kind, &args[..end])
         .into_iter()
         .rev()
         .find(|o| matches!(o.name, "--resume" | "--conversation" | "--session" | "--continue"))
@@ -200,10 +208,13 @@ mod tests {
             (&["-s", "one", "--resume=two"], &["--session=two"]),
             (&["--resume=one", "--continue"], &["--continue"]),
             (&["--prompt", "--resume=one", "--", "--resume=two"], &["--prompt", "--resume=one", "--", "--resume=two"]),
+            (&["-vcs", "one", "--resume=two"], &["-v", "--session=two"]),
+            (&["--resume", "--", "--resume=two"], &["--session", "--", "--resume=two"]),
         ];
+        let workspace = zygo_workspace::state::Workspace::new("workspace");
         for (input, expected) in cases {
             let mut args: Vec<String> = input.iter().map(|s| (*s).into()).collect();
-            opencode::normalize_resume(&mut args);
+            resolve_selection(&workspace, opencode::this_client(), &mut args).unwrap();
             assert_eq!(args, *expected);
         }
     }

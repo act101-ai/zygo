@@ -79,19 +79,62 @@ pub(crate) fn this_client() -> Agent {
 
 /// Convert the wrapper selector while retaining the last effective selection.
 pub(crate) fn normalize_resume(args: &mut Vec<String>) {
-    let occurrences = zygo_workspace::args::occurrences(this_client(), args);
+    let agent = this_client();
+    let all = zygo_workspace::args::occurrences(agent, args);
+    let end =
+        all.iter().find(|o| o.name == "--resume" && o.tokens.len() > 1 && args[o.tokens.end - 1] == "--").map_or(args.len(), |o| o.tokens.end - 1);
+    let occurrences = zygo_workspace::args::occurrences(agent, &args[..end]);
     let selections: Vec<_> = occurrences.iter().filter(|o| matches!(o.name, "--resume" | "--session" | "--continue")).collect();
     if !selections.iter().any(|o| o.name == "--resume") {
         return;
     }
-    for (index, occurrence) in selections.iter().enumerate().rev() {
-        if index + 1 != selections.len() {
-            args.drain(occurrence.tokens.clone());
-        } else if occurrence.name == "--resume" {
-            let token = &mut args[occurrence.tokens.start];
-            *token = token.replacen("--resume", "--session", 1);
+    let last = selections.len() - 1;
+    let mut output = Vec::with_capacity(args.len());
+    let mut at = 0;
+    while at < args.len() {
+        let token = &args[at];
+        let group: Vec<_> = selections.iter().enumerate().filter(|(_, o)| o.tokens.start == at).collect();
+        if group.is_empty() {
+            output.push(token.clone());
+            at += 1;
+            continue;
         }
+        if token.starts_with("--") {
+            let (n, occurrence) = group[0];
+            if n == last {
+                output.push(if occurrence.name == "--resume" { token.replacen("--resume", "--session", 1) } else { token.clone() });
+                output.extend(args[at + 1..occurrence.tokens.end].iter().cloned());
+            }
+            at = occurrence.tokens.end;
+            continue;
+        }
+        let mut rebuilt = String::from("-");
+        let body = &token[1..];
+        let mut skip_value = false;
+        for (offset, letter) in body.char_indices() {
+            let rest = &body[offset + letter.len_utf8()..];
+            let flag = agent.spec().arg_flags.iter().find(|f| f.names.iter().any(|name| *name == format!("-{letter}")));
+            let attached = (agent.spec().cluster_value)(flag.map(|f| f.arity), letter, rest);
+            let selected = group.iter().find(|(_, o)| matches!((letter, o.name), ('c', "--continue") | ('s', "--session")));
+            let keep = selected.is_none_or(|(n, _)| *n == last);
+            if keep {
+                rebuilt.push(letter);
+                if attached.is_some() {
+                    rebuilt.push_str(rest);
+                }
+            } else if let Some((_, occurrence)) = selected {
+                skip_value |= occurrence.tokens.end > at + 1;
+            }
+            if attached.is_some() {
+                break;
+            }
+        }
+        if rebuilt.len() > 1 {
+            output.push(rebuilt);
+        }
+        at += 1 + usize::from(skip_value);
     }
+    *args = output;
 }
 
 /// `zygo opencode`: launches OpenCode (§8.2); returns the process exit code.
