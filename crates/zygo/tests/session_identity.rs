@@ -1583,11 +1583,11 @@ case "$case_name" in *fail*) exit 7 ;; *) exit 0 ;; esac
             "-I",
             "-c",
             r#"
-import errno, os, pty, select, signal, subprocess, sys, time
+import errno, os, pty, select, signal, subprocess, sys, time, termios
 
 home = os.environ['HOME']
 binary = sys.argv[1]
-deadline = time.monotonic() + 8
+deadline = time.monotonic() + 6
 callers = []
 
 def pump():
@@ -1620,6 +1620,7 @@ def start(name, *flags):
         os.mkfifo(os.path.join(home, name + '.fifo'))
     pid, fd = pty.fork()
     if pid == 0:
+        termios.tcsetwinsize(0, (48, 200))
         os.execv(binary, [binary, 'claude', '--name', name, *flags])
     os.set_blocking(fd, False)
     c = dict(name=name, pid=pid, fd=fd, out=b'', status=None)
@@ -1630,7 +1631,7 @@ def start(name, *flags):
         raise AssertionError((name, finish(c)))
     with open(path) as f:
         c['tmux'], c['pane'], c['id'] = f.read().splitlines()
-    assert c['id'], name
+    assert c['id'], (name, c)
     return c
 
 def tmux(c, *args):
@@ -1703,6 +1704,8 @@ try:
         assert not c['tmux'] and not c['pane']
         summary(c, out)
 finally:
+    for sock in {c['tmux'].rsplit(',', 2)[0] for c in callers if c.get('tmux')}:
+        subprocess.run(['tmux', '-S', sock, 'kill-server'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for c in callers:
         if not exited(c):
             try:
@@ -1718,7 +1721,7 @@ finally:
         .env_clear()
         .envs(h.env())
         .env("PATH", path)
-        .env("TERM", "xterm")
+        .env("TERM", "xterm-256color")
         .env("TMUX_TMPDIR", tmp.path())
         .current_dir(h.repo())
         .output()
