@@ -103,7 +103,14 @@ pub fn retire_locked(store: &Store, key: &str, zygo_session: &str) -> anyhow::Re
 }
 
 /// Transfer legacy unread mail while the caller holds the exclusive mail lock.
-pub fn transfer_legacy_locked(store: &Store, sources: &[String], key: &str, zygo_session: &str, kind: Agent, agent_session: &str) -> anyhow::Result<()> {
+pub fn transfer_legacy_locked(
+    store: &Store,
+    sources: &[String],
+    key: &str,
+    zygo_session: &str,
+    kind: Agent,
+    agent_session: &str,
+) -> anyhow::Result<()> {
     if !valid_pane_key(key) || agent_session.is_empty() || sources.iter().any(|source| !valid_pane_key(source) || source == key) {
         bail!("invalid mailbox identity");
     }
@@ -136,7 +143,10 @@ pub fn transfer_legacy_locked(store: &Store, sources: &[String], key: &str, zygo
             }
             let name = entry.file_name();
             let path = entry.path();
-            for existing in [names.get(&name).cloned(), Some(destination.join("new").join(&name)), Some(destination.join("cur").join(&name))].into_iter().flatten() {
+            for existing in [names.get(&name).cloned(), Some(destination.join("new").join(&name)), Some(destination.join("cur").join(&name))]
+                .into_iter()
+                .flatten()
+            {
                 match fs::symlink_metadata(&existing) {
                     Ok(metadata) if metadata.is_file() && fs::read(&path)? == fs::read(&existing)? => {}
                     Ok(_) => bail!("mail collision at {}", existing.display()),

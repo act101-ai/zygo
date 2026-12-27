@@ -581,17 +581,24 @@ fn a_resume_in_its_own_pane_keeps_the_key() {
 
     // A different conversation in the same pane cannot restore the retained message.
     let store = h.store(WS_ID);
-    h.seed(WS_ID, &mut |ws| {
-        let member = ws.members.get_mut("kaaaaaaab").unwrap();
-        member.state = MemberState::Running;
-        member.zygo_session = Some("recovery-launch".into());
-        member.pending = None;
-        member.agent_session = Some(OTHER_ID.into());
-    });
+    let claim = |id: &str| {
+        store
+            .update_existing(BOUND, &mut |ws| {
+                let member = ws.members.get_mut("kaaaaaaab").unwrap();
+                member.state = MemberState::Running;
+                member.zygo_session = Some("recovery-launch".into());
+                member.pending = None;
+                member.agent_session = Some(id.into());
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+    };
+    claim(OTHER_ID);
     zygo_workspace::mail::restore(&store, "kaaaaaaab", "recovery-launch", claude(), OTHER_ID).unwrap();
     assert_eq!(mail_store::unread(&md, "kaaaaaaab").unwrap(), 0);
 
-    h.seed(WS_ID, &mut |ws| ws.members.get_mut("kaaaaaaab").unwrap().agent_session = Some(EARLIER.into()));
+    claim(EARLIER);
     zygo_workspace::mail::restore(&store, "kaaaaaaab", "recovery-launch", claude(), EARLIER).unwrap();
     let recovered = mail_store::read(&md, "kaaaaaaab", 8).unwrap();
     assert_eq!(recovered.len(), 1);
