@@ -86,7 +86,7 @@ pub fn prepare(main: &Path, name: &str, native: bool) -> Result<Option<PathBuf>>
     git(main, &["check-ref-format", "--branch", name])?;
     let paths = registered(main)?;
     let root = paths[0].canonicalize().context("main checkout is missing")?;
-    let roots = [root.join(".worktrees"), root.join(".claude").join("worktrees")];
+    let roots = [root.join(".worktrees"), root.join(Agent::DEFAULT.spec().config_dir).join("worktrees")];
     for directory in &roots {
         let mut ancestor = directory.as_path();
         while !ancestor.exists() {
