@@ -28,7 +28,7 @@
 | N3 | Only the original conversation recovers unread mail | N2 | DONE | judgment | 6790cce0a; acceptance pass |
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | DONE | judgment | 3fddfdf74; acceptance pass |
 | N5 | Launch and resume in the selected Git checkout | N4 | DONE | judgment | 34a9b7051; acceptance pass |
-| N6 | Only the matching terminal reports a clean window exit | N5 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N6; attempts=0 |
+| N6 | Only the matching terminal reports a clean window exit | N5 | IN-PROGRESS | judgment | wt .worktrees/session-identity/N6; attempts=1 |
 | N7 | Prepare the release, mark the pull request and launch publication after merge | N6 | TODO | mechanical | size=3; risk: version already taken |
 
 ## Log
@@ -66,3 +66,4 @@
 | 2026-12-26 | N5 attempt 1: use the existing selection callback; bind_identity commits the conversation and clears its marker before a later hook can reject a saved checkout mismatch. Validate inside the same update before commit. |
 | 2026-12-26 | N5 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-26 | N5 attempt 1: native checkout created, callback did not store the path. The stub did not mirror the member hook or supplied session id and hid hook errors. Match real input, check the actual id and stderr, request OpenCode run mode, and omit creation flags from restore. |
+| 2026-12-26 | N6 attempt 1: keep failed: acceptance exit 124 |
