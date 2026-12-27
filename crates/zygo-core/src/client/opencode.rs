@@ -191,7 +191,7 @@ pub const COMMAND_BOOLEANS: &[&str] = &[
 /// The flags of the pinned OpenCode 2 root help that take a value (`fixtures/opencode/help/opencode.txt`, FLAGS and
 /// GLOBAL FLAGS, the rows with a type). Only these take a name of [`SUBCOMMANDS`] as their value in [`walk`] (oc-parse
 /// P7, OC-12). A test compares the table with the help.
-pub const ROOT_VALUE_FLAGS: &[&str] = &["--server", "-s", "--session", "--resume", "--prompt", "--completions", "--log-level"];
+pub const ROOT_VALUE_FLAGS: &[&str] = &["--server", "-s", "--session", "--prompt", "--completions", "--log-level"];
 
 /// Whether `s` is a number by the yargs-parser pattern `^-?\d+(\.\d*)?(e-?\d+)?$` (ASCII digits only, as in a
 /// JavaScript pattern without the `u` flag).
