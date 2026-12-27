@@ -506,7 +506,7 @@ fn a_hand_resume_gets_the_listed_name_and_mail() {
 
 /// A pane of `zygo-app` whose record `kaaaaaaab` is of an ended session `session_id` with the name `name` and one
 /// unread message; then `zygo <args>` by hand in it. Returns the pane.
-fn hand_in_an_ended_pane(h: &Harness, name: &str, derived: bool, session_id: &str, args: &[&str]) -> (String, PathBuf) {
+fn hand_in_an_ended_pane(h: &Harness, name: &str, derived: bool, session_id: &str, args: &[&str]) -> (String, PathBuf, Message) {
     let md = mail_dir(&h.paths, WS_ID);
     h.seed(WS_ID, &mut |ws| {
         let mut m = MemberRecord::new(claude());
@@ -531,7 +531,7 @@ fn hand_in_an_ended_pane(h: &Harness, name: &str, derived: bool, session_id: &st
     tmux(h, &["set-option", "-p", "-t", &pane, "remain-on-exit", "on"]);
     go(h, "hand");
     assert!(until(BOUND, || out.join("argv.json").exists()), "{}", err_of(h, "hand"));
-    (pane, out)
+    (pane, out, msg)
 }
 
 const EARLIER: &str = "22222222-2222-4222-8222-222222222222";
@@ -548,7 +548,7 @@ fn ran_in(h: &Harness, pane: &str) -> String {
 #[test] // D15: a new session in the pane of an ended one gets a new key and an empty mailbox; the pane keeps its name
 fn a_new_session_in_an_ended_pane_gets_a_new_key_and_keeps_the_pane_name() {
     let Some(h) = Harness::new() else { return };
-    let (pane, _) = hand_in_an_ended_pane(&h, "elena", false, EARLIER, &["claude"]);
+    let (pane, _, _) = hand_in_an_ended_pane(&h, "elena", false, EARLIER, &["claude"]);
     let key = ran_in(&h, &pane);
     assert_ne!(key, "kaaaaaaab");
     let ws = h.store(WS_ID).read().unwrap().unwrap();
@@ -561,7 +561,7 @@ fn a_new_session_in_an_ended_pane_gets_a_new_key_and_keeps_the_pane_name() {
 #[test] // D15: a derived name is the earlier session's own: the new session in the pane gets another one
 fn a_new_session_in_an_ended_pane_with_a_derived_name_gets_another_name() {
     let Some(h) = Harness::new() else { return };
-    let (pane, _) = hand_in_an_ended_pane(&h, "app-earlier", true, EARLIER, &["claude"]);
+    let (pane, _, _) = hand_in_an_ended_pane(&h, "app-earlier", true, EARLIER, &["claude"]);
     let key = ran_in(&h, &pane);
     assert_ne!(key, "kaaaaaaab");
     let ws = h.store(WS_ID).read().unwrap().unwrap();
@@ -572,9 +572,29 @@ fn a_new_session_in_an_ended_pane_with_a_derived_name_gets_another_name() {
 #[test] // the resume of the pane's own agent session keeps its key, its name and its mailbox
 fn a_resume_in_its_own_pane_keeps_the_key() {
     let Some(h) = Harness::new() else { return };
-    let (pane, _) = hand_in_an_ended_pane(&h, "elena", false, EARLIER, &["claude", "--", "--resume", EARLIER]);
+    let (pane, _, msg) = hand_in_an_ended_pane(&h, "elena", false, EARLIER, &["claude", "--", "--resume", EARLIER]);
     assert_eq!(ran_in(&h, &pane), "kaaaaaaab");
     let ws = h.store(WS_ID).read().unwrap().unwrap();
     assert_eq!((ws.members.len(), ws.members["kaaaaaaab"].name.as_deref()), (1, Some("elena")));
-    assert_eq!(mail_store::unread(&mail_dir(&h.paths, WS_ID), "kaaaaaaab").unwrap(), 1);
+    let md = mail_dir(&h.paths, WS_ID);
+    assert_eq!(mail_store::unread(&md, "kaaaaaaab").unwrap(), 0);
+
+    // A different conversation in the same pane cannot restore the retained message.
+    let store = h.store(WS_ID);
+    h.seed(WS_ID, &mut |ws| {
+        let member = ws.members.get_mut("kaaaaaaab").unwrap();
+        member.state = MemberState::Running;
+        member.zygo_session = Some("recovery-launch".into());
+        member.pending = None;
+        member.agent_session = Some(OTHER_ID.into());
+    });
+    zygo_workspace::mail::restore(&store, "kaaaaaaab", "recovery-launch", claude(), OTHER_ID).unwrap();
+    assert_eq!(mail_store::unread(&md, "kaaaaaaab").unwrap(), 0);
+
+    h.seed(WS_ID, &mut |ws| ws.members.get_mut("kaaaaaaab").unwrap().agent_session = Some(EARLIER.into()));
+    zygo_workspace::mail::restore(&store, "kaaaaaaab", "recovery-launch", claude(), EARLIER).unwrap();
+    let recovered = mail_store::read(&md, "kaaaaaaab", 8).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].id, msg.id);
+    assert_eq!(recovered[0].body, msg.body);
 }
