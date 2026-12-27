@@ -1542,7 +1542,10 @@ fn exit_in_calling_terminal() {
     use std::process::Command;
 
     let h = ResumeHome::new();
-    let tmux = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|dir| dir.join("tmux")).find(|path| path.is_file()).expect("tmux 3.2 or later is required");
+    let tmux = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("tmux"))
+        .find(|path| path.is_file())
+        .expect("tmux 3.2 or later is required");
     let version = Command::new(&tmux).arg("-V").output().unwrap();
     let version_text = String::from_utf8_lossy(&version.stdout);
     let version_number = version_text.split_whitespace().nth(1).unwrap_or("");
@@ -1577,7 +1580,7 @@ done
 printf '%s\n%s\n%s\n' "$TMUX" "$TMUX_PANE" "$id" > "$HOME/$case_name.ready.tmp"
 mv "$HOME/$case_name.ready.tmp" "$HOME/$case_name.ready"
 case "$case_name" in fast|direct*) ;; *) read -r release < "$HOME/$case_name.fifo" ;; esac
-case "$case_name" in *fail*) exit 7 ;; *) exit 0 ;; esac
+case "$case_name" in *fail*) printf 'agent-failed\n' >&2; exit 7 ;; *) exit 0 ;; esac
 "#,
             zygo_config::builtin::min_agent_version(Agent::DEFAULT)
         ),
@@ -1585,7 +1588,7 @@ case "$case_name" in *fail*) exit 7 ;; *) exit 0 ;; esac
     .unwrap();
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
     let shell = h.root().join("shell.sh");
-    std::fs::write(&shell, "#!/bin/sh\nif [ \"$1\" = -c ]; then shift; exec /bin/sh -c \"$1\"; fi\nprintf ready > \"$HOME/shell.ready\"\nread -r release < \"$HOME/shell.fifo\"\n").unwrap();
+    std::fs::write(&shell, "#!/bin/sh\nif [ \"$1\" = -c ]; then shift; exec /bin/sh -c \"$1\"; fi\nprintf 'shell-ready:%s\\n' \"$TMUX_PANE\"\nread -r release < \"$HOME/shell.fifo\"\n").unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = std::env::join_paths([h.root().join("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
     let mut command = Command::new("/usr/bin/python3");
@@ -1720,10 +1723,15 @@ try:
     fifos['shell'] = os.open(os.path.join(home, 'shell.fifo'), os.O_RDWR | os.O_NONBLOCK)
     fail = start('fail')
     release('fail')
-    wait(lambda: os.path.exists(os.path.join(home, 'shell.ready')))
-    capture = tmux(fail, 'capture-pane', '-p', '-t', fail['pane'])
-    assert capture.returncode == 0, capture.stderr
-    summary(fail, capture.stdout)
+    marker = ('shell-ready:' + fail['pane']).encode()
+    def shell_visible():
+        global pane
+        capture = tmux(fail, 'capture-pane', '-p', '-J', '-S', '-', '-t', fail['pane'])
+        assert capture.returncode == 0, capture.stderr
+        pane = capture.stdout
+        return marker in pane
+    wait(shell_visible)
+    assert pane.index(b'agent-failed') < summary(fail, pane) < pane.index(marker), pane[-450:]
     release('shell')
     out = finish(fail)
     assert b'--resume=' not in out.split(b'\x1b[?1049l')[-1]
