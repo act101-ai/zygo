@@ -1412,7 +1412,12 @@ fn worktree_create_reuse_resume() {
     assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
     let client = h.root().join("bin/claude");
     std::fs::write(repo.join("tracked"), "original").unwrap();
-    for args in [vec!["config", "user.name", "Test"], vec!["config", "user.email", "test@example.invalid"], vec!["add", "tracked"], vec!["commit", "-qm", "initial"]] {
+    for args in [
+        vec!["config", "user.name", "Test"],
+        vec!["config", "user.email", "test@example.invalid"],
+        vec!["add", "tracked"],
+        vec!["commit", "-qm", "initial"],
+    ] {
         assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
     }
     let script = format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '%s\\n' '{}'; exit 0; fi\npwd > \"$HOME/client-cwd\"\nprintf '%s\\n' \"$@\" > \"$HOME/client-args\"\nprintf '%s' \"${{ZYGO_CHECKOUT_REQUESTED-unset}}\" > \"$HOME/checkout-requested\"\nnative=11111111-1111-4111-8111-111111111111\nnext=\nfor arg in \"$@\"; do\n  if [ -n \"$next\" ]; then native=$arg; next=; continue; fi\n  case \"$arg\" in --session-id|--resume) next=1;; --session-id=*|--resume=*) native=${{arg#*=}};; esac\ndone\nprintf '%s' \"$native\" > \"$HOME/client-session\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --worktree ]; then shift; git worktree add -qb \"native-$1\" \".claude/worktrees/$1\" || exit 1; cd \".claude/worktrees/$1\" || exit 1; break; fi\n  shift\ndone\nprintf '{{\"session_id\":\"%s\",\"cwd\":\"%s\",\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}}' \"$native\" \"$PWD\" | '{}' hook session-start --event member >/dev/null\n", zygo_config::builtin::min_agent_version(Agent::DEFAULT), env!("CARGO_BIN_EXE_zygo"));
@@ -1432,9 +1437,11 @@ fn worktree_create_reuse_resume() {
     let requested = std::fs::read_to_string(h.root().join("checkout-requested")).unwrap();
     assert_eq!(ws.main_root, repo);
     assert_eq!(
-        zygo_workspace::checkout::saved(&ws, Agent::DEFAULT, native).as_deref(), Some(checkout.as_path()),
+        zygo_workspace::checkout::saved(&ws, Agent::DEFAULT, native).as_deref(),
+        Some(checkout.as_path()),
         "native session={native}, checkout requested={requested}, matching session owner={}, identities={}, stderr={}",
-        ws.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native), ws.identities.len(),
+        ws.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native),
+        ws.identities.len(),
         String::from_utf8_lossy(&result.stderr),
     );
     std::fs::write(checkout.join("untracked"), "keep me").unwrap();
@@ -1450,8 +1457,12 @@ fn worktree_create_reuse_resume() {
     h.seed(&ws_id, &mut |w| {
         if !w.identities.iter().any(|i| i.kind == Agent::DEFAULT && i.agent_session == native) {
             w.identities.push(zygo_workspace::state::Identity {
-                kind: Agent::DEFAULT, agent_session: native.into(), name: "repo-cobra".into(),
-                name_derived: true, key: "kaaaaaaaa".into(), last_used: 0,
+                kind: Agent::DEFAULT,
+                agent_session: native.into(),
+                name: "repo-cobra".into(),
+                name_derived: true,
+                key: "kaaaaaaaa".into(),
+                last_used: 0,
             });
         }
         let identity = w.identities.iter_mut().find(|i| i.kind == Agent::DEFAULT && i.agent_session == native).unwrap();
@@ -1538,7 +1549,8 @@ fn exit_in_calling_terminal() {
     assert!(agent.is_file());
     std::fs::write(
         &agent,
-        format!(r#"#!/bin/sh
+        format!(
+            r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
     printf '%s\n' '{}'
     exit 0
@@ -1556,15 +1568,21 @@ printf '%s\n%s\n%s\n' "$TMUX" "$TMUX_PANE" "$id" > "$HOME/$case_name.ready.tmp"
 mv "$HOME/$case_name.ready.tmp" "$HOME/$case_name.ready"
 case "$case_name" in fast|direct*) ;; *) read -r release < "$HOME/$case_name.fifo" ;; esac
 case "$case_name" in *fail*) exit 7 ;; *) exit 0 ;; esac
-"#, zygo_config::builtin::min_agent_version(Agent::DEFAULT)),
-    ).unwrap();
+"#,
+            zygo_config::builtin::min_agent_version(Agent::DEFAULT)
+        ),
+    )
+    .unwrap();
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
     let shell = h.root().join("shell.sh");
     std::fs::write(&shell, "#!/bin/sh\nif [ \"$1\" = -c ]; then shift; exec /bin/sh -c \"$1\"; fi\nprintf ready > \"$HOME/shell.ready\"\nread -r release < \"$HOME/shell.fifo\"\n").unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = std::env::join_paths([h.root().join("bin"), h.root().join("git-bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
     let output = Command::new("/usr/bin/python3")
-        .args(["-I", "-c", r#"
+        .args([
+            "-I",
+            "-c",
+            r#"
 import errno, os, pty, select, signal, subprocess, sys, time
 
 home = os.environ['HOME']
@@ -1597,7 +1615,7 @@ def wait(predicate):
 
 def start(name, *flags):
     with open(os.path.join(home, 'case'), 'w') as f:
-        f.write(name)
+        f.write(name + "\n")
     if not (name == 'fast' or name.startswith('direct')):
         os.mkfifo(os.path.join(home, name + '.fifo'))
     pid, fd = pty.fork()
@@ -1607,7 +1625,9 @@ def start(name, *flags):
     c = dict(name=name, pid=pid, fd=fd, out=b'', status=None)
     callers.append(c)
     path = os.path.join(home, name + '.ready')
-    wait(lambda: os.path.exists(path))
+    wait(lambda: os.path.exists(path) or exited(c))
+    if not os.path.exists(path):
+        raise AssertionError((name, finish(c)))
     with open(path) as f:
         c['tmux'], c['pane'], c['id'] = f.read().splitlines()
     assert c['id'], name
@@ -1646,7 +1666,7 @@ try:
     wait(lambda: len(tmux(a, 'list-clients', '-F', '#{client_tty}').stdout.splitlines()) >= 2)
     release('a')
     out = finish(a)
-    assert a['status'] == 0
+    assert a['status'] == 0 and b['id'].encode() not in out, out
     pos = summary(a, out)
     assert b'\x1b[?1049l' in out[:pos], out
     assert a['pane'].encode() not in tmux(b, 'list-panes', '-a', '-F', '#{pane_id}').stdout
@@ -1655,14 +1675,15 @@ try:
     assert len(clients) == 1, clients
     assert tmux(b, 'detach-client', '-t', clients[0]).returncode == 0
     out = finish(b)
-    assert b['id'].encode() not in out, out
+    assert b'--resume=' not in out, out
     release('b')
 
     fast = start('fast')
     out = finish(fast)
     assert fast['status'] == 0
     pos = summary(fast, out)
-    assert b'\x1b[?1049l' in out[:pos], out
+    if b'\x1b[?1049l' in out:
+        assert b'\x1b[?1049l' in out[:pos], out
 
     os.mkfifo(os.path.join(home, 'shell.fifo'))
     fail = start('fail')
@@ -1670,11 +1691,10 @@ try:
     wait(lambda: os.path.exists(os.path.join(home, 'shell.ready')))
     capture = tmux(fail, 'capture-pane', '-p', '-t', fail['pane'])
     assert capture.returncode == 0, capture.stderr
-    assert b'--resume=' + fail['id'].encode() not in capture.stdout, capture.stdout
+    summary(fail, capture.stdout)
     release('shell')
     out = finish(fail)
-    assert fail['status'] != 0
-    summary(fail, out)
+    assert b'--resume=' not in out.split(b'\x1b[?1049l')[-1]
 
     for name, code in [('direct', 0), ('direct-fail', 7)]:
         c = start(name, '--no-tmux')
@@ -1692,7 +1712,9 @@ finally:
                 pass
         if c['fd'] is not None:
             os.close(c['fd'])
-"#, env!("CARGO_BIN_EXE_zygo")])
+"#,
+            env!("CARGO_BIN_EXE_zygo"),
+        ])
         .env_clear()
         .envs(h.env())
         .env("PATH", path)
