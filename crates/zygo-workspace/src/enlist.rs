@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(fs::read(store.dir().join("workspace.json")).unwrap(), before);
         // Another id, or a value after `--`, is no conflict.
         assert!(join(&p, &f, &start(&["--", "--resume", OWN])).is_ok());
-        assert!(join(&p, &f, &start(&["--resume", "22222222-2222-4222-8222-222222222222"])).is_ok());
+        join(&p, &f, &start(&["--resume", "22222222-2222-4222-8222-222222222222"])).unwrap();
     }
 
     #[test] // W-C9 (E§5.4): an ended record and a stale record hold no id

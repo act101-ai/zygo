@@ -81,6 +81,11 @@ pub fn retire_locked(store: &Store, key: &str, zygo_session: &str) -> anyhow::Re
     })?;
     let Some((kind, native)) = identity else { return Ok(()) };
     let mail = store.dir().join("mail");
+    // The first join may hold exclusive access because the mail root is absent.
+    // There is then no unread mail to retain, and no parent for a retained directory.
+    if !store::real_dir(&mail)? {
+        return Ok(());
+    }
     let retained = mail.join("retained");
     store::make_dir_in_place(&retained)?;
     // Unknown native identities are quarantined, never matched to a later name or pane.
