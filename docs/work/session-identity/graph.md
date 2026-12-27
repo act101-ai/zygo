@@ -29,7 +29,7 @@
 | N4 | A permitted peer receives mail from the command and agent tool | N3 | DONE | judgment | 3fddfdf74; acceptance pass |
 | N5 | Launch and resume in the selected Git checkout | N4 | DONE | judgment | 34a9b7051; acceptance pass |
 | N6 | Only the matching terminal reports a clean window exit | N5 | DONE | judgment | cfa3db502; acceptance pass |
-| N7 | Prepare the release, mark the pull request and launch publication after merge | N6 | TODO | mechanical | size=3; risk: version already taken |
+| N7 | Prepare the release, mark the pull request and launch publication after merge | N6 | IN-PROGRESS | mechanical | wt .worktrees/session-identity/N7; attempts=0 |
 
 ## Log
 
