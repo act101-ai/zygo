@@ -1,6 +1,6 @@
 //! `/zygo:mail` and the command-start mail sweep (M§5, AU71). The verb `mail` is the plugin `zygo-mail`'s (PH-21, PH-22,
-//! D5): `zygo mail send|read|ls|watch|sync` is its command line, reached through the plugin verb fallback
-//! (`plugin_verbs::run_code`) in CLI mode, and the hidden sync child is its start. The core keeps the slash form
+//! D5): `zygo mail send|read|ls|watch|sync` is its command line (`clear`, `pair` and `unpair` are core), reached through
+//! the plugin verb fallback (`plugin_verbs::run_code`) in CLI mode, and the hidden sync child is its start. The core keeps the slash form
 //! `/zygo:mail [ls [<name>]]` (its workspace lookup and its call of the plugin's `ls` entry) and the sweep.
 
 use std::ffi::OsStr;
@@ -15,7 +15,7 @@ use zygo_hooks::mail_sync::SyncPaths;
 use zygo_plugin_host::session::SessionOpts;
 use zygo_plugin_host::{Call, Form, Outcome, Point, Reply};
 use zygo_workspace::identity::{valid_ws_id, workspace_id};
-use zygo_workspace::mail::{mail_dir, store};
+use zygo_workspace::mail::{mail_dir, store, MAIL_LOCK_WAIT};
 use zygo_workspace::state::{Store, Workspace};
 use zygo_workspace::up::{find_checkout, GIT_BOUND};
 
@@ -145,6 +145,20 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     // The slash form gets the time left of the hook bound (D43).
     let left = zygo_hooks::prompt::verb_time_left().unwrap_or(SLASH_BOUND);
     ls_text(&ctx.paths, ctx.session_dir.as_ref(), &ws, name, Form::Slash { left })
+}
+
+/// `zygo mail clear`: deletes all mail of the workspace of this session or folder; the maildirs and members stay.
+pub(super) fn clear(paths: &Paths, args: &[String]) -> anyhow::Result<String> {
+    op5()?;
+    match args {
+        [] => {}
+        [h] if h == "--help" || h == "-h" => return Ok("Delete all mail of this workspace; the members stay\n\nUsage: zygo mail clear".into()),
+        _ => return Err(UsageError("usage: zygo mail clear".into()).into()),
+    }
+    let cwd = std::env::current_dir().map_err(|e| anyhow!(cwd_error(&e)))?;
+    let ws = workspace_of(paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), GIT_BOUND)?;
+    let n = store::clear(&Store::open(paths, &ws.id), MAIL_LOCK_WAIT)?;
+    Ok(format!("zygo: cleared {n} messages"))
 }
 
 /// The command-start mail sweep (M§5, AU71): `cur/` files older than `[mail] keep` in each workspace, and the outbox

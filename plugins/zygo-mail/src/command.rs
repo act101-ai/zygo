@@ -53,7 +53,7 @@ pub trait Cli {
 }
 
 /// The usage text of the command line.
-const USAGE: &str = "Workspace mail: send, read, ls, watch, sync
+const USAGE: &str = "Workspace mail: send, read, ls, watch, sync, clear
 
 Usage: zygo mail [COMMAND]
 
@@ -63,6 +63,7 @@ Commands:
   ls     Unread counts per member, or the new messages of one
   watch  Wait for new mail of this pane's member, or of <name>; print one line per message
   sync   Sync this workspace's mail with the side branch of its remote
+  clear  Delete all mail of this workspace; the members stay
 ";
 
 const SEND_USAGE: &str = "Send a message to a member name, a pane key, all, or <name>@<host>

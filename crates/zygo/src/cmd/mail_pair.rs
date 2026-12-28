@@ -11,7 +11,7 @@ use zygo_workspace::state::{self, Store};
 
 const BOUND: Duration = Duration::from_secs(2);
 
-const HELP: &str = "Paired workspace mail\n\nIn your own terminal, grant a workspace permission to send. Use --both to permit replies.\nList grants with `zygo mail pairs`; list members with `zygo mail ls` or the mail_list tool.\nSend from a named member shell, then read with `zygo mail read` and reply to the marked sender.\n\n  zygo mail pair ../tools\n  zygo mail pairs\n  zygo mail send Nougat@ws:tools --subject Review --file review.txt\n  zygo mail unpair ../tools\n\nRemove the reverse grant with `zygo mail unpair --both ../tools`.\n";
+const HELP: &str = "Paired workspace mail\n\nIn your own terminal, grant a workspace permission to send. Use --both to permit replies.\nList grants with `zygo mail pairs`; list members with `zygo mail ls` or the mail_list tool.\nSend from a named member shell, then read with `zygo mail read` and reply to the marked sender.\n\n  zygo mail pair ../tools\n  zygo mail pairs\n  zygo mail send Nougat@ws:tools --subject Review --file review.txt\n  zygo mail unpair ../tools\n\nDelete all mail of this workspace with `zygo mail clear`.\nRemove the reverse grant with `zygo mail unpair --both ../tools`.\n";
 
 pub fn dispatch(args: &[String]) -> Option<i32> {
     let verb = args.first()?.as_str();
@@ -19,13 +19,14 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         print!("{HELP}\n");
         return None;
     }
-    if !matches!(verb, "pair" | "unpair" | "pairs" | "peer-send" | "peer-intake" | "peer-list") {
+    if !matches!(verb, "clear" | "pair" | "unpair" | "pairs" | "peer-send" | "peer-intake" | "peer-list") {
         return None;
     }
     let paths = Paths::from_env();
     let result = match verb {
         "pair" | "unpair" => mutate(&paths, verb, &args[1..]),
         "pairs" => pairs(&paths, &args[1..]),
+        "clear" => super::mail::clear(&paths, &args[1..]),
         _ => peer_command(&paths, verb, &args[1..]),
     };
     Some(match result {

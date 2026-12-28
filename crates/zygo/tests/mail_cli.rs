@@ -105,6 +105,19 @@ mod unix {
         assert_eq!((m[0].body.as_str(), m[0].subject.as_str()), ("from stdin", ""));
     }
 
+    #[test]
+    fn clear_prints_the_count_and_keeps_the_members() {
+        let h = Harness::no_tmux();
+        let w = ws(&h);
+        put(&h, &w, "elena", "a", "b", 1);
+        put(&h, &w, "bob", "a", "b", 2);
+        let o = run(&h, &["mail", "clear"], &[]);
+        assert_eq!((o.status.code(), out(&o)), (Some(0), "zygo: cleared 2 messages\n".to_string()), "{}", err(&o));
+        assert_eq!((store::unread(&dir(&h), KEY).unwrap(), store::unread(&dir(&h), KEY2).unwrap()), (0, 0));
+        put(&h, &w, "elena", "a", "b", 3);
+        assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 1);
+    }
+
     /// Writes `bin/tmux` again as a stub that records each call in `<root>/tmux-calls` and fails; returns that path.
     fn rec_tmux(h: &Harness) -> PathBuf {
         let calls = h.root().join("tmux-calls");

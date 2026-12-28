@@ -163,7 +163,7 @@ See [docs/workspace-files.md](workspace-files.md) for repository-defined `.zygo/
 - `zygo ls [--json]` (alias: `zygo list`) — list known workspaces.
 - `zygo attach [<name>]` — attach to a running workspace.
 - `zygo workspace [approve]` — inspect workspace members or approve `.zygo/` repository files.
-- `zygo mail <send|ls|read|ack|sync|...>` — workspace mailbox messaging and git branch sync.
+- `zygo mail <send|ls|read|ack|sync|clear|...>` — workspace mailbox messaging and git branch sync.
 - `zygo restore [--all | <session>... | --discard <session>...] [--terminal <prog>] [--json]` — list, discard, or resume crashed/disconnected sessions.
 - `zygo session <pid|folder>` — locate a live or restorable session by PID or directory.
 - `zygo loadout <list|show>` — inspect configured loadouts.
