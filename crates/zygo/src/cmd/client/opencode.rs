@@ -190,6 +190,7 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
     o.args = a.rest.clone();
     normalize_resume(&mut o.args);
     o.worktree = a.worktree.clone();
+    o.tmux = (a.tmux || a.no_tmux).then_some(a.tmux);
     o.profile = a.profile.clone();
     o.server = a.server.clone();
     o.transport = a.transport;
