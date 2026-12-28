@@ -376,9 +376,10 @@ mod selecting {
         let fx = Fx::new();
         let cfg = real(&fx, Some("[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v9\"\n"));
         let m = &cfg.config.marketplaces[0];
-        // D30 (PH-26): the built-in `default_on` (act-lite and the default set) stays with the user's ref.
+        // D30 (PH-26): the built-in `default_on` (act-lite and the default set) stays.
         assert_eq!(m.default_on, ["zygo", "act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
-        assert_eq!(m.git_ref, "v9");
+        // The rule of 2026-12-27: a user ref that is not the built-in pin does not apply.
+        assert_eq!(m.git_ref, format!("v{}", env!("CARGO_PKG_VERSION")));
     }
 
     fn listing(dir: &std::path::Path) -> Vec<String> {
@@ -2325,36 +2326,188 @@ fn compatible_sync_selects_highest_eligible_including_zero_major_and_prerelease(
     assert_eq!(zman.plugins[0].version, "0.4.0");
 }
 
-#[test]
-fn compatible_sync_updates_builtin_marketplace_with_baseline_commit() {
-    use zygo_plugins::store;
-    let fx = Fx::new();
-    let repo = market_repo(&fx, &[("demo", "1.0.0")]);
-    let base = git(&repo.dir, &["rev-parse", "HEAD"]);
-    let p = paths(&fx);
+// The rule of 2026-12-27: the built-in marketplace stays at exactly the pin of the binary.
 
-    let builtin = mp("zygo", &repo.src(), "v1.0.0", Some(&base), &["demo"]);
-    let cfg =
-        zygo_config::load_with_builtin(&zygo_config::LoadContext { paths: p.clone(), repo: None, team: None }, builtin.parse().unwrap()).unwrap();
-    let r = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
-    assert!(r.failures.is_empty(), "{r:?}");
-    assert_eq!(store::read_manifest(&p.plugin_store).unwrap().unwrap().plugins[0].version, "1.0.0");
+/// The config with `text` as the built-in layer: the marketplace `zygo`.
+fn pinned(fx: &Fx, text: &str) -> zygo_config::Merged {
+    let ctx = zygo_config::LoadContext { paths: paths(fx), repo: None, team: None };
+    zygo_config::load_with_builtin(&ctx, text.parse().unwrap()).unwrap()
+}
 
-    // Publish compatible 1.1.0 with the same built-in minimum v1.0.0 and baseline commit.
-    repo.write(
-        ".claude-plugin/marketplace.json",
-        r#"{"name":"zygo","owner":{"name":"Owner"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.1.0"}]}"#,
-    );
-    plugin_files(&repo, "plugins/demo", "demo", "1.1.0");
+/// Marketplace `zygo` with `demo` and `other`: tag v1.0.0, then tag v1.1.0 with new skill texts; the two commits.
+fn two_releases(fx: &Fx) -> (Repo, String, String) {
+    let repo = market_repo(fx, &[("demo", "1.0.0"), ("other", "1.0.0")]);
+    let c100 = git(&repo.dir, &["rev-parse", "HEAD"]);
+    let c110 = release_110(&repo);
+    (repo, c100, c110)
+}
+
+fn release_110(repo: &Repo) -> String {
+    market_json(repo, &[("demo", "1.1.0"), ("other", "1.1.0")]);
+    plugin_files(repo, "plugins/demo", "demo", "1.1.0");
+    plugin_files(repo, "plugins/other", "other", "1.1.0");
     let c110 = repo.commit("v1.1.0");
     repo.tag("v1.1.0");
+    c110
+}
 
-    let r2 = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
-    assert!(r2.failures.is_empty(), "{r2:?}");
-    let man = store::read_manifest(&p.plugin_store).unwrap().unwrap();
-    assert_eq!(man.marketplaces["zygo"].git_ref, "v1.0.0");
-    assert_eq!(man.marketplaces["zygo"].commit, c110);
-    assert_eq!(man.plugins[0].version, "1.1.0");
+/// The `zygo` record is at `commit` and each stored entry of it is from `commit`, at `version`.
+fn assert_at(fx: &Fx, git_ref: &str, commit: &str, plugins: &[&str], version: &str) {
+    let m = zygo_plugins::store::read_manifest(&paths(fx).plugin_store).unwrap().unwrap();
+    let r = &m.marketplaces["zygo"];
+    assert_eq!((r.git_ref.as_str(), r.commit.as_str()), (git_ref, commit));
+    let got: Vec<_> = m.plugins.iter().map(|e| (e.plugin.as_str(), e.version.as_str(), e.commit.as_str())).collect();
+    assert_eq!(got, plugins.iter().map(|p| (*p, version, commit)).collect::<Vec<_>>());
+}
+
+#[test]
+fn builtin_sync_stays_at_the_pinned_commit() {
+    let fx = Fx::new();
+    let repo = market_repo(&fx, &[("demo", "1.0.0")]);
+    let c100 = git(&repo.dir, &["rev-parse", "HEAD"]);
+    let cfg = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", Some(&c100), &["demo"]));
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+    assert!(r.failures.is_empty(), "{r:?}");
+    release_110(&repo);
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+    assert!(r.failures.is_empty() && r.lines.is_empty(), "{r:?}");
+    assert_at(&fx, "v1.0.0", &c100, &["demo"], "1.0.0");
+}
+
+#[test]
+fn builtin_moved_tag_line_gives_no_update_command() {
+    let fx = Fx::new();
+    let repo = market_repo(&fx, &[("demo", "1.0.0")]);
+    let c100 = git(&repo.dir, &["rev-parse", "HEAD"]);
+    release_110(&repo);
+    repo.tag_force("v1.0.0");
+    let cfg = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", Some(&c100), &["demo"]));
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+    assert!(r.failures.is_empty(), "{r:?}");
+    assert_eq!(r.lines, ["marketplace zygo: tag v1.0.0 moved; the commit of this zygo release stays in use"], "{r:?}");
+    assert_at(&fx, "v1.0.0", &c100, &["demo"], "1.0.0");
+}
+
+#[test]
+fn builtin_sync_restores_the_pin_over_a_record_of_a_later_commit() {
+    // The record of the later commit has the same ref label (the earlier defect), or the label of the later release.
+    for label in ["v1.0.0", "v1.1.0"] {
+        let fx = Fx::new();
+        let (repo, c100, c110) = two_releases(&fx);
+        let later = pinned(&fx, &mp("zygo", &repo.src(), label, Some(&c110), &["demo"]));
+        sync_with(&later, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+        assert_at(&fx, label, &c110, &["demo"], "1.1.0");
+        let cfg = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", Some(&c100), &["demo"]));
+        let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+        assert!(r.failures.is_empty() && r.lines.is_empty(), "{label}: {r:?}");
+        assert_at(&fx, "v1.0.0", &c100, &["demo"], "1.0.0");
+    }
+}
+
+#[test]
+fn builtin_sync_restores_the_pin_with_an_unreachable_remote() {
+    let fx = Fx::new();
+    let (repo, c100, c110) = two_releases(&fx);
+    let later = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", Some(&c110), &["demo"]));
+    sync_with(&later, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+    std::fs::rename(&repo.dir, fx.path("gone")).unwrap();
+    // With a pin file, and with none (the tag of the ref is in the cache).
+    for commit in [Some(c100.as_str()), None] {
+        let cfg = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", commit, &["demo"]));
+        let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+        assert!(r.failures.is_empty() && r.lines.is_empty(), "{commit:?}: {r:?}");
+        assert_at(&fx, "v1.0.0", &c100, &["demo"], "1.0.0");
+    }
+}
+
+#[test]
+fn builtin_sync_one_on_a_foreign_record_uses_the_pin() {
+    for label in ["v1.0.0", "v1.1.0"] {
+        let fx = Fx::new();
+        let (repo, c100, c110) = two_releases(&fx);
+        let later = pinned(&fx, &mp("zygo", &repo.src(), label, Some(&c110), &["demo"]));
+        sync_with(&later, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+        let cfg = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", Some(&c100), &["demo", "other"]));
+        let one = "zygo:other".parse().unwrap();
+        let r = sync_one_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx), &one);
+        assert!(r.failures.is_empty(), "{label}: {r:?}");
+        // The entries of the later commit do not stay.
+        assert_at(&fx, "v1.0.0", &c100, &["other"], "1.0.0");
+    }
+}
+
+#[test]
+fn builtin_sync_with_no_pinned_commit_takes_exactly_the_tag_of_the_ref() {
+    let fx = Fx::new();
+    let (repo, c100, _) = two_releases(&fx);
+    let cfg = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", None, &["demo"]));
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+    assert!(r.failures.is_empty() && r.lines.is_empty(), "{r:?}");
+    assert_at(&fx, "v1.0.0", &c100, &["demo"], "1.0.0");
+}
+
+#[test]
+fn builtin_restore_keeps_no_later_copy_of_a_plugin_that_fails_at_the_pin() {
+    let fx = Fx::new();
+    let repo = market_repo(&fx, &[("demo", "1.0.0"), ("other", "1.0.0")]);
+    repo.write("plugins/demo/.claude-plugin/plugin.json", r#"{"name":"demo","version":"1.0.0","description":"D","license":"MIT","agents":"../x"}"#);
+    let bad = repo.commit("bad demo");
+    repo.tag_force("v1.0.0");
+    let c110 = release_110(&repo);
+    let later = pinned(&fx, &mp("zygo", &repo.src(), "v1.1.0", Some(&c110), &["demo", "other"]));
+    sync_with(&later, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+    let cfg = pinned(&fx, &mp("zygo", &repo.src(), "v1.0.0", Some(&bad), &["demo", "other"]));
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &opts(&fx));
+    assert!(!r.failures.is_empty(), "{r:?}");
+    assert_at(&fx, "v1.0.0", &bad, &["other"], "1.0.0");
+}
+
+/// D12 for external plugins: with the built-in tree pinned, an entry with a version `ref` takes a compatible release at
+/// each sync, and an entry with no `ref` takes its new head from the update pins of `zygo marketplace update`.
+#[test]
+fn builtin_external_plugins_update_while_the_tree_is_pinned() {
+    let fx = Fx::new();
+    let gitconfig = fx.write(
+        "gh-gitconfig",
+        format!("[url \"file://{}/\"]\n\tinsteadOf = https://github.com/\n[http]\n\tproxy = http://127.0.0.1:9\n", fx.path("gh").display()),
+    );
+    let source = |name: &str| {
+        let r = Repo::new(&fx, &format!("gh/o/{name}.git"));
+        plugin_files(&r, "", name, "1.0.0");
+        r.commit("first");
+        r.tag("v1.0.0");
+        r
+    };
+    let (ranged, head) = (source("ranged"), source("head"));
+    let tree = Repo::new(&fx, "origin");
+    tree.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name":"zygo","owner":{"name":"O"},"plugins":[{"name":"ranged","source":{"source":"github","repo":"o/ranged","ref":"v1.0.0"}},{"name":"head","source":{"source":"github","repo":"o/head"}}]}"#,
+    );
+    let pin = tree.commit("tree");
+    tree.tag("v1.0.0");
+    let cfg = pinned(&fx, &mp("zygo", &tree.src(), "v1.0.0", Some(&pin), &["ranged", "head"]));
+    let o = SyncOpts { git_config_global: Some(gitconfig), ..opts(&fx) };
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &o);
+    assert!(r.failures.is_empty(), "{r:?}");
+
+    plugin_files(&ranged, "", "ranged", "1.1.0");
+    ranged.commit("v1.1.0");
+    ranged.tag("v1.1.0");
+    plugin_files(&head, "", "head", "1.1.0");
+    let new_head = head.commit("v1.1.0");
+    let versions = || {
+        let m = zygo_plugins::store::read_manifest(&paths(&fx).plugin_store).unwrap().unwrap();
+        assert_eq!(m.marketplaces["zygo"].commit, pin);
+        m.plugins.iter().map(|e| (e.plugin.clone(), e.version.clone())).collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &o);
+    assert!(r.failures.is_empty(), "{r:?}");
+    assert_eq!(versions(), [("head".into(), "1.0.0".into()), ("ranged".into(), "1.1.0".into())].into());
+    let update = SyncOpts { external_pins: [("zygo:head".parse().unwrap(), new_head)].into(), ..o };
+    let r = sync_with(&cfg, &paths(&fx), WIDE_TOTAL, &update);
+    assert!(r.failures.is_empty(), "{r:?}");
+    assert_eq!(versions(), [("head".into(), "1.1.0".into()), ("ranged".into(), "1.1.0".into())].into());
 }
 
 #[test]

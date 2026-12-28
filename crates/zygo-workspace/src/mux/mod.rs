@@ -457,10 +457,11 @@ pub trait Multiplexer {
     }
     /// Attaches the terminal to a new session `view` in the group of `base`, at `window`, as one tmux command
     /// sequence: `has-session -t =<base>: ; new-session -t =<base> -s <view> ; set-option -t =<view>: --
-    /// destroy-unattached on ; set-option -t =<view>: -- @zygo-ws <id of base, when it has one> ; select-window -t
-    /// =<view>:<window>`. tmux destroys `view` when the terminal leaves; `base` keeps its windows. It has no bound and
-    /// returns tmux's exit code, as `attach` does. A missing `base` gives `Gone`. A `base` outside a group that still
-    /// exists under its name gives `Failed`, because tmux would give the view the windows of that old group.
+    /// destroy-unattached off ; set-option -t =<view>: -- @zygo-ws <id of base, when it has one> ; select-window -t
+    /// =<view>:<window>`. When the terminal leaves, this call kills `view`; `base` keeps its windows. The caller must stay
+    /// alive until the call returns, also after a hangup. It has no bound and returns tmux's exit code, as `attach` does.
+    /// A missing `base` gives `Gone`. A `base` outside a group that still exists under its name gives `Failed`, because
+    /// tmux would give the view the windows of that old group.
     ///
     /// The default is for a multiplexer with no session groups: it refuses.
     fn attach_grouped(&self, _base: &str, _view: &str, _window: u32) -> Result<i32, MuxError> {

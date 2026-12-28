@@ -7,7 +7,9 @@ use zygo_config::display::display_source;
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
 use zygo_plugins::check::{esc, repo_path};
 use zygo_plugins::marketplace::{add_in, list_in, remove_in, render_plugin, update_in, AddOpts, Change, Enable, Env};
-use zygo_plugins::select::PluginId;
+use zygo_plugins::select::{selection, PluginId};
+use zygo_plugins::snapshot::{approval_of, Approval};
+use zygo_plugins::store;
 use zygo_plugins::sync::SyncOpts;
 
 use super::plugins::approval;
@@ -146,9 +148,15 @@ pub fn run_io(
             return Ok(());
         }
         let cfg = load_cfg()?;
+        let sel = selection(&cfg, None);
+        let stored = store::read_manifest(&ctx.paths.plugin_store).ok().flatten().unwrap_or_default().plugins;
         for id in ids {
             if ctx.session_dir.is_some() {
-                out.push(format!("run: zygo plugins approve {id}"));
+                // An approved plugin gets no command: an intrinsic plugin needs no approval (PS§6.11, note 2026-12-27).
+                let entry = stored.iter().find(|e| e.marketplace == id.marketplace && e.plugin == id.plugin);
+                if entry.is_none_or(|e| approval_of(&ctx.paths, &sel, e) == Approval::Needed) {
+                    out.push(format!("run: zygo plugins approve {id}"));
+                }
             } else {
                 out.push(approval(ctx, &cfg, &id, false, input, prompt).unwrap_or_else(|e| format!("  {id}: {}", esc(&e.to_string()))));
             }
@@ -543,6 +551,57 @@ mod tests {
         assert!(out.unwrap().contains("run: zygo plugins approve team:demo"));
         assert_eq!(stored_entry(&c.paths, "demo").plugin, "demo");
         assert!(shown.is_empty() && !c.paths.approvals_file.exists());
+    }
+
+    #[test] // PS§6.11, note 2026-12-27: an approve command only for a plugin that needs approval
+    #[ignore = "timing: git clone/fetch inside the 20 s plugins TOTAL bound"]
+    fn update_in_an_agent_session_prints_the_approve_command_only_for_a_plugin_that_needs_it() {
+        let (c, t) = ctx(false, true);
+        // Two external plugins of the built-in marketplace: the built-in source approval covers `act-lite`, not `ext`.
+        let sources = [("act-lite", "act101-ai/act-lite"), ("ext", "o/ext")];
+        let gh = t.path().join("gh");
+        let commit = |dir: &Path, text: &str| {
+            write(dir, "plugin/scripts/run.sh", text);
+            git(dir, &["add", "-A"]);
+            git(dir, &["commit", "-q", "-m", "c"]);
+        };
+        let mut entries = vec![];
+        for (name, repo) in sources {
+            let dir = gh.join(format!("{repo}.git"));
+            std::fs::create_dir_all(&dir).unwrap();
+            git(&dir, &["init", "-q", "-b", "main"]);
+            let manifest = format!(r#"{{"name":"{name}","version":"1.0.0","description":"D","license":"MIT"}}"#);
+            write(&dir, "plugin/.claude-plugin/plugin.json", &manifest);
+            commit(&dir, "echo one\n");
+            let url = format!("https://github.com/{repo}.git");
+            entries.push(format!(r#"{{"name":"{name}","source":{{"source":"git-subdir","url":"{url}","path":"plugin"}}}}"#));
+        }
+        let market = t.path().join("origin");
+        std::fs::create_dir_all(&market).unwrap();
+        git(&market, &["init", "-q", "-b", "main"]);
+        let json = format!(r#"{{"name":"zygo","owner":{{"name":"Owner"}},"plugins":[{}]}}"#, entries.join(","));
+        write(&market, ".claude-plugin/marketplace.json", &json);
+        git(&market, &["add", "-A"]);
+        git(&market, &["commit", "-q", "-m", "c"]);
+        git(&market, &["tag", "v1.0.0"]);
+        let config = t.path().join("gh-gitconfig");
+        let rewrite = format!("[url \"file://{}/\"]\n\tinsteadOf = https://github.com/\n[http]\n\tproxy = http://127.0.0.1:9\n", gh.display());
+        std::fs::write(&config, rewrite).unwrap();
+        let opts = SyncOpts { per_marketplace: WIDE, git_config_global: Some(config), ..Default::default() };
+        let builtin: toml::Table =
+            format!("[[marketplace]]\nname = \"zygo\"\nsource = '{}'\nref = \"v1.0.0\"\ndefault_on = [\"act-lite\", \"ext\"]\n", market.display())
+                .parse()
+                .unwrap();
+        let cfg = load_with_builtin(&LoadContext { paths: c.paths.clone(), repo: None, team: None }, builtin.clone()).unwrap();
+        let synced = zygo_plugins::sync::sync_with(&cfg, &c.paths, WIDE, &opts);
+        assert!(synced.failures.is_empty(), "{synced:?}");
+        for (_, repo) in sources {
+            commit(&gh.join(format!("{repo}.git")), "echo two\n");
+        }
+        let (mut input, mut prompt) = (Cursor::new(""), vec![]);
+        let out = run_io(&c, &args(&["update", "zygo"]), None, Some(builtin), &mut input, &mut prompt, &opts).unwrap();
+        assert_eq!(out.matches("  code changed").count(), 2, "{out}");
+        assert!(out.contains("run: zygo plugins approve zygo:ext") && !out.contains("approve zygo:act-lite"), "{out}");
     }
 
     #[test]

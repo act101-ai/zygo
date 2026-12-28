@@ -14,7 +14,7 @@
 //! and a word of the theme of the workspace id (`names`; M-C6, E§7.1).
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail};
 use zygo_core::paths::Paths;
@@ -190,6 +190,20 @@ pub fn owner(m: &MemberRecord) -> Option<&str> {
 pub fn same_owners(before: &Workspace, after: &Workspace) -> bool {
     before.members.len() == after.members.len()
         && before.members.iter().all(|(key, member)| after.members.get(key).is_some_and(|current| owner(member) == owner(current)))
+}
+
+/// [`with_exclusive`] for the start write of a launch. `write` sets its flag when another launch changed the members
+/// between its read and its write ([`same_owners`]); then it runs again, for at most [`WAIT`], and reads them anew. The
+/// lock does not keep the other launch out while the workspace has no `mail/`, as at two first launches at one time.
+pub fn start_write<T>(store: &Store, bound: Duration, mut write: impl FnMut(bool, &mut bool) -> T) -> T {
+    let until = Instant::now() + WAIT;
+    loop {
+        let mut changed = false;
+        let done = with_exclusive(store, bound, |held| write(held, &mut changed));
+        if !changed || Instant::now() >= until {
+            return done;
+        }
+    }
 }
 
 /// A record of the agent session `own` of client `kind`.
@@ -514,7 +528,7 @@ fn join_at_inner(
     let gone_line = format!("no workspace state for {id}");
     let own = own_session(start.kind, &start.args);
     let resume = resume_of(start.kind, &start.args);
-    let enlisted = with_exclusive(&store, mail_wait, |mail_held| {
+    let enlisted = start_write(&store, mail_wait, |mail_held, changed| {
         if !mail_held {
             return Err(failed("mail lock busy".into()));
         }
@@ -536,6 +550,7 @@ fn join_at_inner(
         let mut note = None;
         let mut write = |ws: &mut Workspace| {
             if before.as_ref().is_some_and(|old| !same_owners(old, ws)) {
+                *changed = true;
                 bail!("workspace members changed during mail retirement");
             }
             gone.clear();
@@ -885,6 +900,26 @@ mod tests {
         fs::create_dir_all(&new).unwrap();
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
         fs::write(new.join(format!("{}.json", ulid::Ulid::from_parts(ms, 1))), "{}").unwrap();
+    }
+
+    #[test] // no `mail/`, so no `mail/lock` keeps one start out of the write of another
+    fn joins_at_one_time_in_a_new_workspace_all_get_a_record() {
+        let t = TempDir::new().unwrap();
+        let (p, f) = (paths(t.path()), found(t.path(), true));
+        let store = seed(&p, &f, &[]);
+        let ids: Vec<String> = (0..8).map(|n| format!("01JTESTSESSIONDDDDDDDDDDD{n}")).collect();
+        let _live: Vec<FileLock> = ids.iter().map(|id| live(&p, id)).collect();
+        let gate = std::sync::Barrier::new(ids.len());
+        std::thread::scope(|s| {
+            for id in &ids {
+                let (p, f, gate) = (&p, &f, &gate);
+                s.spawn(move || {
+                    gate.wait();
+                    join_at(p, f, id, &start(&[]), None, KEEP, Duration::ZERO).unwrap();
+                });
+            }
+        });
+        assert_eq!(store.read().unwrap().unwrap().members.len(), ids.len());
     }
 
     #[test] // E§5.5: the record of the callback write

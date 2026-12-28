@@ -43,7 +43,7 @@ fn local_exit_preserves_known_details_without_usage() {
     let session = std::fs::read_to_string(record).unwrap();
     assert!(text.contains(&format!(" · {session}")), "{text}");
     assert!(text.contains("profile fast · "), "{text}");
-    assert!(text.contains("resume   zygo claude --profile fast -- --resume=12345678-1234-1234-1234-123456789abc"), "{text}");
+    assert!(text.contains("resume   zygo claude --profile fast --transport local-only -- --resume=12345678-1234-1234-1234-123456789abc"), "{text}");
     assert!(!text.contains("usage"), "{text}");
     assert!(!text.contains("0 requests"), "{text}");
 }

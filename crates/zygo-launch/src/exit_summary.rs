@@ -123,12 +123,20 @@ pub(crate) fn shell_word(s: &OsStr) -> String {
 pub struct ResumeInput<'a> {
     pub profile: Option<&'a str>,
     pub server: Option<&'a str>,
+    pub transport: Option<zygo_core::Transport>,
+    pub output_style: Option<&'a str>,
+    pub work_size: Option<&'a str>,
+    pub role_effort: &'a BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<WindowArg>,
     pub statusline_program: Option<&'a str>,
     pub learn_capture: Option<bool>,
     pub yolo: bool,
     pub config_dir: Option<&'a Path>,
     pub name: Option<&'a str>,
+    /// `--worktree`: the name of the checkout that the launch used; empty when it was asked for and no checkout was selected.
+    pub worktree: Option<&'a str>,
+    /// `--tmux` is `Some(true)`, `--no-tmux` is `Some(false)`.
+    pub tmux: Option<bool>,
     pub orig_args: &'a [String],
     pub cwd: &'a Path,
 }
@@ -161,6 +169,22 @@ pub fn build_resume_command(agent: Agent, agent_session: &str, input: &ResumeInp
         parts.push("--server".to_string());
         parts.push(word(s));
     }
+    if let Some(t) = input.transport {
+        parts.push("--transport".to_string());
+        parts.push(t.to_string());
+    }
+    if let Some(s) = input.output_style {
+        parts.push("--output-style".to_string());
+        parts.push(word(s));
+    }
+    if let Some(s) = input.work_size {
+        parts.push("--work-size".to_string());
+        parts.push(word(s));
+    }
+    for (role, effort) in input.role_effort {
+        parts.push("--role-effort".to_string());
+        parts.push(word(&format!("{role}={effort}")));
+    }
     match input.compact {
         Some(WindowArg::Tokens(n)) => {
             parts.push("--compact".to_string());
@@ -192,6 +216,15 @@ pub fn build_resume_command(agent: Agent, agent_session: &str, input: &ResumeInp
     if let Some(name) = input.name {
         parts.push("--name".to_string());
         parts.push(word(name));
+    }
+    if let Some(w) = input.worktree {
+        parts.push("--worktree".to_string());
+        if !w.is_empty() {
+            parts.push(word(w));
+        }
+    }
+    if let Some(t) = input.tmux {
+        parts.push(if t { "--tmux" } else { "--no-tmux" }.to_string());
     }
 
     let kept = zygo_workspace::args::filter_from(agent, input.orig_args, input.cwd).kept;
@@ -540,12 +573,18 @@ mod tests {
         let bare = ResumeInput {
             profile: None,
             server: None,
+            transport: None,
+            output_style: None,
+            work_size: None,
+            role_effort: &BTreeMap::new(),
             compact: None,
             statusline_program: None,
             learn_capture: None,
             yolo: false,
             config_dir: None,
             name: None,
+            worktree: None,
+            tmux: None,
             orig_args: &[],
             cwd: Path::new("/tmp"),
         };
@@ -561,15 +600,22 @@ mod tests {
             "-c".into(),
             "fix the bug".into(),
         ];
+        let role_effort = BTreeMap::from([("main".into(), zygo_core::RoleEffort::High), ("code".into(), zygo_core::RoleEffort::Low)]);
         let full = ResumeInput {
             profile: Some("fast"),
             server: Some("https://s.invalid"),
+            transport: Some(zygo_core::Transport::Proxy),
+            output_style: Some("none"),
+            work_size: Some("mk:sizing:points"),
+            role_effort: &role_effort,
             compact: Some(WindowArg::Tokens(600_000)),
             statusline_program: Some("hub"),
             learn_capture: Some(false),
             yolo: true,
             config_dir: Some(Path::new("/tmp/my acct")),
             name: Some("dev"),
+            worktree: Some("fix-1"),
+            tmux: Some(true),
             orig_args: &orig,
             cwd: Path::new("/tmp"),
         };
@@ -577,29 +623,42 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(
                 cmd,
-                "zygo claude --profile fast --server https://s.invalid --compact 600000 --statusline-program hub --learn-capture off --yolo --config-dir '/tmp/my acct' --name dev -- --resume=new-id --model opus"
+                "zygo claude --profile fast --server https://s.invalid --transport proxy --output-style none --work-size mk:sizing:points --role-effort code=low --role-effort main=high --compact 600000 --statusline-program hub --learn-capture off --yolo --config-dir '/tmp/my acct' --name dev --worktree fix-1 --tmux -- --resume=new-id --model opus"
             );
+        }
+        // A generated name is a name like any other; a request that selected no checkout stays a bare flag.
+        for (worktree, row) in
+            [("brave-maya", "zygo claude --worktree brave-maya -- --resume=abc-123"), ("", "zygo claude --worktree -- --resume=abc-123")]
+        {
+            assert_eq!(build_resume_command(claude(), "abc-123", &ResumeInput { worktree: Some(worktree), ..bare }), row);
         }
     }
 
     #[test]
     fn build_resume_command_opencode_places_session_and_strips_old_flags() {
         let orig = vec!["-s".into(), "old_s".into(), "--model".into(), "gpt-5".into()];
+        let role_effort = BTreeMap::from([("main".into(), zygo_core::RoleEffort::High)]);
         let input = ResumeInput {
             profile: Some("fast"),
-            server: None,
+            server: Some("https://s.invalid"),
+            transport: Some(zygo_core::Transport::LocalOnly),
+            output_style: Some("none"),
+            work_size: Some("none"),
+            role_effort: &role_effort,
             compact: Some(WindowArg::Off),
             statusline_program: None,
             learn_capture: Some(true),
             yolo: false,
             config_dir: None,
-            name: None,
+            name: Some("dev"),
+            worktree: Some("fix-1"),
+            tmux: Some(false),
             orig_args: &orig,
             cwd: Path::new("/tmp"),
         };
         assert_eq!(
             build_resume_command(opencode(), "ses_1", &input),
-            "zygo opencode --profile fast --compact off --learn-capture on -- --session=ses_1 --model gpt-5"
+            "zygo opencode --profile fast --server https://s.invalid --transport local-only --output-style none --work-size none --role-effort main=high --compact off --learn-capture on --name dev --worktree fix-1 --no-tmux -- --session=ses_1 --model gpt-5"
         );
     }
 
@@ -878,12 +937,18 @@ mod tests {
         let resume = ResumeInput {
             profile: None,
             server: None,
+            transport: None,
+            output_style: None,
+            work_size: None,
+            role_effort: &BTreeMap::new(),
             compact: None,
             statusline_program: None,
             learn_capture: None,
             yolo: false,
             config_dir: None,
             name: None,
+            worktree: None,
+            tmux: None,
             orig_args: &[],
             cwd: dir.path(),
         };
@@ -943,12 +1008,18 @@ mod tests {
         let resume = ResumeInput {
             profile: None,
             server: None,
+            transport: None,
+            output_style: None,
+            work_size: None,
+            role_effort: &BTreeMap::new(),
             compact: None,
             statusline_program: None,
             learn_capture: None,
             yolo: false,
             config_dir: None,
             name: None,
+            worktree: None,
+            tmux: None,
             orig_args: &[],
             cwd: dir.path(),
         };

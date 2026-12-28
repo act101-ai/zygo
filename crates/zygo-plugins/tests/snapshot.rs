@@ -197,7 +197,8 @@ fn builtin_style_pre_approval_delivers_only_on_an_exact_triple() {
     let d = digest(&paths, "zygo", "act-lite");
     let pre = |m: &str, p: &str, d: &str| PreApproval { marketplace: m.into(), plugin: p.into(), digest: d.into() };
     let line = "plugin zygo:act-lite: code needs approval; run zygo plugins approve zygo:act-lite".to_string();
-    let base = selection(&cfg, None);
+    // The triple alone: without the built-in marketplace mark, the plugin is not intrinsic (PS§6.11, note 2026-12-27).
+    let base = zygo_plugins::select::Selection { builtin_source: None, ..selection(&cfg, None) };
     let mut n = 0;
     for (item, delivered) in [
         (pre("zygo", "act-lite", &d), true),

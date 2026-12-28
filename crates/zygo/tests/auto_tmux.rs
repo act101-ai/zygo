@@ -434,6 +434,20 @@ fn a_repository_launch_is_a_window_of_the_workspace_and_survives_a_detach() {
     assert!(until(|| state(&rig, &id).unwrap().phase == Phase::Down));
 }
 
+#[test] // the launcher outlives the hangup of its terminal, so that it can end the view
+fn a_hangup_ends_the_view_and_the_agent_runs_on() {
+    let Some(rig) = Rig::new() else { return };
+    let (dir, _) = repo(&rig);
+    let (mut t, a) = rig.launch(&dir, "a", &["claude"], &[]);
+    assert!(a.started(), "{}", t.screen());
+    assert!(until(|| rig.views() == 1));
+    // SAFETY: the child leads its own group, which holds the tmux client too, as a hangup of the terminal reaches both.
+    unsafe { libc::killpg(t.child.id() as i32, libc::SIGHUP) };
+    assert_eq!(t.code(), Some(128 + libc::SIGHUP), "{}", t.screen());
+    assert!(until(|| rig.views() == 0));
+    assert!(a.alive());
+}
+
 #[test]
 fn a_clean_exit_returns_the_terminal_with_code_0() {
     let Some(rig) = Rig::new() else { return };

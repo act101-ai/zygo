@@ -72,7 +72,9 @@ fn a_team_approval_row_for_the_external_structured_dialog_gives_needed() {
     let (p, _, src) = builtin_world(&fx, &["structured-dialog"], "");
     let d = digest(&p, "zygo", "structured-dialog");
     let team = format!("[[marketplace]]\nname = \"zygo\"\nsource = \"{src}\"\nref = \"v1.0.0\"\n{}", approvals("structured-dialog", &d));
-    let sel = selection(&builtin_cfg(&p, &src, &["structured-dialog"], &team), None);
+    let mut sel = selection(&builtin_cfg(&p, &src, &["structured-dialog"], &team), None);
+    // The fixture keeps it in the tree; the real one is external. Without this mark it is not intrinsic.
+    sel.builtin_source = None;
     assert!(!sel.pre_approved.iter().any(|a| a.digest == d), "{:?}", sel.pre_approved);
     assert_eq!(approval_of(&p, &sel, &entry_of(&p, "zygo", "structured-dialog")), Approval::Needed);
     let dl = delivered_in(&p, &sel, None, far()).unwrap();
@@ -114,7 +116,7 @@ fn a_team_entry_zygo_with_another_source_leaves_the_built_in_source_and_delivers
 }
 
 #[test]
-fn a_team_entry_zygo_may_move_the_ref_and_not_below_the_pin() {
+fn a_team_entry_zygo_cannot_move_the_ref() {
     let fx = Fx::new();
     let p = empty_config(&fx);
     let get = |team: &str| {
@@ -124,12 +126,12 @@ fn a_team_entry_zygo_may_move_the_ref_and_not_below_the_pin() {
     };
     let builtin_ref = get("").1;
     let up = format!("v{}.0.0", 99);
-    let (s, r, w) = get(&mp("zygo", "/b", &up, None, &[]));
-    assert_eq!((s.as_str(), r.as_str()), ("/b", up.as_str()));
-    assert!(w.is_empty(), "{w:?}");
-    let (_, r, w) = get(&mp("zygo", "/b", "v0.0.1", None, &[]));
-    assert_eq!(r, builtin_ref);
-    assert!(w.iter().any(|l| l.contains("team marketplace[0]") && l.contains("below the built-in pin")), "{w:?}");
+    // The rule of 2026-12-27: above the pin and below it, the built-in pin applies.
+    for (set, what) in [(up.as_str(), "is not the built-in pin"), ("v0.0.1", "is below the built-in pin")] {
+        let (s, r, w) = get(&mp("zygo", "/b", set, None, &[]));
+        assert_eq!((s.as_str(), r.as_str()), ("/b", builtin_ref.as_str()), "{set}");
+        assert!(w.iter().any(|l| l.contains("team marketplace[0]") && l.contains(what)), "{w:?}");
+    }
 }
 
 // ---- migrate: the team layer and the 0.6.6 installer pair ----

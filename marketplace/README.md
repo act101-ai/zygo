@@ -27,15 +27,16 @@ Each zygo plugin holds `.claude-plugin/plugin.json`, `zygo/plugin.toml` and `zyg
 
 ## How zygo uses it
 
-zygo treats its shipped semantic-version tag (`v<version>`) as an inclusive minimum within the same major version
-(including major zero: `0.x` stays below `1.0.0`) and syncs the highest eligible compatible release for skills,
-commands, output styles, MCP servers, work-size definitions, client packages, external plugins, and ordinary
-WebAssembly plugins (subject to existing code approval and integrity verification).
+Each zygo release uses the zygo plugins of this repository at exactly one commit, the commit that the binary pins.
+It does not take a later tag, and these plugins need no approval.
+
+The external entries (`act-lite`, `act101-skills`, `structured-dialog`) come from their own repositories. A version
+`ref` in such an entry is a semantic version range: it is the minimum, and zygo takes the highest release of the same
+major version (including major zero: `0.x` stays below `1.0.0`). An entry with no `ref` stays at the commit that zygo
+recorded, until `zygo marketplace update` or a new zygo release. Their approval rules apply.
 
 Privileged first-party host rights (`SESSION_FILES`, `WORK_UNITS`, `IDLE`, `hook_owner`) remain bound to the
-compiled-in digests from the zygo release pin (`marketplace-pin.toml`, D40): a compatible version of
-`zygo-workspace`, `zygo-work`, or `zygo-mail` with a changed digest does not acquire those privileged rights
-without a zygo release.
+compiled-in digests from the zygo release pin (`marketplace-pin.toml`).
 
 Claude Code can read this repository as a marketplace too:
 

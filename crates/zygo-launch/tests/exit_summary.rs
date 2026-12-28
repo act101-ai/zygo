@@ -98,6 +98,41 @@ fn tty_launch_prints_usage_summary_and_full_resume_command() {
 }
 
 #[test]
+fn the_resume_command_repeats_each_launch_flag_and_names_the_generated_worktree() {
+    let rig = rig();
+    for args in [&["init", "-q"][..], &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "i", "--allow-empty"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&rig.cwd).status().unwrap().success());
+    }
+    let main = rig.cwd.canonicalize().unwrap();
+
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        o.top = Some(None);
+        o.stderr_tty = Some(true);
+        o.env.0.push(("NO_COLOR".into(), "1".into()));
+        o.agent_session = Some(AgentSession::Preassign("wt-1".into()));
+        o.enlist_name = Some("maya".into());
+        o.enlist_at =
+            Some(zygo_workspace::enlist::Found { top: main.clone(), common_dir: main.join(".git"), main_root: main.clone(), state_seen: false });
+        o.worktree = Some(String::new());
+        o.transport = Some(zygo_core::Transport::Proxy);
+        o.output_style = Some("none".into());
+        o.work_size = Some("none".into());
+        o.role_effort = [("main".into(), zygo_core::RoleEffort::Low)].into();
+        o.statusline_program = Some("hub".into());
+        o.learn_capture = Some(false);
+        o.tmux = Some(false);
+    });
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let name = r.stderr.lines().find_map(|l| l.strip_prefix("zygo: preparing worktree ")).expect("generated name");
+    assert!(name.ends_with("-maya"), "{}", r.stderr);
+    let row = format!(
+        "  resume   zygo claude --transport proxy --output-style none --work-size none --role-effort main=low --statusline-program hub \
+         --learn-capture off --name maya --worktree {name} --no-tmux -- --resume=wt-1"
+    );
+    assert!(r.stderr.lines().any(|l| l == row), "{}", r.stderr);
+}
+
+#[test]
 fn closed_gate_suppresses_summary_on_non_tty_print_mode_and_no_spawn() {
     let rig = rig();
 

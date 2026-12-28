@@ -531,7 +531,14 @@ fn output_style_login_mode_writes_the_key() {
 // The default fixture without git: the built-in `zygo` with the stored `structured-dialog`.
 
 fn sd_plugin(fx: &Fx, styles: &[(&str, &str)]) -> StoredEntry {
-    add(fx, "zygo", "structured-dialog", styles)
+    let mut e = add(fx, "zygo", "structured-dialog", styles);
+    // It is external, as the real one is: a plugin in the marketplace tree needs no approval (PS§6.11, note 2026-12-27).
+    let repo = "act101-ai/structured-dialog".into();
+    e.origin = Some(store::Origin { repo, path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
+    let mut m = store::read_manifest(&fx.paths.plugin_store).unwrap().unwrap();
+    m.plugins.iter_mut().filter(|x| x.plugin == e.plugin).for_each(|x| *x = e.clone());
+    store::write_manifest(&fx.paths.plugin_store, &m).unwrap();
+    e
 }
 
 const SD_STYLE: (&str, &str) = ("output-styles/structured-dialog.md", "Be structured.\n");

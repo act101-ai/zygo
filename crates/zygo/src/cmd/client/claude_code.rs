@@ -178,6 +178,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = l.rest.clone();
     o.worktree = l.worktree.clone();
+    o.tmux = (l.tmux || l.no_tmux).then_some(l.tmux);
     o.profile = l.profile.clone();
     o.pool_member = l.pool_member;
     o.server = l.server.clone();
@@ -351,6 +352,13 @@ mod tests {
         rec.launch.work_size = None;
         assert!(!resume_flags(&rec).0.iter().any(|(k, _)| *k == "work-size"));
         assert!(opts(&Launch { work_size: Some("bad".into()), ..args(None) }).is_err());
+    }
+
+    #[test]
+    fn launch_opts_keeps_the_tmux_flag_for_the_resume_command() {
+        assert_eq!(opts(&args(None)).unwrap().tmux, None);
+        assert_eq!(opts(&Launch { tmux: true, ..args(None) }).unwrap().tmux, Some(true));
+        assert_eq!(opts(&Launch { no_tmux: true, ..args(None) }).unwrap().tmux, Some(false));
     }
 
     fn args(compact: Option<&str>) -> Launch {

@@ -209,8 +209,12 @@ pub struct LaunchOpts {
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
-    /// Requested linked checkout; an empty name requests a generated name.
+    /// Requested linked checkout; an empty name requests a generated name. After the checkout selection it holds the name of
+    /// the checkout that the launch uses, for the resume command.
     pub worktree: Option<String>,
+    /// `--tmux` is `Some(true)`, `--no-tmux` is `Some(false)`; the resume command repeats it. A launch that zygo wrapped
+    /// in tmux does not get its `--tmux` (`auto_tmux::forwarded`).
+    pub tmux: Option<bool>,
     pub paths: Paths,
     /// `Some`: this launch is a workspace member (workspaces design AU58, AU102).
     pub member: Option<Member>,
@@ -306,6 +310,7 @@ impl LaunchOpts {
             env,
             cwd,
             worktree: None,
+            tmux: None,
             paths,
             member: None,
             enlist: false,
@@ -1348,12 +1353,18 @@ impl Launcher {
             let resume_input = crate::exit_summary::ResumeInput {
                 profile: applied_profile.as_deref(),
                 server: opts.server.as_deref(),
+                transport: opts.transport,
+                output_style: opts.output_style.as_deref(),
+                work_size: opts.work_size.as_deref(),
+                role_effort: &opts.role_effort,
                 compact: opts.compact,
                 statusline_program: opts.statusline_program.as_deref(),
                 learn_capture: opts.learn_capture,
                 yolo: opts.yolo,
                 config_dir: resume_config_dir.as_deref(),
                 name: opts.enlist_name.as_deref(),
+                worktree: opts.worktree.as_deref(),
+                tmux: opts.tmux,
                 orig_args: &orig_args,
                 cwd: &opts.cwd,
             };
@@ -1441,10 +1452,14 @@ fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Re
         {
             opts.cwd = zygo_workspace::checkout::verify(main, &path)
                 .map_err(|e| anyhow::anyhow!("saved checkout {} is unavailable: {e}", path.display()))?;
+            // A resume takes the saved checkout, not the `--worktree` name: the resume command names the one in use.
+            if opts.worktree.is_some() {
+                opts.worktree = opts.cwd.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+            }
         }
         return Ok(None);
     }
-    let Some(request) = opts.worktree.take() else { return Ok(None) };
+    let Some(request) = opts.worktree.clone() else { return Ok(None) };
     let main = main.ok_or_else(|| anyhow::anyhow!("--worktree requires a Git workspace"))?;
     let name = if request.is_empty() {
         let agent_name = opts
@@ -1457,6 +1472,7 @@ fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Re
     } else {
         request
     };
+    opts.worktree = Some(name.clone());
     let native = (agent == Agent::DEFAULT && !agent.spec().is_print(&opts.args))
         || (agent.spec().session_id_flags == ["--session"] && opts.args.first().is_some_and(|arg| arg == "run"));
     out.line(&format!("zygo: preparing worktree {name}"));

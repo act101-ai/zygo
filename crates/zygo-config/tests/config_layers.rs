@@ -402,49 +402,62 @@ fn builtin_marketplace_source_fixed() {
     let a = &m.config.marketplaces[0];
     assert_eq!((a.source.as_str(), a.git_ref.as_str()), ("github:act101-ai/zygo-marketplace", "v1"));
     assert_eq!(m.warnings, ["config: user marketplace[0]: a user entry cannot change the built-in source; ignored"]);
-    let user = "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v2\"\ncommit = \"c\"\n";
+    let user = "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v1\"\n";
     let m = load_with_builtin(&ctx(Some(user), None, None), b).unwrap();
     let a = &m.config.marketplaces[0];
-    assert_eq!(a.git_ref, "v2");
-    assert_eq!(a.commit.as_deref(), Some("c"));
+    assert_eq!(a.git_ref, "v1");
     assert_eq!(a.default_on, ["act-lite"]);
-    assert!(m.warnings.is_empty());
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
 }
 
 #[test]
-fn user_ref_without_commit_clears_the_builtin_commit() {
+fn builtin_marketplace_pin_is_fixed() {
+    let (a40, b40) = ("a".repeat(40), "b".repeat(40));
     let b: toml::Table = toml::from_str(&format!(
-        "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v2.9.2\"\ncommit = \"{}\"\ndefault_on = [\"act-lite\"]\n",
-        "a".repeat(40)
+        "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v2.9.2\"\ncommit = \"{a40}\"\ndefault_on = [\"act-lite\"]\n"
     ))
     .unwrap();
-    // (a) a user ref alone: the built-in commit does not stay.
-    let user = "[[marketplace]]\nname = \"zygo\"\nref = \"v3.0.0\"\n";
-    let m = load_with_builtin(&ctx(Some(user), None, None), b.clone()).unwrap();
-    let a = &m.config.marketplaces[0];
-    assert_eq!(a.git_ref, "v3.0.0");
-    assert_eq!(a.commit, None);
-    assert_eq!(a.source, "github:act101-ai/zygo-marketplace");
-    assert_eq!(a.default_on, ["act-lite"]);
-    assert_eq!(m.source_of("marketplace.zygo"), Layer::Builtin);
-    assert!(m.warnings.is_empty());
-    // (b) a user ref and commit: both kept.
-    let user = format!("[[marketplace]]\nname = \"zygo\"\nref = \"v3.0.0\"\ncommit = \"{}\"\n", "b".repeat(40));
-    let m = load_with_builtin(&ctx(Some(&user), None, None), b.clone()).unwrap();
-    let a = &m.config.marketplaces[0];
-    assert_eq!(a.git_ref, "v3.0.0");
-    assert_eq!(a.commit.as_deref(), Some(&*"b".repeat(40)));
-    // (c) a user commit alone keeps the built-in ref.
-    let user = format!("[[marketplace]]\nname = \"zygo\"\ncommit = \"{}\"\n", "c".repeat(40));
-    let m = load_with_builtin(&ctx(Some(&user), None, None), b.clone()).unwrap();
-    let a = &m.config.marketplaces[0];
-    assert_eq!(a.git_ref, "v2.9.2");
-    assert_eq!(a.commit.as_deref(), Some(&*"c".repeat(40)));
-    // (d) no user file.
-    let m = load_with_builtin(&ctx(None, None, None), b).unwrap();
-    let a = &m.config.marketplaces[0];
-    assert_eq!(a.git_ref, "v2.9.2");
-    assert_eq!(a.commit.as_deref(), Some(&*"a".repeat(40)));
+    // The rule of 2026-12-27: a ref or a commit that is not the pin is ignored, above the pin and below it.
+    for (set, what) in [
+        ("ref = \"v3.0.0\"".to_string(), "ref v3.0.0 is not".to_string()),
+        ("ref = \"v2.9.3\"".to_string(), "ref v2.9.3 is not".to_string()),
+        ("ref = \"v2.9.1\"".to_string(), "ref v2.9.1 is below".to_string()),
+        ("ref = \"main\"".to_string(), "ref main is not".to_string()),
+        (format!("ref = \"v3.0.0\"\ncommit = \"{b40}\""), "ref v3.0.0 is not".to_string()),
+        (format!("ref = \"v2.9.2\"\ncommit = \"{b40}\""), format!("commit {b40} is not")),
+        (format!("commit = \"{b40}\""), format!("commit {b40} is not")),
+    ] {
+        let user = format!("[[marketplace]]\nname = \"zygo\"\n{set}\n");
+        for c in [ctx(Some(&user), None, None), team_ctx(&user, "")] {
+            let who = if c.team.is_some() { "team" } else { "user" };
+            let m = load_with_builtin(&c, b.clone()).unwrap();
+            let z = &m.config.marketplaces[0];
+            assert_eq!((z.git_ref.as_str(), z.commit.as_deref()), ("v2.9.2", Some(a40.as_str())), "{set}");
+            let want = format!("config: {who} marketplace[0]: zygo {what} the built-in pin v2.9.2; the built-in pin applies; delete this entry");
+            assert_eq!(m.warnings, [want], "{set}");
+        }
+    }
+    // The pin itself changes nothing; an empty ref turns the marketplace off and drops the commit.
+    for (set, git_ref, commit) in [
+        ("ref = \"v2.9.2\"".to_string(), "v2.9.2", Some(a40.as_str())),
+        (format!("ref = \"v2.9.2\"\ncommit = \"{a40}\""), "v2.9.2", Some(a40.as_str())),
+        ("ref = \"\"".to_string(), "", None),
+    ] {
+        let user = format!("[[marketplace]]\nname = \"zygo\"\n{set}\n");
+        let m = load_with_builtin(&ctx(Some(&user), None, None), b.clone()).unwrap();
+        let z = &m.config.marketplaces[0];
+        assert_eq!((z.git_ref.as_str(), z.commit.as_deref()), (git_ref, commit), "{set}");
+        assert_eq!(z.default_on, ["act-lite"]);
+        assert_eq!(m.source_of("marketplace.zygo"), Layer::Builtin);
+        assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    }
+    // A build with no pin file has no built-in commit: a user commit is not the pin.
+    let mut none = b;
+    none["marketplace"][0].as_table_mut().unwrap().remove("commit");
+    let user = format!("[[marketplace]]\nname = \"zygo\"\ncommit = \"{b40}\"\n");
+    let m = load_with_builtin(&ctx(Some(&user), None, None), none).unwrap();
+    assert_eq!(m.config.marketplaces[0].commit, None);
+    assert_eq!(m.warnings.len(), 1, "{:?}", m.warnings);
 }
 
 #[test]
@@ -1239,12 +1252,22 @@ fn d67_old_user_ref_for_builtin_marketplace_is_ignored() {
     let a = &m.config.marketplaces[0];
     assert_eq!((a.git_ref.as_str(), a.commit.as_deref()), ("v2.9.11", Some("new")));
     assert_eq!(m.warnings, [below_pin("v2.9.7", "v2.9.11")]);
-    // Equal, newer or not semver: the user entry applies as before, no warning.
-    for r in ["v2.9.11", "v2.9.12", "v3.0.0", "main", "53b7afb"] {
+    // The rule of 2026-12-27: newer, not semver, or the pin ref with another commit: the built-in pin applies too.
+    for (r, what) in [
+        ("v2.9.11", "commit old is not"),
+        ("v2.9.12", "ref v2.9.12 is not"),
+        ("v3.0.0", "ref v3.0.0 is not"),
+        ("main", "ref main is not"),
+        ("53b7afb", "ref 53b7afb is not"),
+    ] {
         let m = load_with_builtin(&ctx(Some(&entry(r)), None, None), b.clone()).unwrap();
         let a = &m.config.marketplaces[0];
-        assert_eq!((a.git_ref.as_str(), a.commit.as_deref()), (r, Some("old")), "{r}");
-        assert!(m.warnings.is_empty(), "{r}: {:?}", m.warnings);
+        assert_eq!((a.git_ref.as_str(), a.commit.as_deref()), ("v2.9.11", Some("new")), "{r}");
+        assert_eq!(
+            m.warnings,
+            [format!("config: user marketplace[0]: zygo {what} the built-in pin v2.9.11; the built-in pin applies; delete this entry")],
+            "{r}"
+        );
     }
 }
 

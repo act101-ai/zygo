@@ -150,6 +150,7 @@ pub(crate) fn launch_opts(a: &LaunchAgy, env: Env, cwd: PathBuf, paths: Paths) -
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = a.rest.clone();
     o.worktree = a.worktree.clone();
+    o.tmux = (a.tmux || a.no_tmux).then_some(a.tmux);
     o.profile = a.profile.clone();
     o.server = a.server.clone();
     o.transport = a.transport;

@@ -102,7 +102,7 @@ pub(crate) fn code_approved(paths: &Paths, sel: &Selection, id: &PluginId, diges
 pub enum Approval {
     /// The plugin has no code.
     None,
-    /// Its digest is in the approvals file or pre-approved.
+    /// Its digest is in the approvals file or pre-approved, or the plugin is intrinsic (each digest).
     Version,
     /// A source approval row with this source URL covers it.
     Source(String),
@@ -133,8 +133,21 @@ fn builtin_source_url(sel: &Selection, entry: &StoredEntry) -> Option<String> {
     source_url(repo)
 }
 
+/// PS§6.11 (note 2026-12-27): an intrinsic plugin of zygo: it is in the tree of the built-in marketplace `zygo` itself (no `origin`), and `sel` holds that
+/// marketplace from the built-in layer (the entry that gets the pin pre-approvals; `Selection.builtin_source` names it). A user or team entry of that name
+/// is not that layer.
+fn intrinsic(sel: &Selection, entry: &StoredEntry) -> bool {
+    entry.origin.is_none() && sel.builtin_source.as_ref().is_some_and(|b| b.marketplace == entry.marketplace)
+}
+
+/// The rule of 2026-12-27: an intrinsic plugin that is not from the commit that the pin of the build holds (a sync that
+/// failed, or another zygo release wrote the shared store). It is not delivered, with code or without.
+pub(crate) fn other_release(sel: &Selection, entry: &StoredEntry) -> bool {
+    intrinsic(sel, entry) && sel.builtin_commit.as_ref().is_some_and(|c| *c != entry.commit)
+}
+
 /// PS§6.11: the approval state of `entry`. No digest → `None`; the built-in source approval or a source approval row for its source URL (rule (c)) →
-/// `Source`; the digest approved or pre-approved → `Version`; else `Needed`.
+/// `Source`; an intrinsic plugin, at each digest, or the digest approved or pre-approved → `Version`; else `Needed`.
 pub fn approval_of(paths: &Paths, sel: &Selection, entry: &StoredEntry) -> Approval {
     let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
     let Some(digest) = entry.digest.as_deref() else { return Approval::None };
@@ -146,7 +159,7 @@ pub fn approval_of(paths: &Paths, sel: &Selection, entry: &StoredEntry) -> Appro
     {
         return Approval::Source(url);
     }
-    if code_approved(paths, sel, &id, Some(digest)) {
+    if intrinsic(sel, entry) || code_approved(paths, sel, &id, Some(digest)) {
         Approval::Version
     } else {
         Approval::Needed
@@ -174,6 +187,7 @@ enum Verdict {
     Deliver(DeliveredPlugin),
     Detail(String),
     NeedsApproval(PluginId),
+    OtherRelease(PluginId),
 }
 
 /// D1 over `state`, in `sel.selected` order (id order).
@@ -187,6 +201,10 @@ fn verdicts(paths: &Paths, sel: &Selection, state: &StoreState) -> Vec<Verdict> 
         }
         if !p.intact {
             out.push(Verdict::Detail(format!("plugin {id}: store copy differs from its manifest; run zygo plugins sync")));
+            continue;
+        }
+        if other_release(sel, &p.entry) {
+            out.push(Verdict::OtherRelease(id.clone()));
             continue;
         }
         if embedded::is_reserved(&id.marketplace, &id.plugin) {
@@ -239,6 +257,9 @@ pub fn deliver_set(paths: &Paths, sel: &Selection, state: &StoreState, search_pa
             Verdict::Deliver(p) => d.plugins.push(p),
             Verdict::Detail(t) => d.details.push(t),
             Verdict::NeedsApproval(id) => d.lines.push(format!("plugin {id}: code needs approval; run zygo plugins approve {id}")),
+            Verdict::OtherRelease(id) => d.lines.push(format!(
+                "plugin {id}: not delivered; the stored copy is from another zygo release; the next launch with network access restores it"
+            )),
         }
     }
     choose_navigation(paths, &mut d, sel, search_path);

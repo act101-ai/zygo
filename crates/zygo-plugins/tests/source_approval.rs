@@ -237,7 +237,9 @@ fn source_approval_other_plugins_get_a_version_approval_only() {
         assert_eq!(approval_of(&p, &sel, &entry(&p, mk, name)), Approval::Version, "{case}");
         stage(&p, mk, name, "B.\n", repo);
         assert_eq!(source_approvable(&sel, &entry(&p, mk, name)), None, "{case}");
-        assert_eq!(approval_of(&p, &sel, &entry(&p, mk, name)), Approval::Needed, "{case}");
+        // Case iv is intrinsic: each digest is approved (PS§6.11, note 2026-12-27).
+        let later = if builtin_mk == ACT && repo.is_none() { Approval::Version } else { Approval::Needed };
+        assert_eq!(approval_of(&p, &sel, &entry(&p, mk, name)), later, "{case}");
     }
 }
 

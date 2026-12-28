@@ -62,7 +62,7 @@ fn grouped_session_operations_are_in_both_workspace_crates() {
             ("mux/mod.rs", "fn attach_grouped"),
             ("mux/mod.rs", "pub fn grouped_view_name"),
             ("mux/tmux.rs", "fn group_of"),
-            ("mux/tmux.rs", r#""destroy-unattached", "on""#),
+            ("mux/tmux.rs", r#"&exact_view, "--", "destroy-unattached", "off""#),
             ("down.rs", r##""#{session_name}|#{session_group}""##),
             ("repair.rs", "fn owned_views"),
             ("up.rs", "kill_owned_views(&mux6, &session, &id)"),

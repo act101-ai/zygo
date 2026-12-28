@@ -378,7 +378,7 @@ impl Callback {
         // W-C9 (FIX-32 B3): the line of a live launcher on the key, when the locked write below found one.
         let mut refused: Option<String> = None;
         let written = match &self.hand {
-            None => mail::with_exclusive(&self.store, enlist::WAIT, |mail_held| {
+            None => enlist::start_write(&self.store, enlist::WAIT, |mail_held, changed| {
                 if !mail_held {
                     return Err(StateError::Busy);
                 }
@@ -392,6 +392,7 @@ impl Callback {
                 }
                 self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
                     if before.as_ref().is_some_and(|old| !enlist::same_owners(old, ws)) {
+                        *changed = true;
                         anyhow::bail!("workspace members changed during mail retirement");
                     }
                     let Some(rec) = ws.members.get_mut(&pane) else { anyhow::bail!("no member record for pane {pane}") };
@@ -511,7 +512,7 @@ impl Callback {
         let mut refused: Option<HandErr> = None;
         let mut previous: Option<MemberRecord> = None;
         let kind = self.launch.kind;
-        let written = mail::with_exclusive(&self.store, enlist::WAIT, |mail_held| {
+        let written = enlist::start_write(&self.store, enlist::WAIT, |mail_held, changed| {
             if !mail_held {
                 return Err(StateError::Busy);
             }
@@ -549,6 +550,7 @@ impl Callback {
                 .unwrap_or_default();
             let written = self.store.update_existing(WRAPPER_WAIT, &mut |ws| {
                 if before.as_ref().is_some_and(|old| !enlist::same_owners(old, ws)) {
+                    *changed = true;
                     anyhow::bail!("workspace members changed during mail retirement");
                 }
                 previous = ws.members.get(&self.pane).cloned();
