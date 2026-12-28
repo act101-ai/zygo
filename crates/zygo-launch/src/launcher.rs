@@ -1178,7 +1178,7 @@ impl Launcher {
             }
         }
         let restore_args = args_without(&opts.args, preassigned.as_ref());
-        if let Err(e) = select_checkout(adapter.agent(), &mut opts) {
+        if let Err(e) = select_checkout(adapter.agent(), &mut opts, &out) {
             out.line(&format!("zygo: {e}"));
             if let Some(e) = &enlisted {
                 let _ = zygo_workspace::enlist::undo(&opts.paths, e);
@@ -1388,7 +1388,7 @@ impl Launcher {
 }
 
 /// Resolve a saved checkout or prepare a new one after the member name is known.
-fn select_checkout(agent: Agent, opts: &mut LaunchOpts) -> anyhow::Result<()> {
+fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Result<()> {
     opts.env.0.retain(|(key, _)| key != "ZYGO_CHECKOUT_REQUESTED");
     let workspace = opts.member.as_ref().and_then(|member| zygo_workspace::state::Store::open(&opts.paths, &member.ws_id).read().ok().flatten());
     let main = workspace.as_ref().map(|ws| ws.main_root.clone()).or_else(|| opts.enlist_at.as_ref().map(|found| found.main_root.clone()));
@@ -1415,12 +1415,13 @@ fn select_checkout(agent: Agent, opts: &mut LaunchOpts) -> anyhow::Result<()> {
             .and_then(|member| member.name.as_deref())
             .or(opts.enlist_name.as_deref())
             .ok_or_else(|| anyhow::anyhow!("cannot generate a checkout name without an agent name"))?;
-        zygo_workspace::checkout::generated(agent_name)
+        zygo_workspace::checkout::generated(workspace.as_ref().map_or("", |ws| ws.name.as_str()), agent_name)
     } else {
         request
     };
     let native = (agent == Agent::DEFAULT && !agent.spec().is_print(&opts.args))
         || (agent.spec().session_id_flags == ["--session"] && opts.args.first().is_some_and(|arg| arg == "run"));
+    out.line(&format!("zygo: preparing worktree {name}"));
     match zygo_workspace::checkout::prepare(&main, &name, native)? {
         Some(path) => opts.cwd = path,
         None if agent == Agent::DEFAULT => {

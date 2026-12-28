@@ -1430,6 +1430,7 @@ fn worktree_create_reuse_resume() {
     std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
     let result = h.zygo(&["claude", "--no-tmux", "--worktree", "named-checkout"], &[]).current_dir(&repo).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("zygo: preparing worktree named-checkout"));
     let args = std::fs::read_to_string(h.root().join("client-args")).unwrap();
     assert!(args.contains("--worktree\nnamed-checkout\n"), "{args}");
     assert_eq!(std::fs::read_to_string(h.root().join("client-cwd")).unwrap().trim(), repo.to_str().unwrap());
@@ -1513,9 +1514,9 @@ fn worktree_create_reuse_resume() {
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let launch = if client == "opencode" {
-            vec![client, "--no-tmux", "--name", "zygo-cobra", "--worktree", "--", "run"]
+            vec![client, "--no-tmux", "--name", "repo-cobra", "--worktree", "--", "run"]
         } else {
-            vec![client, "--no-tmux", "--name", "zygo-cobra", "--worktree"]
+            vec![client, "--no-tmux", "--name", "repo-cobra", "--worktree"]
         };
         let result = h.zygo(&launch, &[]).current_dir(&repo).output().unwrap();
         assert!(result.status.success(), "{client}: {}", String::from_utf8_lossy(&result.stderr));

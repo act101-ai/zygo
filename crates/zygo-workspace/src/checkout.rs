@@ -9,9 +9,9 @@ use crate::state::{CheckoutRecord, Workspace, IDENTITIES_MAX};
 /// Positive adjectives used for generated checkout names.
 pub const ADJECTIVES: &[&str] = &["bright", "brave", "cheerful", "eager", "hopeful", "kind", "lively", "smiling"];
 
-/// Generates a checkout name from the agent's name.
-pub fn generated(agent_name: &str) -> String {
-    let name = agent_name.strip_prefix("zygo-").unwrap_or(agent_name);
+/// Generates a checkout name `<adjective>-<slug>` from the agent's name without its workspace prefix.
+pub fn generated(workspace: &str, agent_name: &str) -> String {
+    let name = zygo_core::agent_name::display(workspace, agent_name, true);
     let slug: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     let slug = slug.trim_matches('-');
     let slug = if slug.is_empty() { "agent" } else { slug };
