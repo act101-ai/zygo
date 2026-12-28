@@ -1178,13 +1178,16 @@ impl Launcher {
             }
         }
         let restore_args = args_without(&opts.args, preassigned.as_ref());
-        if let Err(e) = select_checkout(adapter.agent(), &mut opts, &out) {
-            out.line(&format!("zygo: {e}"));
-            if let Some(e) = &enlisted {
-                let _ = zygo_workspace::enlist::undo(&opts.paths, e);
+        let made = match select_checkout(adapter.agent(), &mut opts, &out) {
+            Ok(made) => made,
+            Err(e) => {
+                out.line(&format!("zygo: {e}"));
+                if let Some(e) = &enlisted {
+                    let _ = zygo_workspace::enlist::undo(&opts.paths, e);
+                }
+                return signals::or_stopped(1);
             }
-            return signals::or_stopped(1);
-        }
+        };
         let (resuming, selected, fork) = zygo_workspace::selection::effective(adapter.agent(), &opts.args);
         let events_off = enlist_start(adapter.agent(), &opts, &probe_env, &program).events_off;
         if opts.member.is_some() && resuming && !events_off && (selected.is_none() || enlisted.is_some()) {
@@ -1383,12 +1386,47 @@ impl Launcher {
         if let Some(l) = exit_client_notice(tty, spawned, received, client_state, &client, opts.newer) {
             out.line(&l);
         }
+        if let Some(made) = made {
+            discard_checkout(&made, &opts, &out);
+        }
         code
     }
 }
 
-/// Resolve a saved checkout or prepare a new one after the member name is known.
-fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Result<()> {
+/// A checkout that this launch created.
+struct Made {
+    main: PathBuf,
+    path: PathBuf,
+    name: String,
+    base: String,
+}
+
+/// Removes an unused checkout of this launch and its saved records; a failure never changes the exit code.
+fn discard_checkout(made: &Made, opts: &LaunchOpts, out: &Out) {
+    let shown = zygo_core::esc(&made.path.display().to_string());
+    let result = zygo_workspace::checkout::discard_unused(&made.main, &made.path, &made.name, &made.base);
+    match &result {
+        Ok(true) => out.line(&format!("zygo: removed unused worktree {}", made.name)),
+        Ok(false) => out.line(&format!("zygo: kept worktree {shown}")),
+        Err(e) => out.line(&format!("zygo: cannot clean up worktree {shown}: {}", zygo_plugins::check::esc(&format!("{e:#}")))),
+    }
+    // A record of a removed checkout stops a later resume. The branch delete can fail after the removal.
+    if !made.path.exists()
+        && let Some(member) = &opts.member
+    {
+        let store = zygo_workspace::state::Store::open(&opts.paths, &member.ws_id);
+        let forgot = store.update_existing(zygo_workspace::enlist::WAIT, &mut |ws| {
+            ws.checkouts.retain(|r| r.path != made.path);
+            Ok(())
+        });
+        if let Err(e) = forgot {
+            out.line(&format!("zygo: cannot remove the saved checkout record: {}", zygo_plugins::check::esc(&e.to_string())));
+        }
+    }
+}
+
+/// Resolve a saved checkout or prepare a new one after the member name is known. Returns a checkout that it created.
+fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Result<Option<Made>> {
     opts.env.0.retain(|(key, _)| key != "ZYGO_CHECKOUT_REQUESTED");
     let workspace = opts.member.as_ref().and_then(|member| zygo_workspace::state::Store::open(&opts.paths, &member.ws_id).read().ok().flatten());
     let main = workspace.as_ref().map(|ws| ws.main_root.clone()).or_else(|| opts.enlist_at.as_ref().map(|found| found.main_root.clone()));
@@ -1404,9 +1442,9 @@ fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Re
             opts.cwd = zygo_workspace::checkout::verify(main, &path)
                 .map_err(|e| anyhow::anyhow!("saved checkout {} is unavailable: {e}", path.display()))?;
         }
-        return Ok(());
+        return Ok(None);
     }
-    let Some(request) = opts.worktree.take() else { return Ok(()) };
+    let Some(request) = opts.worktree.take() else { return Ok(None) };
     let main = main.ok_or_else(|| anyhow::anyhow!("--worktree requires a Git workspace"))?;
     let name = if request.is_empty() {
         let agent_name = opts
@@ -1422,8 +1460,12 @@ fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Re
     let native = (agent == Agent::DEFAULT && !agent.spec().is_print(&opts.args))
         || (agent.spec().session_id_flags == ["--session"] && opts.args.first().is_some_and(|arg| arg == "run"));
     out.line(&format!("zygo: preparing worktree {name}"));
+    let mut made = None;
     match zygo_workspace::checkout::prepare(&main, &name, native)? {
-        Some(path) => opts.cwd = path,
+        Some(checkout) => {
+            made = checkout.base.map(|base| Made { main, path: checkout.path.clone(), name, base });
+            opts.cwd = checkout.path;
+        }
         None if agent == Agent::DEFAULT => {
             let at = opts.args.iter().position(|arg| arg == "--").unwrap_or(opts.args.len());
             opts.args.splice(at..at, ["--worktree".to_string(), name]);
@@ -1435,7 +1477,7 @@ fn select_checkout(agent: Agent, opts: &mut LaunchOpts, out: &Out) -> anyhow::Re
         }
     }
     opts.env.0.push(("ZYGO_CHECKOUT_REQUESTED".into(), "1".into()));
-    Ok(())
+    Ok(made)
 }
 
 fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) -> (bool, Option<String>) {

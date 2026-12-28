@@ -78,8 +78,14 @@ fn safe_name(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
 }
 
+/// A checkout that zygo can start in. `base` is the start commit of a checkout that this call created.
+pub struct Checkout {
+    pub path: PathBuf,
+    pub base: Option<String>,
+}
+
 /// Reuses a named checkout, delegates native creation, or creates it with Git.
-pub fn prepare(main: &Path, name: &str, native: bool) -> Result<Option<PathBuf>> {
+pub fn prepare(main: &Path, name: &str, native: bool) -> Result<Option<Checkout>> {
     if !safe_name(name) {
         bail!("unsafe checkout name {name:?}");
     }
@@ -119,7 +125,7 @@ pub fn prepare(main: &Path, name: &str, native: bool) -> Result<Option<PathBuf>>
         );
     }
     if let Some(path) = matches.pop() {
-        return Ok(Some(path));
+        return Ok(Some(Checkout { path, base: None }));
     }
     if native {
         return Ok(None);
@@ -141,7 +147,33 @@ pub fn prepare(main: &Path, name: &str, native: bool) -> Result<Option<PathBuf>>
     if !output.status.success() {
         bail!("git worktree add failed: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    Ok(Some(verify(&root, path)?))
+    let path = verify(&root, path)?;
+    let base = head(&path)?;
+    Ok(Some(Checkout { path, base: Some(base) }))
+}
+
+fn head(root: &Path) -> Result<String> {
+    Ok(String::from_utf8_lossy(&git(root, &["rev-parse", "HEAD"])?).trim().to_owned())
+}
+
+/// Removes a checkout that zygo created, and its branch, when it has no changes, is on that branch and is at `base`.
+/// Returns `false` when the checkout is in use. An ignored file is not a change.
+pub fn discard_unused(main: &Path, path: &Path, name: &str, base: &str) -> Result<bool> {
+    let path = verify(main, path)?;
+    // The explicit flag wins over `status.showUntrackedFiles=no`.
+    let changed = !git(&path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty();
+    let branch = git(&path, &["rev-parse", "--symbolic-full-name", "HEAD"])?;
+    if changed || String::from_utf8_lossy(&branch).trim() != format!("refs/heads/{name}") || head(&path)? != base {
+        return Ok(false);
+    }
+    // `branch -d` refuses a branch that `main` does not contain: find that before the checkout is gone.
+    if git(main, &["merge-base", "--is-ancestor", base, "HEAD"]).is_err() {
+        return Ok(false);
+    }
+    let path = path.to_str().context("checkout path is not UTF-8")?;
+    git(main, &["worktree", "remove", "--", path])?;
+    git(main, &["branch", "-d", "--", name])?;
+    Ok(true)
 }
 
 /// Returns the path previously associated with a session, including a now-missing path.
