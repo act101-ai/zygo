@@ -57,6 +57,7 @@ This design reverses W§14 (*Auto-tmux on `zygo claude`*) and E AU3 (*no tmux on
 - To attach the calling terminal without fighting other tabs attached to `zygo-<name>`:
   1. Create an ephemeral grouped session (`new-session -d -t =zygo-<name> -s <view>`).
   2. Set `destroy-unattached on` on `<view>` only (never on `zygo-<name>`).
+     *(2026-12-27: the view now has `destroy-unattached off`, and zygo kills the view when its terminal leaves. The view still goes away with its terminal. With `on`, tmux before 3.8 can stop with a segmentation fault at a detach, and each agent stops with it. This applies to each `destroy-unattached on` of a view in this document and in D3.)*
   3. Select the newly created window in `<view>`.
   4. Attach the calling terminal to `<view>`.
 - When the terminal detaches or closes, tmux destroys `<view>` automatically while `zygo-<name>` and all its windows and agents stay alive.

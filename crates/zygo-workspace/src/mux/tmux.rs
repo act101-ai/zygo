@@ -673,7 +673,10 @@ impl Multiplexer for Tmux {
         let (exact_base, exact_view) = (format!("={base}"), session_target(view));
         let mut c = self.command(false, false);
         c.args(["has-session", "-t", &session_target(base), ";", "new-session", "-t", &exact_base, "-s", view]);
-        c.args([";", "set-option", "-t", &exact_view, "--", "destroy-unattached", "on"]);
+        // Never `on`: with it, tmux before 3.8 frees the view while its detached client still points at it, when any other
+        // client leaves before that client answers, and the server ends with SIGSEGV and each agent with it (3.2a, 3.5a,
+        // 3.6a, 3.7c: `server_check_unattached`, then `server_client_check_redraw`).
+        c.args([";", "set-option", "-t", &exact_view, "--", "destroy-unattached", "off"]);
         // A global `off` would move the terminal to another session when the last window ends.
         c.args([";", "set-option", "-t", &exact_view, "--", "detach-on-destroy", "on"]);
         if let Some(id) = &owner {
@@ -698,6 +701,8 @@ impl Multiplexer for Tmux {
         }
         c.args([";", "select-window", "-t", &window_target(view, window)]);
         let status = c.status().map_err(|e| MuxError::Spawn { message: e.to_string() })?;
+        // The client is gone, so the view is not in use. A view that ended with its last window is no error.
+        let _ = self.run(&["kill-session", "-t", &exact_view]);
         Ok(status.code().unwrap_or(1))
     }
 

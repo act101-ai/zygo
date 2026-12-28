@@ -286,7 +286,7 @@ fn attach_grouped_attaches_a_view_that_dies_with_the_terminal() {
     session(&s, "zygo-app");
     s.run(&["set-option", "-t", "=zygo-app:", "@zygo-ws", ID]).unwrap();
     s.run(&["new-window", "-d", "-t", "=zygo-app:", "--", "sleep", "60"]).unwrap();
-    // A global `on` would destroy a detached view; the attach and the option are one sequence.
+    // A global `on` must not reach the view (tmux before 3.8 can crash); the attach and the option are one sequence.
     s.run(&["set-option", "-t", "=zygo-app:", "destroy-unattached", "off"]).unwrap();
     s.run(&["set-option", "-g", "destroy-unattached", "on"]).unwrap();
     // The client of `attach_grouped` has no terminal here: a control-mode client reads its input from a fifo.
@@ -311,7 +311,7 @@ fn attach_grouped_attaches_a_view_that_dies_with_the_terminal() {
     let attach = std::thread::spawn(move || m.attach_grouped("zygo-app", "zygo-view-t", 1));
     let show = |target: &str, format: &str| s.run(&["display-message", "-p", "-t", target, format]).unwrap_or_default();
     wait_for("the view on window 1", || show("=zygo-view-t:", "#{window_index}|#{session_group}|#{session_attached}") == "1|zygo-app|1");
-    assert_eq!(s.run(&["show-options", "-qv", "-t", "=zygo-view-t:", "destroy-unattached"]).unwrap(), "on");
+    assert_eq!(s.run(&["show-options", "-qv", "-t", "=zygo-view-t:", "destroy-unattached"]).unwrap(), "off");
     assert_eq!(s.run(&["show-options", "-qv", "-t", "=zygo-view-t:", "@zygo-ws"]).unwrap(), ID);
     assert_eq!(s.run(&["show-options", "-qv", "-t", "=zygo-app:", "destroy-unattached"]).unwrap(), "off");
     assert_eq!(show("=zygo-app:", "#{window_index}"), "0", "the base keeps its own current window");
@@ -323,7 +323,15 @@ fn attach_grouped_attaches_a_view_that_dies_with_the_terminal() {
         s.run(&["show-hooks", "-t", session]).unwrap().lines().filter(|l| l.starts_with("after-new-window")).collect::<Vec<_>>().join("\n")
     };
     assert_eq!(hooks("=zygo-view-t:"), hooks("=zygo-app:"));
+    // The detached client answers late and other clients come and go before it does: the server must live on.
+    let client: i32 = s.run(&["list-clients", "-t", "=zygo-view-t", "-F", "#{client_pid}"]).unwrap().parse().unwrap();
+    // SAFETY: `kill` takes plain integers; the client runs until the detach below.
+    unsafe { libc::kill(client, libc::SIGSTOP) };
     s.run(&["detach-client", "-s", "=zygo-view-t"]).unwrap();
+    let after = (0..3).map(|_| sessions(&s).contains(&"zygo-app".to_string())).collect::<Vec<_>>();
+    // SAFETY: as above; the stopped client cannot have ended.
+    unsafe { libc::kill(client, libc::SIGCONT) };
+    assert_eq!(after, [true; 3], "the server ended at the detach");
     assert_eq!(attach.join().unwrap(), Ok(0));
     wait_for("the view is destroyed", || sessions(&s) == ["zygo-app"]);
 }

@@ -589,8 +589,9 @@ mod run {
             env.cancel();
             return Err(cannot_write(e));
         }
+        // Held until the client ends: a hangup ends the client too, and this process then ends the view.
+        let code = attach(&mux, &made, &signals);
         drop(signals);
-        let code = attach(&mux, &made);
         if let Some(window) = &window {
             exit.show(&mux, window);
         }
@@ -622,10 +623,13 @@ mod run {
         env.cancel();
     }
 
-    fn attach(mux: &Mux, made: &Made) -> i32 {
+    fn attach(mux: &Mux, made: &Made, signals: &Signals) -> i32 {
         let attached = mux.attach_grouped(&made.session, &mux::grouped_view_name(), made.window);
         if matches!(attached, Ok(0)) {
             return 0;
+        }
+        if let Some(sig) = signals.got() {
+            return 128 + sig;
         }
         // An agent that ended cleanly before the attach took its window with it.
         let open = mux.list_panes(&made.session).map(|l| l.iter().any(|l| mux::parse_pane_line(l).is_ok_and(|p| p.1.id == made.pane)));
