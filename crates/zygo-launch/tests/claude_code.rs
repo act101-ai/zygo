@@ -2323,7 +2323,11 @@ fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helpe
     let token = |v: Value| serde_json::from_str::<Value>(&v.to_string().replace("@TOKEN@", &escaped(&c.proxy.as_ref().unwrap().token))).unwrap();
     assert_eq!(s, as_login(fixture("settings.json", &c, &cc)));
     assert_eq!(env, token(as_login(fixture("env.json", &c, &cc))));
-    assert_eq!(env_map(&spec.env), token(as_login(fixture("env.json", &c, &cc))));
+    let mut child_env = env_map(&spec.env);
+    for name in ["DISABLE_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] {
+        assert_eq!(child_env.as_object_mut().unwrap().remove(name), Some(json!("1")));
+    }
+    assert_eq!(child_env, token(as_login(fixture("env.json", &c, &cc))));
     assert_eq!(s["model"], "lead");
     assert_eq!(s["availableModels"], json!(["code", "design", "lead", "read", "probe"]));
     assert_eq!(s["modelPicker"]["options"].as_array().unwrap().len(), 5);
