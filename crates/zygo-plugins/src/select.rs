@@ -16,7 +16,7 @@ use zygo_core::paths::Paths;
 
 use crate::approve::PreApproval;
 use crate::check::valid_name;
-use crate::snapshot::{approval_of, deliver_from, filter_mcp, lock_failed, parts, server_names, Approval, BUSY};
+use crate::snapshot::{approval_of, deliver_from, filter_mcp, lock_failed, other_release, parts, server_names, Approval, BUSY};
 use crate::store::{self, StoreState};
 use crate::style;
 
@@ -105,8 +105,12 @@ pub struct Selection {
     /// PS§6.11.
     pub default_style: Option<PluginId>,
     /// The plugin of `BUILTIN_SOURCE` when this selection holds the built-in marketplace that gets the pin
-    /// pre-approvals; the gate approves it by its source (design.md §4.6).
+    /// pre-approvals; the gate approves it by its source (design.md §4.6). Its marketplace is also the one whose intrinsic
+    /// plugins need no approval (PS§6.11, note 2026-12-27).
     pub builtin_source: Option<PluginId>,
+    /// The marketplace commit that the pin of the build holds, when this selection holds the built-in marketplace; `None` for
+    /// a build with no pin file. An intrinsic plugin of another commit is not delivered (the rule of 2026-12-27).
+    pub builtin_commit: Option<String>,
     /// MK§6.6 case 2: the display name of the client whose own installed-plugins file holds a plugin `act101`; set by
     /// the launcher with [`client_own_act101`]. `None`: the client holds none, or has no such file.
     pub client_act101: Option<String>,
@@ -174,6 +178,7 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
             if m.name == BUILTIN_SOURCE.0 .0 {
                 s.builtin_source = Some(PluginId { marketplace: BUILTIN_SOURCE.0 .0.into(), plugin: BUILTIN_SOURCE.0 .1.into() });
+                s.builtin_commit = zygo_config::marketplace_pin::builtin().map(|p| p.commit.clone());
             }
             // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `zygo` only.
             if m.name == DEFAULT_STYLE_PLUGIN.0 {
@@ -582,6 +587,8 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
         // PS§6.8: the value of the one test of "approved" (PS§6.11).
         let code = if !sp.intact {
             "changed"
+        } else if other_release(&sel, e) {
+            "other zygo release"
         } else {
             match approval_of(paths, &sel, e) {
                 Approval::None => "none",

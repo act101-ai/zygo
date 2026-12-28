@@ -320,7 +320,7 @@ fn built_in_digests_stay_and_team_approvals_add_none() {
 /// with code needs one approval.
 #[cfg(unix)]
 #[test]
-fn a_build_with_no_pin_syncs_by_the_ref_and_asks_for_one_approval() {
+fn a_build_with_no_pin_syncs_by_the_ref_and_asks_for_no_approval() {
     let fx = Fx::new();
     let (repo, p, cfg) = world(&fx, "");
     let mut sel = selection(&cfg, None);
@@ -330,8 +330,9 @@ fn a_build_with_no_pin_syncs_by_the_ref_and_asks_for_one_approval() {
     assert_eq!(digest(&p, "zygo", "act-lite"), digest_of(&repo.dir, "act-lite"));
     let s1 = fx.path("s1");
     let out = snap(&p, &s1, "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
-    assert!(!s1.join("plugins/act-lite").exists());
-    assert!(out.lines.contains(&"plugin zygo:act-lite: code needs approval; run zygo plugins approve zygo:act-lite".to_string()), "{:?}", out.lines);
+    // The plugin is in the tree of the built-in marketplace: no approval (PS§6.11, note 2026-12-27).
+    assert!(s1.join("plugins/act-lite").exists());
+    assert!(!out.lines.iter().any(|l| l.contains("code needs approval")), "{:?}", out.lines);
 }
 
 #[cfg(unix)]
@@ -391,16 +392,15 @@ fn np_choice_enabling_act101_needs_its_own_approval() {
 
 #[cfg(unix)]
 #[test]
-fn changed_code_at_another_ref_needs_approval() {
+fn changed_code_at_another_ref_needs_no_approval() {
     let fx = Fx::new();
-    let (repo, p, cfg0) = world(&fx, "");
+    let (repo, p, _) = world(&fx, "");
     let pre = act_lite_pin(&repo);
     repo.write("plugins/act-lite/scripts/extra.sh", "echo hi\n");
     repo.commit("next");
     repo.tag("zz-next");
-    let cfg = load_pinned(&p, &repo, "v1.0.0", &mp("zygo", &repo.src(), "zz-next", None, &["act-lite"]));
-    assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
-    drop(cfg0);
+    // The built-in pin itself is at the new ref: a release whose code is not the code of the pre-approval.
+    let cfg = load_pinned(&p, &repo, "zz-next", "");
     let rep = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
     assert_ne!(digest(&p, "zygo", "act-lite"), pre[0].digest);
@@ -408,14 +408,15 @@ fn changed_code_at_another_ref_needs_approval() {
     sel.pre_approved = pre;
     let s1 = fx.path("s1");
     let out = snap(&p, &s1, "claude-code".parse::<Agent>().unwrap(), &sel, Some(bin(&fx).as_os_str())).unwrap();
-    assert!(!s1.join("plugins/act-lite").exists());
-    assert!(out.lines.contains(&"plugin zygo:act-lite: code needs approval; run zygo plugins approve zygo:act-lite".to_string()), "{:?}", out.lines);
+    // The plugin is in the tree of the built-in marketplace: no approval (PS§6.11, note 2026-12-27).
+    assert!(s1.join("plugins/act-lite").exists());
+    assert!(!out.lines.iter().any(|l| l.contains("code needs approval")), "{:?}", out.lines);
     assert!(!p.approvals_file.exists());
 }
 
 #[cfg(unix)]
 #[test]
-fn user_ref_alone_moves_a_built_in_entry_with_a_commit() {
+fn user_ref_alone_does_not_move_a_built_in_entry_with_a_commit() {
     let fx = Fx::new();
     let (repo, p, _) = world(&fx, "");
     let pin = git(&repo.dir, &["rev-parse", "v1.0.0^{commit}"]);
@@ -429,12 +430,11 @@ fn user_ref_alone_moves_a_built_in_entry_with_a_commit() {
         mp("zygo", &repo.src(), "v1.0.0", Some(&pin), &["act-lite"]).parse().unwrap(),
     )
     .unwrap();
-    assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
+    // The rule of 2026-12-27: the built-in pin applies.
+    assert!(cfg.warnings.iter().any(|w| w.contains("zygo ref zz-next is not the built-in pin v1.0.0")), "{:?}", cfg.warnings);
     let rep = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
-    assert!(!rep.lines.iter().any(|l| l.contains("moved")), "{:?}", rep.lines);
-    assert_ne!(digest(&p, "zygo", "act-lite"), before);
-    assert_eq!(digest(&p, "zygo", "act-lite"), digest_of(&repo.dir, "act-lite"));
+    assert_eq!(digest(&p, "zygo", "act-lite"), before);
 }
 
 // ---- PS-3: the default style plugin (PS§6.6, PS§6.10, PS§13 default fixture; items 28, 29, 31, 33, 35) ----

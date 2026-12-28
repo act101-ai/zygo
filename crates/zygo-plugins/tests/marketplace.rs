@@ -795,23 +795,54 @@ mod updating {
 
     #[test]
     #[ignore = "timing: add and update run git under the 20 s production TOTAL and the 2 s git_modes bound"]
-    fn builtin_entry_moves_ref_and_commit_only() {
+    fn builtin_tree_is_not_moved_and_no_user_entry_is_written() {
         let t = T::new();
         let r = market(&t);
-        let builtin =
-            format!("[[marketplace]]\nname = \"act101\"\nsource = {}\nref = \"v1.0.0\"\ndefault_on = [\"demo\"]\n", toml::Value::String(r.src()));
+        let pin = rev(&r, "v1.0.0");
+        let builtin = mp("act101", &r.src(), "v1.0.0", Some(&pin), &["demo"]);
         release(&r, "1.1.0", "echo two\n");
-        with_layers(&t, &builtin, None, |env| update_in(env, Some("act101"), false, true)).unwrap();
-        let to = rev(&r, "v1.1.0");
-        let doc = t.config().parse::<toml::Table>().unwrap();
-        let user = doc["marketplace"][0].as_table().unwrap();
-        let mut keys: Vec<&str> = user.keys().map(String::as_str).collect();
-        keys.sort();
-        assert_eq!(keys, ["commit", "name", "ref", "source"]);
-        let m = cfg(&t, table(&builtin), None).unwrap();
-        let e = &m.config.marketplaces[0];
-        assert_eq!((e.git_ref.as_str(), e.commit.as_deref(), e.source.as_str()), ("v1.1.0", Some(to.as_str()), r.src().as_str()));
-        assert_eq!(m.source_of("marketplace.act101"), zygo_config::Layer::Builtin);
+        r.tag_force("v1.0.0");
+        // A higher tag and a moved tag: `--accept` has nothing to accept.
+        for accept in [false, true] {
+            let rep = with_layers(&t, &builtin, None, |env| update_in(env, Some("act101"), accept, true)).unwrap();
+            assert_eq!(rep.lines, ["marketplace act101: follows the zygo release; not moved"]);
+            assert!(rep.moves.is_empty() && rep.current.is_empty() && rep.changes.is_empty() && rep.failures.is_empty() && rep.sync.is_none());
+            assert!(!t.paths.config_file.exists());
+        }
+    }
+
+    #[test] // the rule of 2026-12-27, PS§6.8: the tree stays at the pin; its external plugins are still updated
+    fn builtin_external_plugin_is_updated_and_the_tree_stays_at_the_pin() {
+        let mut t = T::new();
+        // `https://github.com/o/ext.git` is the local repository `gh/o/ext.git`; each other http URL goes to a closed port.
+        let gh =
+            format!("[url \"file://{}/\"]\n\tinsteadOf = https://github.com/\n[http]\n\tproxy = http://127.0.0.1:9\n", t.fx.path("gh").display());
+        t.git.git_config_global = Some(t.fx.write("gh-gitconfig", gh));
+        let ext = Repo::new(&t.fx, "gh/o/ext.git");
+        plugin_files(&ext, "", "ext", "1.0.0");
+        ext.commit("first");
+        let r = market(&t);
+        let demo = r#"{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}"#;
+        let entry = r#"{"name":"ext","source":{"source":"github","repo":"o/ext"}}"#;
+        r.write(".claude-plugin/marketplace.json", format!(r#"{{"name":"team","owner":{{"name":"Owner"}},"plugins":[{demo},{entry}]}}"#));
+        r.commit("external");
+        r.tag_force("v1.0.0");
+        let pin = rev(&r, "v1.0.0");
+        let builtin = mp("act101", &r.src(), "v1.0.0", Some(&pin), &["ext"]);
+        let first = sync_with(&cfg(&t, table(&builtin), None).unwrap(), &t.paths, WIDE_TOTAL, &t.git);
+        assert!(first.failures.is_empty(), "{first:?}");
+        ext.write("skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nSay more.\n");
+        let head = ext.commit("second");
+        tagged(&r, "v1.1.0");
+        let rep = with_layers(&t, &builtin, None, |env| update_in(env, Some("act101"), false, true)).unwrap();
+        assert!(rep.failures.is_empty() && rep.moves.is_empty(), "{rep:?}");
+        assert_eq!(rep.lines.first().map(String::as_str), Some("marketplace act101: follows the zygo release; not moved"));
+        assert_eq!(rep.changes.iter().map(|c| c.id.to_string()).collect::<Vec<_>>(), ["act101:ext"]);
+        let man = manifest(&t);
+        let stored = man.plugins.iter().find(|e| e.plugin == "ext").unwrap();
+        assert_eq!(stored.origin.as_ref().map(|o| o.commit.as_str()), Some(head.as_str()));
+        assert_eq!((stored.commit.as_str(), man.marketplaces["act101"].commit.as_str()), (pin.as_str(), pin.as_str()));
+        assert!(!t.paths.config_file.exists());
     }
 
     #[test]
@@ -874,7 +905,7 @@ mod output {
     }
 
     #[test]
-    fn add_ref_below_the_builtin_pin_is_refused_and_at_or_above_is_added() {
+    fn add_ref_that_is_not_the_builtin_pin_is_refused_and_the_pin_is_added() {
         let t = T::new();
         let r = bare_repo(&t, "pinned", &["v1.0.0", "v1.1.0", "v1.2.0"]);
         let builtin = format!("[[marketplace]]\nname = \"act101\"\nsource = {}\nref = \"v1.1.0\"\n", toml::Value::String(r.src()));
@@ -896,17 +927,25 @@ mod output {
             o.read(true);
             o.open(d).unwrap().set_modified(ago).unwrap();
         }
-        let e = add("v1.0.0").unwrap_err().to_string();
-        assert_eq!(e, "marketplace act101: v1.0.0 is below the built-in pin v1.1.0; not written");
+        let refused = |e: anyhow::Result<AddReport>| e.unwrap_err().to_string();
+        assert_eq!(refused(add("v1.0.0")), "marketplace act101: v1.0.0 is below the built-in pin v1.1.0; not written");
+        assert_eq!(refused(add("v1.2.0")), "marketplace act101: v1.2.0 is not the built-in pin v1.1.0; not written");
+        // No `--ref` takes the highest tag.
+        let opts = AddOpts { name: Some("act101".into()), ..A() };
+        let e = refused(with_layers(&t, &builtin, None, |env| add_in(env, &r.src(), &opts)));
+        assert_eq!(e, "marketplace act101: v1.2.0 is not the built-in pin v1.1.0; not written");
+        // The pin tag names another commit than the built-in pin.
+        let pinned = format!("{builtin}commit = \"{}\"\n", "a".repeat(40));
+        let opts = AddOpts { name: Some("act101".into()), git_ref: Some("v1.1.0".into()), ..A() };
+        let e = refused(with_layers(&t, &pinned, None, |env| add_in(env, &r.src(), &opts)));
+        assert_eq!(e, format!("marketplace act101: commit {} is not the built-in pin v1.1.0; not written", rev(&r, "v1.1.0")));
         assert!(!t.paths.config_file.exists());
         let leftover: Vec<String> = cache_entries(&t).into_iter().filter(|n| n.contains(".old-") || n.starts_with(".probe-")).collect();
         assert_eq!(leftover.len(), 2, "a refused add removes nothing: {leftover:?}");
         assert!(old_cache.exists() && probe.exists());
-        for ok in ["v1.1.0", "v1.2.0"] {
-            add(ok).unwrap();
-            assert_eq!(user_entries(&t)[0].git_ref, ok);
-            assert!(!old_cache.exists() && !probe.exists(), "an accepted add removes them");
-        }
+        add("v1.1.0").unwrap();
+        assert_eq!(user_entries(&t)[0].git_ref, "v1.1.0");
+        assert!(!old_cache.exists() && !probe.exists(), "an accepted add removes them");
     }
 
     #[test]

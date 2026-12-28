@@ -43,9 +43,9 @@ pub fn defaults() -> Config {
         ..Config::default()
     };
     c.redaction.pattern = builtin_patterns();
-    // MK§6.5, D12, D40: `git_ref` is the inclusive minimum compatible semantic-version policy `v<version>`;
-    // `commit` is the baseline revision evidence from the compiled-in pin file (and anchors privileged first-party
-    // host-rights digests in `first_party::is_first_party`, D40).
+    // MK§6.5, D40, the rule of 2026-12-27: `git_ref` is the tag `v<version>` of this release and `commit` is the commit of
+    // the compiled-in pin file. The sync takes exactly that pin, never a later tag: D12 does not apply to the built-in
+    // tree (it applies to its external plugins). The pin file also anchors first-party host-rights digests (D40).
     for m in &mut c.marketplaces {
         m.git_ref = format!("v{}", env!("CARGO_PKG_VERSION"));
         m.commit = crate::marketplace_pin::builtin().map(|p| p.commit.clone());

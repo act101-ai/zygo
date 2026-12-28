@@ -408,25 +408,35 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
         let who = if layer == Layer::User { "user" } else { "team" };
         match rec.source(&join(&ep)) {
             Some(Layer::Builtin) => {
-                // A user or team entry may move the built-in marketplace to another ref, not another source (§15.1).
+                // A user or team entry cannot move the built-in marketplace to another source (§15.1) or pin (below).
                 if e.get("source").is_some_and(|s| s.as_str() != Some(text(&old, "source"))) {
                     rec.warnings.push(format!("config: {who} marketplace[{i}]: a {who} entry cannot change the built-in source; ignored"));
                     return;
                 }
-                // D67 (PH-C1): a semver ref below the built-in pin is an old pin; the built-in ref and commit stay.
+                // The rule of 2026-12-27: the built-in pin applies. A user or team ref or commit that differs from it is
+                // ignored (D67 (PH-C1): an old pin too). An empty ref is not a move: it turns the marketplace off.
                 let pin = text(&old, "ref");
-                if let Some(r) = e.get("ref").and_then(Value::as_str)
-                    && ref_below(r, pin)
-                {
+                let r = e.get("ref").and_then(Value::as_str);
+                let other = if pin.is_empty() {
+                    None
+                } else if let Some(r) = r.filter(|r| !r.is_empty() && *r != pin) {
+                    let is = if ref_below(r, pin) { "is below" } else { "is not" };
+                    Some(format!("ref {} {is}", zygo_core::esc(r)))
+                } else {
+                    let commit = e.get("commit").and_then(Value::as_str);
+                    let built = old.get("commit").and_then(Value::as_str);
+                    commit.filter(|c| Some(*c) != built).map(|c| format!("commit {} is not", zygo_core::esc(c)))
+                };
+                if let Some(other) = other {
                     let name = text(&old, "name");
                     rec.warnings.push(format!(
-                        "config: {who} marketplace[{i}]: {name} ref {r} is below the built-in pin {pin}; the built-in pin applies; delete this entry"
+                        "config: {who} marketplace[{i}]: {name} {other} the built-in pin {pin}; the built-in pin applies; delete this entry"
                     ));
                     return;
                 }
+                // A ref that is not the pin (an empty one) does not keep the built-in commit (§15.1).
+                let clear = e.get("ref").is_some_and(|r| r.as_str() != Some(pin)) && !e.contains_key("commit");
                 let t = dst[at].as_table_mut().unwrap();
-                // A user ref alone moves the pin: the built-in commit does not stay (§15.1).
-                let clear = e.contains_key("ref") && !e.contains_key("commit");
                 for f in ["ref", "commit"] {
                     if let Some(v) = e.remove(f) {
                         let mut fp = ep.clone();

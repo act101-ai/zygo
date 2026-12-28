@@ -2484,7 +2484,13 @@ const SD_LABEL: &str = "output style zygo:structured-dialog (default)";
 fn default_style_doctor_ok_needs_approval_and_disabled() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let e = st_put(&p, "zygo", "structured-dialog", &[("output-styles/structured-dialog.md", "Be structured.\n")]);
+    let mut e = st_put(&p, "zygo", "structured-dialog", &[("output-styles/structured-dialog.md", "Be structured.\n")]);
+    // It is external, as the real one is: a plugin in the marketplace tree needs no approval (PS§6.11, note 2026-12-27).
+    let mut m = zygo_plugins::store::read_manifest(&p.plugin_store).unwrap().unwrap();
+    let repo = "act101-ai/structured-dialog".into();
+    e.origin = Some(zygo_plugins::store::Origin { repo, path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
+    m.plugins[0] = e.clone();
+    zygo_plugins::store::write_manifest(&p.plugin_store, &m).unwrap();
     assert_eq!(
         st_lines(&p, "", ST_ACT),
         [format!("{SD_LABEL}: plugin zygo:structured-dialog needs approval; run zygo plugins approve zygo:structured-dialog")]

@@ -110,12 +110,11 @@ fn a_later_digest_is_still_delivered_with_no_row() {
 // (3)
 #[test]
 fn another_origin_or_none_needs_approval() {
-    let cases: [(&str, Option<(&str, Option<&str>)>); 5] = [
+    let cases: [(&str, Option<(&str, Option<&str>)>); 4] = [
         ("other repo", Some(("act101-ai/other", Some("plugin")))),
         ("other owner", Some(("evil/act-lite", Some("plugin")))),
         ("other path", Some((REPO, Some("plugin2")))),
         ("no path", Some((REPO, None))),
-        ("no origin", None),
     ];
     for (case, origin) in cases {
         let fx = Fx::new();
@@ -275,7 +274,8 @@ fn upgrade_from_a_relative_copy_delivers_the_source_folder_with_no_row() {
     assert!(r.failures.is_empty(), "{r:?}");
     let rel = stored_entry(&p, "act-lite").unwrap();
     assert!(rel.origin.is_none());
-    assert_eq!(approval_of(&p, &selection(&a, None), &rel), Approval::Needed);
+    // A copy in the tree of the built-in marketplace is intrinsic (PS§6.11, note 2026-12-27).
+    assert_eq!(approval_of(&p, &selection(&a, None), &rel), Approval::Version);
 
     act_source(&fx);
     market_b(&m);
@@ -312,7 +312,126 @@ fn upgrade_with_an_unreadable_source_keeps_the_relative_copy() {
     assert_eq!(after.digest, before.digest);
     assert!(after.origin.is_none());
     let sel = selection(&b, None);
-    assert_eq!(approval_of(&p, &sel, &after), Approval::Needed);
-    assert_eq!(needs(&p, &sel), vec![id("zygo:act-lite")]);
-    assert_eq!(delivered(&p, &sel), vec!["zygo:demo"]);
+    assert_eq!(approval_of(&p, &sel, &after), Approval::Version);
+    assert!(needs(&p, &sel).is_empty());
+    assert_eq!(delivered(&p, &sel), vec!["zygo:act-lite", "zygo:demo"]);
+}
+
+// (11) PS§6.11, note 2026-12-27: an intrinsic plugin of the built-in marketplace needs no approval at any digest.
+#[test]
+fn an_intrinsic_plugin_needs_no_approval_at_any_digest() {
+    let fx = Fx::new();
+    let p = paths(&fx);
+    let e = stage(&p, "zygo", "zygo-mail", "not in a pin", None);
+    let sel = selection(&cfg(&fx, "[plugins]\nenable = [\"zygo:zygo-mail\"]\n", None), None);
+    assert!(sel.pre_approved.iter().all(|a| Some(&a.digest) != e.digest.as_ref()), "{:?}", sel.pre_approved);
+    assert_eq!(approval_of(&p, &sel, &e), Approval::Version);
+    assert!(needs(&p, &sel).is_empty());
+    let d = delivered_in(&p, &sel, None, far()).unwrap();
+    assert!(d.plugins.iter().any(|x| x.id == id("zygo:zygo-mail")));
+    assert!(!d.lines.iter().any(|l| l.contains("code needs approval")), "{:?}", d.lines);
+    drop(d);
+    no_approvals_file(&p);
+}
+
+// (12)
+#[test]
+fn a_plugin_of_a_user_marketplace_zygo_is_not_intrinsic() {
+    let fx = Fx::new();
+    let p = paths(&fx);
+    let e = stage(&p, "zygo", "zygo-mail", "one", None);
+    let user = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"zygo-mail\"]\n";
+    // No `zygo` in the built-in layer: the user's entry is the whole entry, not the built-in one.
+    let sel = selection(&cfg_over(&fx, "", user, None), None);
+    assert_eq!(approval_of(&p, &sel, &e), Approval::Needed);
+    assert_eq!(needs(&p, &sel), vec![id("zygo:zygo-mail")]);
+}
+
+// (13)
+#[test]
+fn an_external_entry_of_the_built_in_marketplace_is_not_intrinsic() {
+    let fx = Fx::new();
+    let p = paths(&fx);
+    let e = stage(&p, "zygo", "structured-dialog", "one", Some(("act101-ai/structured-dialog", None)));
+    let sel = selection(&cfg(&fx, "[plugins]\nenable = [\"zygo:structured-dialog\"]\n", None), None);
+    assert_eq!(approval_of(&p, &sel, &e), Approval::Needed);
+    assert_eq!(needs(&p, &sel), vec![id("zygo:structured-dialog")]);
+}
+
+// (14) to (16): the rule of 2026-12-27: an intrinsic plugin is delivered at the pinned commit of the build only.
+
+/// Stages `<mk>:<name>` with no code, or with `code`, and records `commit` as the marketplace commit of the copy.
+fn stage_at(p: &Paths, mk: &str, name: &str, code: bool, origin: Option<(&str, Option<&str>)>, commit: &str) -> StoredEntry {
+    let mut e = if code {
+        stage(p, mk, name, "one", origin)
+    } else {
+        let t = tempfile::tempdir().unwrap();
+        let rel = ".claude-plugin/plugin.json";
+        std::fs::create_dir_all(t.path().join(".claude-plugin")).unwrap();
+        std::fs::write(t.path().join(".claude-plugin").join("plugin.json"), format!(r#"{{"name":"{name}","version":"1.0.0"}}"#)).unwrap();
+        let staged = store::stage(&p.plugin_store, mk, t.path(), &[rel.to_string()], &Default::default(), far()).unwrap();
+        store::swap_in(&p.plugin_store, &staged).unwrap();
+        let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
+        m.marketplaces.insert(mk.into(), PinEntry { source: format!("/x/{mk}"), ..Default::default() });
+        m.plugins.push(staged.entry.clone());
+        store::write_manifest(&p.plugin_store, &m).unwrap();
+        staged.entry
+    };
+    e.commit = commit.into();
+    let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap();
+    m.plugins.iter_mut().filter(|x| x.marketplace == mk && x.plugin == name).for_each(|x| x.commit = e.commit.clone());
+    store::write_manifest(&p.plugin_store, &m).unwrap();
+    e
+}
+
+/// The selection of a build whose pin holds `commit`, with `zygo:<name>` enabled.
+fn pinned_sel(fx: &Fx, name: &str, commit: Option<&str>) -> Selection {
+    let mut sel = selection(&cfg(fx, &format!("[plugins]\nenable = [\"zygo:{name}\"]\n"), None), None);
+    sel.builtin_commit = commit.map(Into::into);
+    sel
+}
+
+fn other_line(plugin: &str) -> String {
+    format!("plugin {plugin}: not delivered; the stored copy is from another zygo release; the next launch with network access restores it")
+}
+
+// (14)
+#[test]
+fn an_intrinsic_plugin_is_delivered_at_the_pinned_commit_only() {
+    let pin = "b".repeat(40);
+    for (name, code) in [("zygo-mail", true), ("zygo", false)] {
+        for at in [pin.clone(), "c".repeat(40)] {
+            let fx = Fx::new();
+            let p = paths(&fx);
+            let e = stage_at(&p, "zygo", name, code, None, &at);
+            assert_eq!(e.digest.is_some(), code, "{name}");
+            let full = format!("zygo:{name}");
+            let sel = pinned_sel(&fx, name, Some(&pin));
+            let d = delivered_in(&p, &sel, None, far()).unwrap();
+            assert_eq!(d.plugins.iter().any(|x| x.id == id(&full)), at == pin, "{name} {at}");
+            assert_eq!(d.lines.contains(&other_line(&full)), at != pin, "{name}: {:?}", d.lines);
+        }
+    }
+}
+
+// (15)
+#[test]
+fn an_external_entry_is_delivered_at_any_marketplace_commit() {
+    let fx = Fx::new();
+    let p = paths(&fx);
+    stage_at(&p, "zygo", "act-lite", true, Some((REPO, Some("plugin"))), &"c".repeat(40));
+    let d = delivered_in(&p, &pinned_sel(&fx, "act-lite", Some(&"b".repeat(40))), None, far()).unwrap();
+    assert!(d.plugins.iter().any(|x| x.id == id("zygo:act-lite")), "{:?}", d.lines);
+    assert!(!d.lines.contains(&other_line("zygo:act-lite")), "{:?}", d.lines);
+}
+
+// (16)
+#[test]
+fn a_build_with_no_pin_refuses_no_copy() {
+    let fx = Fx::new();
+    let p = paths(&fx);
+    stage_at(&p, "zygo", "zygo-mail", true, None, &"c".repeat(40));
+    let d = delivered_in(&p, &pinned_sel(&fx, "zygo-mail", None), None, far()).unwrap();
+    assert!(d.plugins.iter().any(|x| x.id == id("zygo:zygo-mail")), "{:?}", d.lines);
+    assert!(!d.lines.contains(&other_line("zygo:zygo-mail")), "{:?}", d.lines);
 }

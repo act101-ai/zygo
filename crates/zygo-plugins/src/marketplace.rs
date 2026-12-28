@@ -214,8 +214,8 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
         if built_in.is_some_and(|m| m.source != src) {
             bail!("marketplace {name} is built in; its source cannot change");
         }
-        // D67: no user entry below the built-in pin.
-        if let Some(line) = below_pin_line(&name, &git_ref, cfg.builtin_ref(&name)) {
+        // D67, the rule of 2026-12-27: no user entry of the built-in marketplace that is not the built-in pin.
+        if let Some(line) = not_pin_line(&name, &git_ref, &commit, cfg.builtin_ref(&name), built_in.and_then(|m| m.commit.as_deref())) {
             bail!("{line}");
         }
         // J8: a refused add leaves the cache folder as it was; the cleanup runs only when the add is accepted.
@@ -308,7 +308,8 @@ pub fn update(name: Option<&str>, accept: bool) -> anyhow::Result<UpdateReport> 
 }
 
 /// §15.8 update (D8, D9, D14): each target moves to the highest semver tag above its current one, or takes a moved
-/// tag with `accept`; one full sync follows when `sync` and something moved.
+/// tag with `accept`; one full sync follows when `sync` and something moved. The built-in marketplace does not move
+/// (the rule of 2026-12-27): only its external plugins are updated.
 pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> anyhow::Result<UpdateReport> {
     let cfg = (env.load)()?;
     let layer_of = |n: &str| cfg.source_of(&format!("marketplace.{}", key_seg(n)));
@@ -326,9 +327,9 @@ pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> any
             .clone()
             .or_else(|| manifest.marketplaces.get(&m.name).filter(|r| r.source == m.source && r.git_ref == m.git_ref).map(|r| r.commit.clone()));
         let now = Instant::now();
-        let floor = cfg.builtin_ref(&m.name).map(str::to_string);
+        let builtin = layer_of(&m.name) == Layer::Builtin;
         let team = layer_of(&m.name) == Layer::Team;
-        let one = Update { env, m, pin, accept, team, end: now + TOTAL, selected: &selected, manifest: &manifest, floor };
+        let one = Update { env, m, pin, accept, team, builtin, end: now + TOTAL, selected: &selected, manifest: &manifest };
         if let Err(e) = one.run(&mut report, &mut pins) {
             report.failures.push((m.name.clone(), e.to_string()));
         }
@@ -356,8 +357,8 @@ struct Update<'a> {
     end: Instant,
     selected: &'a std::collections::BTreeSet<PluginId>,
     manifest: &'a store::Manifest,
-    /// The built-in pin of a built-in marketplace: no user entry below it is written (D67).
-    floor: Option<String>,
+    /// The built-in marketplace: it follows the zygo release, so no update moves it (the rule of 2026-12-27).
+    builtin: bool,
 }
 
 impl Update<'_> {
@@ -482,10 +483,20 @@ impl Update<'_> {
         Ok(())
     }
 
-    /// (a): the move of the marketplace pin (D8, D9, D14); the commit at which its entries are read now.
+    /// (a): the move of the marketplace pin (D8, D9, D14); the commit at which its entries are read now. The built-in
+    /// marketplace makes no move and writes no user entry: its entries are read at the built-in pin (the rule of
+    /// 2026-12-27), or not at all when an empty ref turns it off.
     fn marketplace(&self, probe: &Probe, report: &mut UpdateReport) -> anyhow::Result<Option<String>> {
         let (env, m) = (self.env, self.m);
         let step = || self.step();
+        if self.builtin {
+            report.lines.push(format!("marketplace {}: follows the zygo release; not moved", esc(&m.name)));
+            return Ok(match &m.commit {
+                _ if m.git_ref.is_empty() => None,
+                Some(commit) => Some(commit.clone()),
+                None => Some(probe.resolve(&m.git_ref, step())?.0),
+            });
+        }
         let tags = probe.tags(step())?;
         let current = semver::Version::parse(m.git_ref.strip_prefix('v').unwrap_or(&m.git_ref)).ok();
         let mut now = None;
@@ -532,10 +543,6 @@ impl Update<'_> {
                 return Ok(kept);
             }
         };
-        if let Some(l) = below_pin_line(&m.name, &to_ref, self.floor.as_deref()) {
-            report.lines.push(l);
-            return Ok(kept);
-        }
         let check = probe.checkout_check(&to_commit, step())?;
         let entry = Entry {
             name: m.name.clone(),
@@ -679,14 +686,22 @@ pub(crate) struct Entry {
     pub default_on: Option<Vec<String>>,
 }
 
-/// `e` written into `doc`'s `[[marketplace]]`; `true` = it replaced an entry of that name.
-/// D67: the line for a move of the built-in marketplace `name` to `to_ref` below its built-in pin `floor`; such a
-/// move writes no user entry. `None` when the move may be written.
-fn below_pin_line(name: &str, to_ref: &str, floor: Option<&str>) -> Option<String> {
-    let pin = floor.filter(|p| zygo_config::layers::ref_below(to_ref, p))?;
-    Some(format!("marketplace {}: {} is below the built-in pin {}; not written", esc(name), esc(to_ref), esc(pin)))
+/// D67, the rule of 2026-12-27: the refusal line for a user entry of the built-in marketplace `name` at `git_ref` and
+/// `commit` when they are not its built-in pin `pin_ref` and `pin_commit`; `None` when the entry may be written (and for
+/// each other marketplace, which has no `pin_ref`).
+fn not_pin_line(name: &str, git_ref: &str, commit: &str, pin_ref: Option<&str>, pin_commit: Option<&str>) -> Option<String> {
+    let pin = pin_ref?;
+    let other = if git_ref != pin {
+        format!("{} {}", esc(git_ref), if zygo_config::layers::ref_below(git_ref, pin) { "is below" } else { "is not" })
+    } else if pin_commit.is_some_and(|c| c != commit) {
+        format!("commit {} is not", esc(commit))
+    } else {
+        return None;
+    };
+    Some(format!("marketplace {}: {other} the built-in pin {}; not written", esc(name), esc(pin)))
 }
 
+/// `e` written into `doc`'s `[[marketplace]]`; `true` = it replaced an entry of that name.
 pub(crate) fn put_entry(doc: &mut toml_edit::DocumentMut, e: &Entry) -> anyhow::Result<bool> {
     use toml_edit::{value, ArrayOfTables, Item, Table};
     if !hex40(&e.commit) {
@@ -755,14 +770,18 @@ mod tests {
         assert_eq!(doc.to_string(), "");
     }
 
-    #[test] // D67: update writes no user entry for the built-in marketplace below its built-in pin
-    fn update_writes_no_ref_below_the_builtin_pin() {
-        let line = "marketplace act101: v2.9.7 is below the built-in pin v2.9.11; not written";
-        assert_eq!(below_pin_line("act101", "v2.9.7", Some("v2.9.11")).as_deref(), Some(line));
-        for r in ["v2.9.11", "v2.9.12", "main"] {
-            assert_eq!(below_pin_line("act101", r, Some("v2.9.11")), None, "{r}");
+    #[test] // D67, the rule of 2026-12-27: a user entry of the built-in marketplace is written at its pin only
+    fn only_the_builtin_pin_is_written_for_the_builtin_marketplace() {
+        let (pin, other) = ("a".repeat(40), "b".repeat(40));
+        let line = |r, c: &str| not_pin_line("act101", r, c, Some("v2.9.11"), Some(&pin));
+        let want = |what: &str| Some(format!("marketplace act101: {what} the built-in pin v2.9.11; not written"));
+        assert_eq!(line("v2.9.7", &pin), want("v2.9.7 is below"));
+        for r in ["v2.9.12", "main"] {
+            assert_eq!(line(r, &pin), want(&format!("{r} is not")), "{r}");
         }
-        assert_eq!(below_pin_line("corp", "v0.1.0", None), None);
+        assert_eq!(line("v2.9.11", &other), want(&format!("commit {other} is not")));
+        assert_eq!(line("v2.9.11", &pin), None);
+        assert_eq!(not_pin_line("corp", "v0.1.0", &other, None, None), None);
     }
 
     #[test]

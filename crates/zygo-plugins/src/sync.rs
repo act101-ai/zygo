@@ -478,6 +478,9 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     let recorded = old.marketplaces.get(&m.name).filter(|r| hex40(&r.commit));
     let cache = mdir.join(&m.name);
     let mut fresh = ensure_cache(ctx, &cache, &url, recorded.map(|r| r.source.as_str()), &m.source, Scope::Whole, deadline)?;
+    // The rule of 2026-12-27: the built-in marketplace stays at exactly the pin of the binary: its `commit`, else (a build
+    // with no pin file) the commit of the tag `ref`. An earlier zygo never loads the tree of a later release.
+    let builtin = layer == "builtin";
     rewrite_config(&cache, &url, Scope::Whole).map_err(|e| format!("cache config: {e}"))?;
     // Round 3 item 1: a fetch or checkout that fails (not a timeout) on a reused cache is cloned once more. The old
     // cache is put aside and comes back when the clone fails (an unreachable remote), so it keeps a pin only it holds.
@@ -494,7 +497,12 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         }
         cloned
     };
-    if !fresh {
+    // A cache that holds the built-in pin needs no network: there is nothing later to take for this tree.
+    let held = builtin && !fresh && {
+        let pin = m.commit.clone().unwrap_or_else(|| tag_ref.clone());
+        ctx.git.run(&cache, &["cat-file", "-e", "--end-of-options", &format!("{pin}^{{commit}}")], deadline).is_ok()
+    };
+    if !fresh && !held {
         let fetched = ctx.git.run(
             &cache,
             &[
@@ -520,8 +528,8 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
         }
     }
 
-    // D4, D6, D12: resolve `ref` (compatible semver minimum policy when semver and not an explicit non-builtin commit pin).
-    let compat_mp = zygo_config::layers::parse_semver_tag(&m.git_ref).is_some() && (layer == "builtin" || m.commit.is_none());
+    // D4, D6, D12: resolve `ref` (compatible semver minimum policy when semver, with no commit pin and not built in).
+    let compat_mp = !builtin && m.commit.is_none() && zygo_config::layers::parse_semver_tag(&m.git_ref).is_some();
     let (resolved, resolved_tag, is_tag) = if compat_mp {
         match resolve_compatible_marketplace(&ctx.git, &cache, &m.git_ref, deadline) {
             Ok((c, tag)) => (c, tag, true),
@@ -531,37 +539,37 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
             }
         }
     } else {
-        let (c, t) = resolve(&ctx.git, &cache, &m.git_ref, deadline)?;
-        (c, m.git_ref.clone(), t)
+        match (resolve(&ctx.git, &cache, &m.git_ref, deadline), &m.commit) {
+            (Ok((c, t)), _) => (c, m.git_ref.clone(), t),
+            // The built-in commit pin needs no tag.
+            (Err(_), Some(c)) if builtin => (c.clone(), m.git_ref.clone(), false),
+            (Err(e), _) => return Err(e),
+        }
     };
     let same_record = recorded.filter(|r| r.source == m.source && r.git_ref == m.git_ref);
-    // D9, D12: `sync_one_in` (enable) syncs at the recorded pin.
+    // D9, D12: `sync_one_in` (enable) syncs at the recorded pin. No record moves the built-in pin.
     // For a compatible semver minimum policy:
     // - When a strictly higher compatible tag exists (`resolved_tag != m.git_ref`), select it unless the prior
-    //   recorded commit appears to have been force-moved (not an older compatible tag, not the baseline commit,
-    //   and not an ancestor of the resolved commit).
-    // - When `resolved_tag == m.git_ref`, keep the configured/recorded commit and report a moved tag if different.
+    //   recorded commit appears to have been force-moved (not an older compatible tag and not the resolved commit).
+    // - When `resolved_tag == m.git_ref`, keep the recorded commit and report a moved tag if different.
     let upgraded_compat = compat_mp
         && resolved_tag != m.git_ref
         && match same_record {
             None => true,
             Some(r) if r.commit == resolved => false,
             Some(r) => {
-                if m.commit.as_deref() == Some(r.commit.as_str()) {
-                    true
-                } else {
-                    let prev_tags = tags_pointing_at(&ctx.git, &cache, &r.commit, deadline).unwrap_or_default();
-                    let resolved_ver = zygo_config::layers::parse_semver_tag(&resolved_tag);
-                    // Only treat as a newer compatible release if the prior commit still carries a strictly
-                    // lower compatible tag (e.g. v1.1.0 -> v1.2.0). A force-moved tag leaves its old commit
-                    // untagged and MUST be refused with the moved-tag warning even when fast-forward.
-                    resolved_ver.as_ref().is_some_and(|rv| {
-                        prev_tags.iter().any(|t| zygo_config::layers::parse_semver_tag(t).is_some_and(|pv| pv.major == rv.major && pv < *rv))
-                    })
-                }
+                let prev_tags = tags_pointing_at(&ctx.git, &cache, &r.commit, deadline).unwrap_or_default();
+                let resolved_ver = zygo_config::layers::parse_semver_tag(&resolved_tag);
+                // Only treat as a newer compatible release if the prior commit still carries a strictly
+                // lower compatible tag (e.g. v1.1.0 -> v1.2.0). A force-moved tag leaves its old commit
+                // untagged and MUST be refused with the moved-tag warning even when fast-forward.
+                resolved_ver.as_ref().is_some_and(|rv| {
+                    prev_tags.iter().any(|t| zygo_config::layers::parse_semver_tag(t).is_some_and(|pv| pv.major == rv.major && pv < *rv))
+                })
             }
         };
     let pin = match (ctx.one, same_record) {
+        _ if builtin => m.commit.clone().unwrap_or_else(|| resolved.clone()),
         (Some(_), Some(r)) => r.commit.clone(),
         _ if upgraded_compat => resolved.clone(),
         _ if compat_mp && same_record.is_some() => same_record.unwrap().commit.clone(),
@@ -585,7 +593,10 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     };
     ensure_pin()?;
     if ctx.one.is_none() && is_tag && pin != resolved {
-        report.lines.push(format!("marketplace {0}: tag {1} moved; run zygo marketplace update {0} --accept", m.name, zygo_core::esc(&resolved_tag)));
+        // No command moves the built-in pin (the rule of 2026-12-27), so its line gives none.
+        let then =
+            if builtin { "the commit of this zygo release stays in use".into() } else { format!("run zygo marketplace update {} --accept", m.name) };
+        report.lines.push(format!("marketplace {}: tag {} moved; {then}", m.name, zygo_core::esc(&resolved_tag)));
     }
 
     // D9 item 25, D12: unchanged content is skipped, except when a selected external plugin uses a compatible
@@ -747,8 +758,8 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     let staged_names: BTreeSet<&str> = staged.iter().map(|s| s.entry.plugin.as_str()).collect();
     match ctx.one {
         Some(_) => {
-            // Other entries stay with their record; a new record (none, or another source/ref) drops them.
-            let keep_others = same_record.is_some();
+            // Other entries stay with their record; a new record (none, or another source, ref or commit) drops them.
+            let keep_others = same_record.is_some_and(|r| r.commit == pin);
             new.plugins = old.plugins.iter().filter(|e| !mine(e) || (keep_others && !staged_names.contains(e.plugin.as_str()))).cloned().collect();
             if !keep_others {
                 new.marketplaces.insert(m.name.clone(), record);
@@ -760,6 +771,9 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
                 .plugins
                 .iter()
                 .filter(|e| !mine(e) || (source_kept && failed.contains(&e.plugin) && !staged_names.contains(e.plugin.as_str())))
+                // A failed plugin of the built-in tree keeps no copy from another commit. An external entry keeps its earlier copy
+                // (D12), also a copy from the time when the plugin was in the tree.
+                .filter(|e| !(builtin && mine(e) && e.commit != pin && r.plugins.iter().any(|p| p.name == e.plugin)))
                 .cloned()
                 .collect();
             new.marketplaces.insert(m.name.clone(), record);

@@ -1,7 +1,7 @@
-# The built-in marketplace (MK§6.5, D12, D40). It holds no ref and no commit: the built-in layer adds the
-# minimum compatible semantic-version policy `v<version>` (D12: inclusive minimum, same major, including major zero)
-# and, when the build has a baseline pin file (`ZYGO_MARKETPLACE_PIN`), the baseline commit evidence and compiled-in
-# digests used by `first_party::is_first_party` for privileged first-party host rights (D40). No script writes this file.
+# The built-in marketplace (MK§6.5, D40). It holds no ref and no commit: the built-in layer adds the tag `v<version>`
+# of the release and, when the build has a pin file (`ZYGO_MARKETPLACE_PIN`), its commit and the compiled-in digests
+# used by `first_party::is_first_party` for privileged first-party host rights (D40). The sync takes exactly that pin,
+# never a later tag (the rule of 2026-12-27); D12 applies to the external plugins only. No script writes this file.
 [[marketplace]]
 name = "zygo"
 source = "github:act101-ai/zygo-marketplace"
