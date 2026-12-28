@@ -10,7 +10,7 @@ fn git(root: &Path, args: &[&str]) {
 fn checkout_ignores_repository_environment() {
     if let Some(root) = std::env::var_os("ZYGO_CHECKOUT_TEST_ROOT") {
         let root = Path::new(&root);
-        let checkout = zygo_workspace::checkout::prepare(root, "isolated-checkout", false).unwrap().unwrap();
+        let checkout = zygo_workspace::checkout::prepare(root, "isolated-checkout", false).unwrap().unwrap().path;
         assert_eq!(checkout, root.join(".worktrees/isolated-checkout").canonicalize().unwrap());
         assert_eq!(zygo_workspace::checkout::verify(root, &checkout).unwrap(), checkout);
         return;

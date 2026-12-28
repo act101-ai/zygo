@@ -687,3 +687,32 @@ fn a_failed_delivery_leaves_the_message_in_tmp_and_new_unchanged() {
     assert!(staged.exists());
     assert_eq!(fs::read(sub(&m, KEY, "new")).unwrap(), b"a file, not a folder");
 }
+
+#[test]
+fn clear_removes_all_mail_and_keeps_the_maildirs() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let st = Store::open(&p, ID);
+    let m = mail_dir(&p, ID);
+    assert_eq!(store::clear(&st, S1).unwrap(), 0);
+    ensure_mail_root(&m).unwrap();
+    for (key, n) in [(KEY, T0), (KEY, T0 + 1), (OTHER, T0 + 2)] {
+        store::deliver(&m, key, "x", &msg("s", n), 500).unwrap();
+    }
+    assert_eq!(store::read(&m, KEY, 1).unwrap().len(), 1);
+    let staged = stage(&m, ULID, b"{}");
+    let outside = t.path().join("outside");
+    fs::write(&outside, "k").unwrap();
+    std::os::unix::fs::symlink(&outside, file(&m, OTHER, "new", ULID)).unwrap();
+    assert_eq!(store::clear(&st, S1).unwrap(), 4);
+    for key in [KEY, OTHER] {
+        assert_eq!((store::unread(&m, key).unwrap(), store::list(&m, key).unwrap()), (0, Vec::new()));
+        for s in ["tmp", "new", "cur"] {
+            assert_eq!((sub(&m, key, s).is_dir(), names(&sub(&m, key, s))), (true, Vec::new()), "{key}/{s}");
+        }
+    }
+    assert!(!staged.exists() && outside.exists());
+    assert_eq!(fs::read_to_string(m.join("sync").join("imported")).unwrap(), format!("\n{ULID}\n"));
+    store::deliver(&m, KEY, "x", &msg("after", T0 + 3), 500).unwrap();
+    assert_eq!(store::unread(&m, KEY).unwrap(), 1);
+}

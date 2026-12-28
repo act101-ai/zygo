@@ -701,6 +701,103 @@ pub fn sweep(mail_dir: &Path, keep: Duration, now: SystemTime) {
     }
 }
 
+/// Removes each entry of `dir` that is not a folder (a link as a link, never its target) and returns the count of the
+/// message files `<ULID>.json` among them. A missing `dir` has none; a `dir` that is a link or not a folder is an error.
+fn empty(dir: &Path) -> std::io::Result<usize> {
+    if !real_dir(dir)? {
+        return Ok(0);
+    }
+    let mut n = 0;
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let kind = e.file_type()?;
+        if !kind.is_dir() {
+            fs::remove_file(e.path())?;
+            n += usize::from(kind.is_file() && e.file_name().to_str().and_then(|s| s.strip_suffix(".json")).is_some_and(valid_id));
+        }
+    }
+    Ok(n)
+}
+
+/// The folders in `dir`, links left out; a missing `dir` has none.
+fn folders(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    if real_dir(dir)? {
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            if e.file_type()?.is_dir() {
+                out.push(e.path());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Removes the imports of mail sync that wait in `sync/incoming/`. Each ULID goes to the imported log first, so the
+/// next sync acknowledges the message and does not import it again (S§8.5).
+fn clear_incoming(sync: &Path) -> std::io::Result<usize> {
+    let incoming = sync.join("incoming");
+    if !real_dir(sync)? || !real_dir(&incoming)? {
+        return Ok(0);
+    }
+    let mut n = 0;
+    for e in fs::read_dir(&incoming)? {
+        let e = e?;
+        let name = e.file_name();
+        let Some((_, rest)) = name.to_str().and_then(|s| s.split_once('.')) else { continue };
+        let Some(id) = rest.strip_suffix(".json").filter(|id| valid_id(id)) else { continue };
+        if !e.file_type()?.is_file() {
+            continue;
+        }
+        let mut o = OpenOptions::new();
+        o.append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        // The first `\n` ends a torn entry of the log; the log reader skips an empty line.
+        let mut log = o.open(sync.join("imported"))?;
+        log.write_all(format!("\n{id}\n").as_bytes())?;
+        log.sync_all()?;
+        fs::remove_file(e.path())?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Deletes all mail of `store`'s workspace under `mail/lock` held exclusive (at most `bound`), and returns the count of
+/// messages: `new/`, `cur/` and `tmp/` of each maildir, the retained unread mail, and the received messages that wait
+/// for delivery (`peer/in/`, `sync/incoming/`). The maildirs stay, as do `outbox/`, `peer/out/` and the sync state. A
+/// lock held for the whole bound is `Busy`.
+pub fn clear(store: &crate::state::Store, bound: Duration) -> Result<usize, MailError> {
+    super::with_exclusive(store, bound, |held| {
+        if !held {
+            return Err(MailError::Busy);
+        }
+        let mail = store.dir().join("mail");
+        let mut n = 0;
+        for md in folders(&mail)? {
+            if md.file_name().and_then(|k| k.to_str()).is_some_and(valid_pane_key) {
+                n += empty(&md.join("new"))? + empty(&md.join("cur"))?;
+                empty(&md.join("tmp"))?;
+            }
+        }
+        for dir in folders(&mail.join("retained"))? {
+            n += empty(&dir)?;
+        }
+        if real_dir(&mail.join("peer"))? {
+            for dir in folders(&mail.join("peer").join("in"))? {
+                let found = empty(&dir)?;
+                if !dir.ends_with("tmp") {
+                    n += found;
+                }
+            }
+        }
+        Ok(n + clear_incoming(&mail.join("sync"))?)
+    })
+}
+
 /// Deletes the maildir of `key`; a missing one is no error. It takes no `mail/lock` and reads no member record, so it
 /// has no production caller: production removals use [`super::remove_maildir`] and [`super::prune`] (M§5 P1). It
 /// stays `pub` and hidden because the integration tests (`tests/mail_store.rs`, `tests/mail_lifecycle.rs`) call it.

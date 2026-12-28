@@ -305,7 +305,11 @@ fn settings_env_agents_and_mcp_match_fixtures() {
     let env = s.as_object_mut().unwrap().remove("env").unwrap();
     assert_eq!(s, fixture("settings.json", &c, &cc));
     assert_eq!(env, fixture("env.json", &c, &cc));
-    assert_eq!(env_map(&spec.env), fixture("env.json", &c, &cc));
+    let mut child_env = env_map(&spec.env);
+    for name in ["DISABLE_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] {
+        assert_eq!(child_env.as_object_mut().unwrap().remove(name), Some(json!("1")));
+    }
+    assert_eq!(child_env, fixture("env.json", &c, &cc));
     let names: BTreeSet<&String> = spec.env.iter().map(|(k, _)| k).collect();
     assert_eq!(names.len(), spec.env.len());
     assert!(!names.iter().any(|k| *k == "GH_TOKEN"));
@@ -320,6 +324,29 @@ fn settings_env_agents_and_mcp_match_fixtures() {
     assert_eq!(flag(&spec.args, "--plugin-dir"), [fx.sd.root.join("plugins").to_string_lossy().into_owned()]);
     assert!(spec.lines.is_empty());
     assert!(spec.log.is_empty());
+}
+
+#[test]
+fn privacy_env_overrides_inherited_values_for_local_and_proxy() {
+    let fx = fx();
+    let mut c = ctx(&fx, "");
+    let names = ["DISABLE_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"];
+    c.env.0.extend(names.iter().map(|name| ((*name).into(), "0".into())));
+    for local in [false, true] {
+        if local {
+            c.proxy = None;
+            c.transport = zygo_core::Transport::LocalOnly;
+        }
+        let spec = cc(&fx).build(&c).unwrap();
+        let (child, _) = if local {
+            zygo_launch::env::local_child_env(&c.env, &spec.env)
+        } else {
+            zygo_launch::env::child_env(&c.env, &c.cfg, c.agent.spec(), &spec.env)
+        };
+        for name in names {
+            assert_eq!(child.get(name).unwrap(), "1", "{name}, local={local}");
+        }
+    }
 }
 
 #[test]
@@ -2296,7 +2323,11 @@ fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helpe
     let token = |v: Value| serde_json::from_str::<Value>(&v.to_string().replace("@TOKEN@", &escaped(&c.proxy.as_ref().unwrap().token))).unwrap();
     assert_eq!(s, as_login(fixture("settings.json", &c, &cc)));
     assert_eq!(env, token(as_login(fixture("env.json", &c, &cc))));
-    assert_eq!(env_map(&spec.env), token(as_login(fixture("env.json", &c, &cc))));
+    let mut child_env = env_map(&spec.env);
+    for name in ["DISABLE_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] {
+        assert_eq!(child_env.as_object_mut().unwrap().remove(name), Some(json!("1")));
+    }
+    assert_eq!(child_env, token(as_login(fixture("env.json", &c, &cc))));
     assert_eq!(s["model"], "lead");
     assert_eq!(s["availableModels"], json!(["code", "design", "lead", "read", "probe"]));
     assert_eq!(s["modelPicker"]["options"].as_array().unwrap().len(), 5);

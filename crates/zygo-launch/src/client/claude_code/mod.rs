@@ -789,7 +789,7 @@ impl AgentAdapter for ClaudeCode {
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
         let sd = &ctx.session_dir;
-        let env = set_rows(ctx);
+        let mut env = set_rows(ctx);
         let settings = sd.settings_json();
         // FIX-21 rounds 2 and 3: user `--settings` values zygo can read are merged into its file; no user value is
         // passed on, so the agent gets only zygo's file.
@@ -846,6 +846,7 @@ impl AgentAdapter for ClaudeCode {
         {
             log.push(format!("degraded: --model {v}"));
         }
+        env.extend(["DISABLE_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"].map(|name| (name.to_string(), "1".to_string())));
         Ok(ChildSpec { args, env, lines, log })
     }
     /// G12 (D13): the folder trust dialog never stops the launch; a failure is one warning line (D16). It runs after the

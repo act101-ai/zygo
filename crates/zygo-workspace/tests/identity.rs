@@ -263,3 +263,12 @@ fn worktrees_maps_only_a_missing_program_to_not_found() {
     let got = worktrees_with(plain_file.as_os_str(), &co(&w));
     assert!(matches!(&got, Err(ListError::Failed(why)) if why.starts_with("cannot start git: ")), "{got:?}");
 }
+
+#[test]
+fn generated_checkout_name_drops_workspace_prefix() {
+    for (workspace, agent, slug) in [("the-ranch", "the-ranch-pebble", "pebble"), ("zygo", "zygo-plum", "plum"), ("", "Solo Agent", "solo-agent")] {
+        let name = zygo_workspace::checkout::generated(workspace, agent);
+        let adjective = name.strip_suffix(&format!("-{slug}")).unwrap_or_else(|| panic!("{name}"));
+        assert!(zygo_workspace::checkout::ADJECTIVES.contains(&adjective), "{name}");
+    }
+}
