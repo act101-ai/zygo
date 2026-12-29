@@ -273,6 +273,18 @@ fn silent_stream_emits_ping_on_deadline() {
 }
 
 #[test]
+fn native_stream_has_no_added_ping() {
+    let t = setup();
+    let g = grant(&t);
+    let body = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    t._anth.answer(200, "text/event-stream", &[], body);
+    let (status, _, response) = post(&t, &g, &mb("lead", true));
+    assert_eq!(status, 200);
+    assert_eq!(response, body.as_bytes());
+    assert_eq!(rows(&t, &g, 1).len(), 1);
+}
+
+#[test]
 fn collected_response_has_no_ping() {
     let t = setup();
     let g = grant(&t);
