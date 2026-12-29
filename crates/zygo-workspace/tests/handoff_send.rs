@@ -132,3 +132,82 @@ fn reservation_requires_matching_release() {
     release(&dir, "main\nother", "nonce");
     assert!(!reserved(&dir.root));
 }
+
+#[cfg(unix)]
+#[test]
+fn readiness_refusal_records_private_manual_recovery_without_keys() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::{
+        handoff::{send_with, Outcome},
+        mux,
+    };
+    for reason in ["missing status", "workers", "wrong identity", "busy prompt"] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = SessionDir::new(temp.path().join("session"));
+        dir.create().unwrap();
+        claimed(&dir);
+        let script = temp.path().join("tmux");
+        let log = temp.path().join("calls");
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mux = mux::open(script, None);
+        let mut operations = Vec::new();
+        assert_eq!(
+            send_with(&dir, "main", "wrong", &mux, "%1", || {
+                operations.push("ready");
+                false
+            }),
+            Outcome::Manual
+        );
+        assert!(!dir.root.join("handoff-attempt.json").exists());
+        assert!(operations.is_empty());
+        assert_eq!(
+            send_with(&dir, "main", "writer", &mux, "%1", || {
+                operations.push(reason);
+                false
+            }),
+            Outcome::Manual
+        );
+        assert_eq!(operations, [reason]);
+        assert!(!log.exists());
+        let path = dir.root.join("handoff-attempt.json");
+        let state: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(state["last_confirmed_step"], "none");
+        assert_eq!(state["phase"], "manual");
+        assert!(state["manual_action"].as_str().unwrap().contains("handoff.md"));
+        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
+        assert_eq!(send_with(&dir, "main", "writer", &mux, "%1", || true), Outcome::Manual);
+        assert!(!log.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_keys_are_recorded_and_never_replayed() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::{
+        handoff::{send_with, Outcome},
+        mux,
+    };
+    for (failure, expected_step, expected_log) in
+        [("literal", "none", "-u send-keys -t %1 -l -- /clear\n"), ("enter", "text", "-u send-keys -t %1 -l -- /clear\n-u send-keys -t %1 Enter\n")]
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = SessionDir::new(temp.path().join("session"));
+        dir.create().unwrap();
+        claimed(&dir);
+        let script = temp.path().join("tmux");
+        let log = temp.path().join("calls");
+        let fail_pattern = if failure == "literal" { "*--*" } else { "*Enter*" };
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in {}) exit 1;; esac\n", log.display(), fail_pattern))
+            .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mux = mux::open(script, None);
+        assert_eq!(send_with(&dir, "main", "writer", &mux, "%1", || true), Outcome::Manual);
+        let state: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.root.join("handoff-attempt.json")).unwrap()).unwrap();
+        assert_eq!(state["last_confirmed_step"], expected_step);
+        assert!(state["manual_action"].as_str().unwrap().contains("handoff.md"));
+        assert_eq!(send_with(&dir, "main", "writer", &mux, "%1", || true), Outcome::Manual);
+        assert_eq!(std::fs::read_to_string(log).unwrap(), expected_log);
+    }
+}

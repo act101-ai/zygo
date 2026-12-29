@@ -343,19 +343,24 @@ pub fn send_with<M: crate::mux::Multiplexer>(
         ready: &mut impl FnMut() -> bool,
     ) -> io::Result<Outcome> {
         let _lock = lock(dir)?;
-        if load(dir)?.is_some() || !zygo_core::handoff::claimed(dir, id, nonce)? || !ready() {
+        if load(dir)?.is_some() || !zygo_core::handoff::claimed(dir, id, nonce)? {
             return Ok(Outcome::Manual);
         }
         let mut state = Attempt {
             old_id: id.into(),
             nonce: nonce.into(),
             last_confirmed_step: "none".into(),
-            phase: "attempting_text".into(),
+            phase: "manual".into(),
             manual_action: format!(
                 "Delivery may be ambiguous. Inspect the prompt and {} before continuing manually; do not retry keys.",
                 dir.root.join("handoff.md").display()
             ),
         };
+        save(dir, &state)?;
+        if !ready() {
+            return Ok(Outcome::Manual);
+        }
+        state.phase = "attempting_text".into();
         save(dir, &state)?;
         if mux.send_keys_literal(target, "/clear").is_err() {
             return Ok(Outcome::Manual);
