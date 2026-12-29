@@ -612,10 +612,15 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         None => Table::new(),
     };
     // The team layer never carries a user-only table: dropped before the layer is parsed, so its value is not read.
-    let (team, team_dropped) = match ctx.team.clone().map(drop_user_only) {
+    let (mut team, mut team_dropped) = match ctx.team.clone().map(drop_user_only) {
         Some((t, w)) => (Some(t), w),
         None => (None, Vec::new()),
     };
+    team_dropped.extend(crate::handoff::sanitize(&mut builtin, "builtin"));
+    if let Some(team) = &mut team {
+        team_dropped.extend(crate::handoff::sanitize(team, "team"));
+    }
+    team_dropped.extend(crate::handoff::sanitize(&mut user, "user"));
     parse_layer(&builtin, "builtin", "(built-in)", None)?;
     if let Some(team) = &team {
         parse_layer(team, "team", "(team)", None)?;
@@ -680,6 +685,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
                     ));
                 }
                 let mut t = table.clone();
+                m.warnings.extend(crate::handoff::sanitize(&mut t, "repository"));
                 t.remove("version");
                 if let Some(g) = t.get_mut("guards").and_then(Value::as_table_mut)
                     && g.remove("min_level").is_some()

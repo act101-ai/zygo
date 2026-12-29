@@ -14,6 +14,8 @@ use crate::schema::{CatalogView, CustomRole, Dialect, Role};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<toml::Value>,
@@ -63,6 +65,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
     let name = requested(cfg, flag)?;
     let c = cfg.config.profile.get(&name)?;
     Some(Profile {
+        handoff: c.handoff.clone(),
         name,
         transport: c.transport.clone(),
         overrides: c.overrides.clone(),
@@ -127,6 +130,7 @@ pub fn validate(
         || p.output_style.is_some()
         || p.work_size.is_some()
         || p.claude_account.is_some()
+        || p.handoff.is_some()
         || p.compact.is_some()
         || p.program.is_some()
         || p.learn_capture.is_some()

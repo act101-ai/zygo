@@ -539,6 +539,8 @@ pub struct Role {
 #[serde(default)]
 pub struct ProfileConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<toml::Value>,
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
@@ -599,6 +601,8 @@ impl Default for CustomRole {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1187,6 +1191,8 @@ pub struct LoadoutWindow {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutPane {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

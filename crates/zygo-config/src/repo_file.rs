@@ -405,8 +405,10 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
                 continue;
             };
             let mut selected = Table::new();
-            if let Some(value) = user.remove("output_style") {
-                selected.insert("output_style".into(), value);
+            for key in ["output_style", "handoff"] {
+                if let Some(value) = user.remove(key) {
+                    selected.insert(key.into(), value);
+                }
             }
             ignored.extend(user.keys().map(|other| format!("{k}.{other}")));
             if !selected.is_empty() {
@@ -474,6 +476,7 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
     if let Some(l) = kept.get_mut("limits").and_then(Value::as_table_mut) {
         l.remove("max_members");
     }
+    crate::handoff::sanitize(&mut kept, "repository");
     if let Err(e) = crate::typed::from_value::<Config>(Value::Table(kept)) {
         return invalid(e.describe(Some(text)));
     }
