@@ -252,6 +252,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
 fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
     let mut opts = launch_opts(&launch_of(rec, resumed), env, cwd, paths)?;
     opts.pane_transport = rec.launch.pane_transport;
+    opts.pane_handoff = rec.launch.pane_handoff.clone();
     opts.pane_output_style = rec.launch.pane_output_style.clone();
     opts.pane_work_size = rec.launch.pane_work_size.clone().map(toml::Value::String);
     opts.pane_role_effort = rec.launch.pane_role_effort.clone();
