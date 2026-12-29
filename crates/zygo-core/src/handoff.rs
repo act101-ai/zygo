@@ -38,6 +38,11 @@ fn read(dir: &SessionDir) -> io::Result<State> {
     serde_json::from_slice(&data).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+/// Read the main conversation identifier recorded by the startup hook.
+pub fn current(dir: &SessionDir) -> io::Result<Option<String>> {
+    dir.handoff_main()
+}
+
 /// Read the selected threshold. Missing and explicit off both return None.
 pub fn threshold(dir: &SessionDir) -> io::Result<Option<u64>> {
     Ok(read(dir)?.launch_threshold)

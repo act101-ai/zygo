@@ -20,6 +20,9 @@ use crate::workspace;
 
 pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
     let Some(d) = SessionDir::from_env() else { return Ok(HookOutput::None) };
+    if input.cli_event.as_deref() == Some("handoff") {
+        return crate::handoff::on_event(input, &d);
+    }
     run_member(input, &d, &Paths::from_env(), &std::env::current_exe().unwrap_or_default(), &mut std::io::stdout())
 }
 
@@ -39,17 +42,8 @@ pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput>
 
 /// Keep the main Claude conversation identity from the startup hook, never from a worker.
 fn record_handoff_main(input: &HookInput, dir: &SessionDir) {
-    if input.agent != Agent::DEFAULT
-        || input.has_agent_id
-        || input.cli_event.as_deref() == Some("subagent")
-        || input.event.as_deref() != Some("SessionStart")
-    {
-        return;
-    }
-    if let Some(id) = input.raw.get("session_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
-        if let Err(e) = dir.set_handoff_main(id) {
-            dir.append_log(&format!("handoff main session: {e}"));
-        }
+    if let Err(e) = crate::handoff::on_start(input, dir) {
+        dir.append_log(&format!("handoff main session: {e}"));
     }
 }
 

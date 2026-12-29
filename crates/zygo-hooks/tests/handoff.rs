@@ -1,6 +1,6 @@
-use zygo_core::Agent;
 use zygo_core::hook::{HookInput, HookOutput};
 use zygo_core::session_dir::SessionDir;
+use zygo_core::Agent;
 
 #[test]
 fn threshold_missing_status_does_not_intervene() {
