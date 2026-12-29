@@ -60,6 +60,14 @@ fn main_handoff_rewrite_and_single_stop_claim() {
     );
     assert_eq!(zygo_hooks::handoff::on_event(&input(json!({"hook_event_name":"Stop","session_id":"main"})), &dir).unwrap(), HookOutput::None);
     assert_eq!(zygo_core::handoff::stopped(&dir, "main").unwrap(), None);
+    assert!(zygo_core::handoff::claimed(&dir, "main", "writer").unwrap());
+    assert!(!zygo_core::handoff::claimed(&dir, "main", "wrong").unwrap());
+    assert!(!zygo_core::handoff::claimed(&dir, "other", "writer").unwrap());
+    zygo_core::handoff::publish(&dir, Some(1), false).unwrap();
+    assert!(!zygo_core::handoff::claimed(&dir, "main", "writer").unwrap());
+    zygo_core::handoff::publish(&dir, Some(1), true).unwrap();
+    std::fs::write(dir.root.join("handoff.md"), "changed").unwrap();
+    assert!(!zygo_core::handoff::claimed(&dir, "main", "writer").unwrap());
 }
 
 fn input(value: Value) -> HookInput {
