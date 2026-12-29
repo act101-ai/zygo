@@ -98,6 +98,15 @@ fn bad_profile_falls_back_and_off_remains_explicit() {
 }
 
 #[test]
+fn loadout_pane_has_no_lower_live_layer_to_inherit() {
+    assert!(zygo_config::builtin::defaults().loadout.is_empty());
+    let pane = |value: &str| format!("[[loadout.demo.window]]\n[[loadout.demo.window.pane]]\nkind = 'claude'\nhandoff = '{value}'\n");
+    let cfg = load(&pane("bad"), &pane("25"), &format!("version = 1\n{}", pane("30")));
+    assert_eq!(cfg.config.loadout["demo"].window[0].pane[0].handoff, None);
+    assert_eq!(cfg.warnings.iter().filter(|w| w.contains("invalid handoff")).count(), 1);
+}
+
+#[test]
 fn strict_check_keeps_shadowed_faults() {
     for bad in ["\"0\"", "\"-1\"", "\"18446744073709551616\"", "\"bad\"", "true", "[]"] {
         let team = format!("[user]\nhandoff = {bad}");
