@@ -15,6 +15,27 @@ use zygo_core::Agent;
 
 #[cfg(unix)]
 #[test]
+fn manual_recovery_is_reported_in_next_main_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    dir.set_handoff_main("main").unwrap();
+    let path = dir.root.join("handoff-attempt.json");
+    std::fs::write(&path, r#"{"old_id":"main","nonce":"writer","last_confirmed_step":"text","phase":"manual","manual_action":"private-content"}"#)
+        .unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let hook = input(json!({"hook_event_name":"PreToolUse", "session_id":"main", "tool_name":"Read", "tool_input":{"file_path":"/tmp/example"}}));
+    let HookOutput::Json(reply) = zygo_hooks::handoff::on_event(&hook, &dir).unwrap() else { panic!("missing manual notice") };
+    let notice = reply.to_string();
+    assert!(notice.contains("unsent text"));
+    assert!(notice.contains("handoff.md"));
+    assert!(notice.contains("manually"));
+    assert!(!notice.contains("private-content"));
+}
+
+#[cfg(unix)]
+#[test]
 fn main_handoff_rewrite_and_single_stop_claim() {
     let temp = tempfile::tempdir().unwrap();
     let dir = SessionDir::new(temp.path().join("session"));

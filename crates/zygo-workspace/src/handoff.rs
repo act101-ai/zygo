@@ -224,6 +224,125 @@ pub fn sent_clear(_dir: &SessionDir, _old_id: &str, _nonce: &str) -> io::Result<
     Ok(false)
 }
 
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn display_manual_notice(program: &std::path::Path, socket: &std::path::Path, target: &str, text: &str) -> bool {
+    let mut command = std::process::Command::new(program);
+    command.arg("-S").arg(socket).args(["display-message", "-l", "-d", "30000", "-t", target, "--", text]);
+    crate::mux::tmux::run_bounded(command, std::time::Duration::from_secs(2)).is_ok_and(|output| output.status.is_some_and(|status| status.success()))
+}
+
+/// Report a manual recovery through the supplied non-input notice facility.
+#[cfg(unix)]
+pub fn notice_manual_with(dir: &SessionDir, id: &str, nonce: &str, display: impl FnOnce(&str) -> bool) -> io::Result<bool> {
+    let _lock = lock(dir)?;
+    let Some(state) = load(dir)? else { return Ok(false) };
+    if state.phase != "manual"
+        || nonce.is_empty()
+        || state.nonce != nonce
+        || (state.old_id != id && zygo_core::handoff::current(dir)?.as_deref() != Some(id))
+    {
+        return Ok(false);
+    }
+    let step = match state.last_confirmed_step.as_str() {
+        "none" | "text" | "clear_enter" | "resume_text" | "resume_enter" => state.last_confirmed_step.as_str(),
+        _ => "unknown",
+    };
+    let action = match step {
+        "none" | "text" => "clear and resume manually",
+        "clear_enter" => "start or check the successor and resume manually",
+        "resume_text" | "resume_enter" => "check whether the successor received the resume and continue manually",
+        _ => "inspect the state and continue manually",
+    };
+    let file = zygo_core::handoff::confirmed_snapshot(dir, id).ok().flatten().unwrap_or_else(|| dir.root.join("handoff.md"));
+    let path = zygo_core::esc(&file.to_string_lossy());
+    let text = format!(
+        "Handoff needs manual action. Last confirmed step: {step}. Check the prompt for unsent text; inspect {path}; {action}. Do not retry keys."
+    );
+    drop(_lock);
+    Ok(display(&text))
+}
+
+/// Return a pending manual notice for the main hook.
+#[cfg(unix)]
+pub fn pending_manual_notice(dir: &SessionDir, id: &str) -> io::Result<Option<String>> {
+    let nonce = {
+        let _lock = lock(dir)?;
+        let Some(state) = load(dir)? else { return Ok(None) };
+        if state.phase != "manual" || (state.old_id != id && zygo_core::handoff::confirmed(dir, id)?.as_deref() != Some(state.nonce.as_str())) {
+            return Ok(None);
+        }
+        state.nonce
+    };
+    let mut result = None;
+    notice_manual_with(dir, id, &nonce, |text| {
+        result = Some(text.to_owned());
+        true
+    })?;
+    Ok(result)
+}
+
+#[cfg(not(unix))]
+pub fn pending_manual_notice(_: &SessionDir, _: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+
+/// Show a manual recovery notice without sending terminal input.
+#[cfg(unix)]
+pub fn notice_manual(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<bool> {
+    use crate::mux::Multiplexer;
+    use crate::state::{Phase, Store};
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use zygo_core::{paths::Paths, session_view::SessionView};
+
+    notice_manual_with(dir, id, nonce, |text| {
+        let Ok(view) = SessionView::load(dir) else { return false };
+        let Some(member) = view.workspace.map(|w| w.member).filter(|m| !m.direct) else {
+            return std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC)
+                .open("/dev/tty")
+                .and_then(|mut tty| writeln!(tty, "\r\n{text}\r"))
+                .is_ok();
+        };
+        let store = Store::open(&Paths::from_env(), &member.ws_id);
+        let Ok(_op) = store.op_lock() else { return false };
+        let Ok(Some(ws)) = store.read() else { return false };
+        if ws.phase != Phase::Up {
+            return false;
+        }
+        let Some(record) = ws.members.get(&member.pane) else { return false };
+        let Ok(root) = dir.root.canonicalize() else { return false };
+        if record.direct || store.live_session(record).and_then(|p| p.canonicalize().ok()).as_ref() != Some(&root) {
+            return false;
+        }
+        let Some(socket) = ws.tmux_socket.as_ref() else { return false };
+        let mux = crate::mux::open("tmux".into(), Some(socket.clone()));
+        if mux.socket_path(&ws.tmux_session).ok().as_ref() != Some(socket)
+            || mux.show_session_option(&ws.tmux_session, "@zygo-ws").ok().flatten().as_deref() != Some(member.ws_id.as_str())
+        {
+            return false;
+        }
+        let Ok(panes) = mux.list_panes(&ws.tmux_session) else { return false };
+        let Ok(panes) = panes.iter().map(|p| crate::mux::parse_pane_line(p)).collect::<Result<Vec<_>, _>>() else { return false };
+        let mut targets = panes.into_iter().map(|(_, pane)| pane).filter(|pane| pane.key == member.pane);
+        let Some(target) = targets.next() else { return false };
+        if targets.next().is_some()
+            || mux.show_pane_option(&target.id, "@zygo-pane").ok().flatten().as_deref() != Some(member.pane.as_str())
+            || mux.display(&target.id, "#{pane_dead}").ok().as_deref() != Some("0")
+        {
+            return false;
+        }
+        display_manual_notice(std::path::Path::new("tmux"), socket, &target.id, text)
+    })
+}
+
+#[cfg(not(unix))]
+pub fn notice_manual(_: &SessionDir, _: &str, _: &str) -> io::Result<bool> {
+    Ok(false)
+}
+
 /// Record an uncertain delivery before releasing the matching owner.
 #[cfg(unix)]
 pub fn manual(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> io::Result<()> {

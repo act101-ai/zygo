@@ -82,6 +82,25 @@ impl Flow {
 }
 
 #[test]
+fn scheduled_job_error_records_owned_manual_recovery() {
+    let f = Flow::new();
+    assert!(handoff::reserve(&f.dir, "old", "writer").unwrap());
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_zygo"))
+        .env_clear()
+        .arg("handoff-send")
+        .arg(&f.dir.root)
+        .arg("old")
+        .arg("writer")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let state = std::fs::read_to_string(f.dir.root.join("handoff-attempt.json")).unwrap();
+    assert!(state.contains("manual"));
+    assert!(state.contains("unsent text"));
+    assert!(!handoff::reserved(&f.dir.root));
+}
+
+#[test]
 fn missing_clear_startup_records_manual_without_more_keys() {
     let f = Flow::new();
     f.clear_unconfirmed("old", "writer");

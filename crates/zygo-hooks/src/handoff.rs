@@ -73,6 +73,11 @@ pub fn on_event(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutpu
             return Ok(HookOutput::None);
         }
     }
+    if input.event.as_deref() == Some("PreToolUse") {
+        if let Some(text) = zygo_workspace::handoff::pending_manual_notice(dir, id)? {
+            return Ok(HookOutput::Json((input.agent.spec().hook_output)(&HookReply::Context { event: "PreToolUse", text: &text })));
+        }
+    }
     let Some(threshold) = zygo_core::handoff::threshold(dir).ok().flatten() else { return Ok(HookOutput::None) };
     let Some(turns) = client(dir).and_then(|c| c.handoff_turns().ok().flatten()) else { return Ok(HookOutput::None) };
     if turns < threshold {
@@ -166,6 +171,7 @@ pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::h
         })();
         if spawned.is_err() {
             let _ = zygo_workspace::handoff::manual(dir, id, nonce, step);
+            let _ = zygo_workspace::handoff::notice_manual(dir, id, nonce);
         }
         spawned?;
     }
@@ -208,12 +214,16 @@ pub fn run_scheduled(dir: &SessionDir, id: &str, nonce: &str) -> anyhow::Result<
         if Instant::now() >= deadline {
             let step = if job.resume { zygo_workspace::handoff::Step::Resume } else { zygo_workspace::handoff::Step::Clear };
             let _ = zygo_workspace::handoff::manual(dir, id, nonce, step);
+            let _ = zygo_workspace::handoff::notice_manual(dir, id, nonce);
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let step = if job.resume { zygo_workspace::handoff::Step::Resume } else { zygo_workspace::handoff::Step::Clear };
     let outcome = zygo_workspace::handoff::send(dir, id, nonce, step);
+    if outcome == zygo_workspace::handoff::Outcome::Manual {
+        let _ = zygo_workspace::handoff::notice_manual(dir, id, nonce);
+    }
     if outcome == zygo_workspace::handoff::Outcome::Sent {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -231,6 +241,7 @@ pub fn run_scheduled(dir: &SessionDir, id: &str, nonce: &str) -> anyhow::Result<
                 } else {
                     let _ = zygo_workspace::handoff::clear_timeout(dir, id, nonce);
                 }
+                let _ = zygo_workspace::handoff::notice_manual(dir, id, nonce);
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));

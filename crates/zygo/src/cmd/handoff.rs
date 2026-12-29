@@ -12,6 +12,10 @@ pub fn run_scheduled(dir: &std::path::Path, id: &str, nonce: &str) -> i32 {
     if zygo_hooks::handoff::run_scheduled(&session, id, nonce).is_ok() {
         0
     } else {
+        for step in [zygo_workspace::handoff::Step::Clear, zygo_workspace::handoff::Step::Resume] {
+            let _ = zygo_workspace::handoff::manual(&session, id, nonce, step);
+        }
+        let _ = zygo_workspace::handoff::notice_manual(&session, id, nonce);
         1
     }
 }

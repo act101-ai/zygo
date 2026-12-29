@@ -64,6 +64,81 @@ fn claimed(dir: &SessionDir) {
 
 #[cfg(unix)]
 #[test]
+fn manual_timeout_delivers_recovery_notice() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::handoff::{clear_timeout, notice_manual_with, reserve};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    dir.set_handoff_main("main").unwrap();
+    let path = dir.root.join("handoff-attempt.json");
+    std::fs::write(&path, r#"{"old_id":"main","nonce":"writer","last_confirmed_step":"clear_enter","phase":"clear_enter"}"#).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(reserve(&dir, "main", "writer").unwrap());
+    clear_timeout(&dir, "main", "writer").unwrap();
+    let script = temp.path().join("tmux");
+    let log = temp.path().join("notice");
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(notice_manual_with(&dir, "main", "writer", |notice| {
+        zygo_workspace::handoff::display_manual_notice(&script, std::path::Path::new("/socket"), "%1", notice)
+    })
+    .unwrap());
+    let displayed = std::fs::read_to_string(log).unwrap();
+    assert!(displayed.contains("display-message\n-l\n"));
+    assert!(!displayed.contains("send-keys"));
+    assert!(displayed.contains("clear_enter"));
+    assert!(displayed.contains("successor"));
+    assert!(displayed.contains("unsent text"));
+    assert!(displayed.contains("handoff.md"));
+}
+
+#[cfg(unix)]
+#[test]
+fn manual_notice_uses_literal_display_not_terminal_input() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("tmux");
+    let log = temp.path().join("calls");
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(zygo_workspace::handoff::display_manual_notice(&script, std::path::Path::new("/socket"), "%1", "notice #{danger}"));
+    let args = std::fs::read_to_string(log).unwrap();
+    assert!(args.contains("display-message\n-l\n"));
+    assert!(args.contains("notice #{danger}"));
+    assert!(!args.contains("send-keys"));
+}
+
+#[cfg(unix)]
+#[test]
+fn manual_notice_is_visible_without_terminal_input_or_file_contents() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::handoff::notice_manual_with;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    let path = dir.root.join("handoff-attempt.json");
+    std::fs::write(&path, r#"{"old_id":"main","nonce":"writer","last_confirmed_step":"text","phase":"manual","manual_action":"private-content"}"#)
+        .unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut displayed = Vec::new();
+    assert!(notice_manual_with(&dir, "main", "writer", |notice| {
+        displayed.push(notice.to_owned());
+        true
+    })
+    .unwrap());
+    assert_eq!(displayed.len(), 1);
+    let notice = &displayed[0];
+    assert!(notice.contains("text"));
+    assert!(notice.contains("unsent"));
+    assert!(notice.contains("manually"));
+    assert!(notice.contains("handoff.md"));
+    assert!(!notice.contains("private-content"));
+    assert!(!notice_manual_with(&dir, "main", "wrong", |_| panic!("wrong generation")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
 fn distinct_manual_generation_records_its_own_recovery() {
     use std::os::unix::fs::PermissionsExt;
     use zygo_workspace::handoff::{manual, reserve, Step};
@@ -71,7 +146,8 @@ fn distinct_manual_generation_records_its_own_recovery() {
     let dir = SessionDir::new(temp.path().join("session"));
     dir.create().unwrap();
     let path = dir.root.join("handoff-attempt.json");
-    std::fs::write(&path, r#"{"old_id":"previous","nonce":"previous-nonce","last_confirmed_step":"text","phase":"manual","manual_action":"old"}"#).unwrap();
+    std::fs::write(&path, r#"{"old_id":"previous","nonce":"previous-nonce","last_confirmed_step":"text","phase":"manual","manual_action":"old"}"#)
+        .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert!(reserve(&dir, "main", "writer").unwrap());
     manual(&dir, "main", "writer", Step::Clear).unwrap();
@@ -85,13 +161,20 @@ fn distinct_manual_generation_records_its_own_recovery() {
 #[test]
 fn distinct_generation_after_manual_can_send_and_cannot_replay() {
     use std::os::unix::fs::PermissionsExt;
-    use zygo_workspace::{handoff::{send_with, Outcome}, mux};
+    use zygo_workspace::{
+        handoff::{send_with, Outcome},
+        mux,
+    };
     let temp = tempfile::tempdir().unwrap();
     let dir = SessionDir::new(temp.path().join("session"));
     dir.create().unwrap();
     claimed(&dir);
     let state = dir.root.join("handoff-attempt.json");
-    std::fs::write(&state, r#"{"old_id":"previous","nonce":"previous-nonce","last_confirmed_step":"text","phase":"manual","manual_action":"inspect"}"#).unwrap();
+    std::fs::write(
+        &state,
+        r#"{"old_id":"previous","nonce":"previous-nonce","last_confirmed_step":"text","phase":"manual","manual_action":"inspect"}"#,
+    )
+    .unwrap();
     std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o600)).unwrap();
     let script = temp.path().join("tmux");
     let log = temp.path().join("calls");
