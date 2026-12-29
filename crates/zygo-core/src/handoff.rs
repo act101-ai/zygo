@@ -179,14 +179,12 @@ mod transfer {
         }
     }
 
-    fn file_identity(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<Option<Identity>> {
-        let file =
-            match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(dir.root.join("handoff.md"))
-            {
-                Ok(file) => file,
-                Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
-                Err(e) => return Err(e),
-            };
+    fn identity_at(path: &std::path::Path, id: &str, nonce: &str) -> io::Result<Option<Identity>> {
+        let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
+            Err(e) => return Err(e),
+        };
         let metadata = file.metadata()?;
         if !private(&metadata) || metadata.len() > 1024 * 1024 {
             return Ok(None);
@@ -217,16 +215,47 @@ mod transfer {
         Ok(Some(before))
     }
 
+    fn file_identity(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<Option<Identity>> {
+        identity_at(&dir.root.join("handoff.md"), id, nonce)
+    }
+
+    pub fn publish_file(dir: &SessionDir, id: &str, nonce: &str, tmp: tempfile::NamedTempFile) -> io::Result<()> {
+        let _lock = lock(dir)?;
+        if current(dir)?.as_deref() != Some(id) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "conversation changed"));
+        }
+        if load(dir)?.is_some_and(|s| s.session_id == id && (s.phase == "pending" || s.phase == "stopped")) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "handoff already pending or claimed"));
+        }
+        if identity_at(tmp.path(), id, nonce)?.is_none() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid handoff file"));
+        }
+        tmp.persist(dir.root.join("handoff.md")).map_err(|e| e.error)?;
+        let file_identity = file_identity(dir, id, nonce)?.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid handoff file"))?;
+        save(
+            dir,
+            &Transfer { file_identity, session_id: id.into(), writer_nonce: nonce.into(), one_use_nonce: String::new(), phase: "published".into() },
+        )
+    }
+
+    pub fn prepared(dir: &SessionDir, id: &str) -> io::Result<bool> {
+        let _lock = lock(dir)?;
+        let Some(state) = load(dir)? else { return Ok(false) };
+        Ok(state.session_id == id && file_identity(dir, id, &state.writer_nonce)?.as_ref() == Some(&state.file_identity))
+    }
+
     pub fn authorize(dir: &SessionDir, id: &str, writer_nonce: &str) -> io::Result<Option<String>> {
         let _lock = lock(dir)?;
         if current(dir)?.as_deref() != Some(id) || !consent(dir)? || id.contains('\n') || writer_nonce.contains('\n') || writer_nonce.is_empty() {
             return Ok(None);
         }
+        let Some(previous) = load(dir)? else { return Ok(None) };
+        if previous.phase != "published" || previous.session_id != id || previous.writer_nonce != writer_nonce {
+            return Ok(None);
+        }
         let Some(file_identity) = file_identity(dir, id, writer_nonce)? else { return Ok(None) };
-        if let Some(previous) = load(dir)? {
-            if previous.file_identity == file_identity || previous.writer_nonce == writer_nonce || previous.phase == "pending" {
-                return Ok(None);
-            }
+        if previous.file_identity != file_identity {
+            return Ok(None);
         }
         let code = ulid::Ulid::generate().to_string();
         save(
@@ -281,7 +310,17 @@ mod transfer {
 
 /// Authorize one tool call for a verified main conversation.
 #[cfg(unix)]
-pub use transfer::{authorize, request, stopped};
+pub use transfer::{authorize, prepared, publish_file, request, stopped};
+
+#[cfg(not(unix))]
+pub fn publish_file(dir: &SessionDir, _: &str, _: &str, tmp: tempfile::NamedTempFile) -> io::Result<()> {
+    tmp.persist(dir.root.join("handoff.md")).map_err(|e| e.error)?;
+    Ok(())
+}
+#[cfg(not(unix))]
+pub fn prepared(_: &SessionDir, _: &str) -> io::Result<bool> {
+    Ok(false)
+}
 
 /// Platforms without verified private file identity use manual handoff.
 #[cfg(not(unix))]

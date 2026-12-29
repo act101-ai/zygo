@@ -38,8 +38,13 @@ impl Tool for Handoff {
         } else {
             "manual"
         };
-        let action =
-            if state == "pending" { "End the turn to complete the handoff." } else { "Open the handoff file and transfer its contents manually." };
+        let action = if state == "pending" {
+            "End the turn to complete the handoff.".to_owned()
+        } else if path.is_empty() {
+            "No session path is available. Find the handoff file, run /clear, read it, verify its contents, and continue.".to_owned()
+        } else {
+            format!("Run /clear, read {path}, verify its contents, and continue.")
+        };
         Ok(json!({"state":state,"path":path,"action":action}))
     }
 }

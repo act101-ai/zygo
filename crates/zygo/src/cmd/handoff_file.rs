@@ -62,6 +62,6 @@ fn write_handoff() -> anyhow::Result<Value> {
     }
     tmp.as_file().sync_all()?;
     let path = dir.root.join("handoff.md");
-    tmp.persist(&path).map_err(|e| e.error)?;
+    zygo_core::handoff::publish_file(&dir, &session_id, &nonce, tmp)?;
     Ok(json!({"path": path, "session_id": session_id, "nonce": nonce}))
 }

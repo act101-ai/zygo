@@ -42,7 +42,7 @@ fn main_handoff_rewrite_and_single_stop_claim() {
     ] {
         write!(file, "## {key}\n\nvalue\n\n").unwrap();
     }
-    file.persist(dir.root.join("handoff.md")).unwrap();
+    zygo_core::handoff::publish_file(&dir, "main", "writer", file).unwrap();
     let worker = input(
         json!({"hook_event_name":"PreToolUse", "session_id":"main", "agent_id":"worker", "tool_name":"mcp__zygo__handoff", "tool_input":{"session_id":"main","nonce":"writer"}}),
     );
@@ -184,8 +184,6 @@ fn threshold_events_and_concurrent_stop() {
     let active = input(json!({"hook_event_name":"Stop","session_id":"main","stop_hook_active":true}));
     assert!(matches!(callback(&active, &dir).unwrap(), HookOutput::None));
     std::fs::write(dir.root.join("handoff.md"), "# Session handoff\n\nsession_id: main\n\nnonce: saved\n").unwrap();
-    assert!(matches!(callback(&stop, &dir).unwrap(), HookOutput::None));
-    std::fs::remove_file(dir.root.join("handoff.md")).unwrap();
     let results = thread::scope(|s| {
         (0..8)
             .map(|_| s.spawn(|| callback(&stop, &dir).unwrap().to_stdout()))

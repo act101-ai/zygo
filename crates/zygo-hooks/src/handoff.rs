@@ -1,7 +1,6 @@
 //! Threshold notifications for the main conversation.
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::io::Read;
 use std::time::Duration;
 
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
@@ -44,19 +43,7 @@ pub fn on_start(input: &HookInput, dir: &SessionDir) -> anyhow::Result<Option<St
 }
 
 fn prepared(dir: &SessionDir, id: &str) -> bool {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    let Ok(file) = options.open(dir.root.join("handoff.md")) else { return false };
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return false;
-    }
-    let mut prefix = Vec::new();
-    file.take(8192).read_to_end(&mut prefix).is_ok() && prefix.starts_with(format!("# Session handoff\n\nsession_id: {id}\n\nnonce: ").as_bytes())
+    zygo_core::handoff::prepared(dir, id).unwrap_or(false)
 }
 
 /// Add a threshold notice without changing other hooks' replies.
