@@ -284,7 +284,12 @@ fn silent_stream_emits_ping_on_deadline() {
         data_tx.send(format!("{first}\n\n")).unwrap();
         let visible = tokio::time::timeout(Duration::from_secs(3), response.chunk()).await.unwrap().unwrap().unwrap();
         assert!(String::from_utf8_lossy(&visible).contains("event: message_start"));
-        let reset_deadline = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let reset_deadline = loop {
+            let next = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            if next != ping_deadline {
+                break next;
+            }
+        };
         assert_eq!(reset_deadline, ping_deadline + Duration::from_secs(5));
         drop(response);
     });
