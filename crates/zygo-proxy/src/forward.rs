@@ -1023,7 +1023,7 @@ async fn run(
         headers.remove(CONTENT_LENGTH);
     }
     let keepalive = (translated && status.is_success() && sse_upstream && ctx.dialect == Dialect::Anthropic && mapper.is_some())
-        .then(|| Keepalive::new(Arc::new(RealPingClock)));
+        .then(|| Keepalive::new(ping_clock(&client_model)));
     if keepalive.is_some() {
         headers.remove(CONTENT_LENGTH);
     }
@@ -2017,9 +2017,51 @@ fn is_message(v: &Value) -> bool {
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const PING: &[u8] = b"event: ping\ndata: {\"type\":\"ping\"}\n\n";
 
+#[cfg(feature = "test-hooks")]
+pub trait PingClock: Send + Sync {
+    fn now(&self) -> Instant;
+    fn wait(&self, deadline: Instant) -> Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+}
+
+#[cfg(not(feature = "test-hooks"))]
 trait PingClock: Send + Sync {
     fn now(&self) -> Instant;
     fn wait(&self, deadline: Instant) -> Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+}
+
+#[cfg(feature = "test-hooks")]
+fn ping_clocks() -> &'static std::sync::Mutex<std::collections::HashMap<String, Arc<dyn PingClock>>> {
+    static CLOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<dyn PingClock>>>> = std::sync::OnceLock::new();
+    CLOCKS.get_or_init(Default::default)
+}
+
+/// Holds a test clock registration until dropped. Use a unique client model name per test.
+#[cfg(feature = "test-hooks")]
+pub struct PingClockRegistration(String);
+
+#[cfg(feature = "test-hooks")]
+impl Drop for PingClockRegistration {
+    fn drop(&mut self) {
+        ping_clocks().lock().unwrap().remove(&self.0);
+    }
+}
+
+/// Register a clock for requests with this client model name. Duplicate registrations are rejected.
+#[cfg(feature = "test-hooks")]
+pub fn register_ping_clock(model: impl Into<String>, clock: Arc<dyn PingClock>) -> PingClockRegistration {
+    let model = model.into();
+    let mut clocks = ping_clocks().lock().unwrap();
+    assert!(!clocks.contains_key(&model), "ping clock already registered for model");
+    clocks.insert(model.clone(), clock);
+    PingClockRegistration(model)
+}
+
+fn ping_clock(_model: &str) -> Arc<dyn PingClock> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(clock) = ping_clocks().lock().unwrap().get(_model).cloned() {
+        return clock;
+    }
+    Arc::new(RealPingClock)
 }
 
 struct RealPingClock;
