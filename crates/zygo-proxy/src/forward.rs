@@ -1027,7 +1027,8 @@ async fn run(
     if (lines || pending(slot).handoff_generation.is_some()) && status.is_success() && sse_upstream && !matches!(encode, Some(Encode::Whole(_))) {
         tee.arm_line_mode();
     }
-    if tee.line_mode() {
+    // Handoff-only line inspection does not change the response body.
+    if tee.line_mode() && lines {
         headers.remove(CONTENT_LENGTH);
     }
     let keepalive = (translated && status.is_success() && sse_upstream && ctx.dialect == Dialect::Anthropic && mapper.is_some())
