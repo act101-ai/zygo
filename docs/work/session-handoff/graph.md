@@ -65,3 +65,4 @@
 | 2026-12-29 | H8 attempt 2: one-use authorization accepted an old prompt when transfer state was missing. Require a matching locked publication from the private writer (D18), prevent replacement while pending or stopped, and verify concurrency and restart. |
 | 2026-12-29 | H9 attempt 1: Stop discarded the nonce and prepared cannot verify a claimed generation. Carry the claim to the deferred job and use a narrow locked core check (D19) before input. Keep delivery progress in a separate workspace record. |
 | 2026-12-29 | H10 attempt 1: sent_clear alone does not verify expiry and owner. Check both under the workspace attempt lock and commit successor inside that boundary (D20), preserving the previous main identifier across callback order. |
+| 2026-12-29 | completion review: 368f23755 |
