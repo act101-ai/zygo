@@ -1091,6 +1091,10 @@ impl Run<'_> {
                 return self.fail(1);
             }
         };
+        if !opts.now && ws.members.values().filter_map(|m| live_session(&opts.paths, m)).any(|root| crate::handoff::reserved(&root)) {
+            self.e(&format!("zygo: handoff is in progress for {name}"));
+            return self.fail(1);
+        }
         // FIX-29 rounds 2-3: the AU54 check of the saved socket, in every phase, before any use (as `up`).
         if let Err(e) = check_saved_socket(&ws) {
             self.e(&e.to_string());

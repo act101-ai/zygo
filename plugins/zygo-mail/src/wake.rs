@@ -288,6 +288,9 @@ pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_m
         Ok(None) => return fail(&"wake.lock not taken"),
         Err(e) => return fail(&e),
     };
+    if sys.sessions_dir().is_some_and(|dir| handoff_reserved(&dir.join(&session), sys.now_ms() / 1000)) {
+        return Outcome::Busy;
+    }
     if read_woken(&md.join(WAKE_FILE)).is_some_and(|w| within(now, w, gap_ms)) {
         return Outcome::Gap;
     }
@@ -314,6 +317,23 @@ pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_m
         log_error(p, now, &format!("mail wake {key}: wake.json not written: {e}"));
     }
     Outcome::Woken
+}
+
+/// An unreadable or invalid owner keeps the session reserved, as in the workspace sender.
+fn handoff_reserved(root: &std::path::Path, now: u64) -> bool {
+    let data = match fs::read(root.join("handoff-owner")) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    if data.len() > 16384 {
+        return true;
+    }
+    let Ok(owner) = serde_json::from_slice::<serde_json::Value>(&data) else { return true };
+    match (owner.get("expiry").and_then(|v| v.as_u64()), owner.get("old_id").and_then(|v| v.as_str()), owner.get("nonce").and_then(|v| v.as_str())) {
+        (Some(expiry), Some(_), Some(_)) => expiry > now,
+        _ => true,
+    }
 }
 
 /// The live session of a member (D14): the pending one when live, else the member's own; an id that is not ASCII
@@ -683,6 +703,21 @@ mod tests {
 
     fn errors(d: &Dir) -> String {
         fs::read_to_string(d.root.join(ID).join("errors.log")).unwrap_or_default()
+    }
+
+    #[test]
+    fn handoff_owner_blocks_wake_until_expiry() {
+        let (d, ws) = setup();
+        let mut f = Fake::good();
+        f.sessions_dir = Some(d.root.join("sessions"));
+        let session = d.root.join("sessions").join("s1");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("handoff-owner"), format!(r#"{{"expiry":{},"old_id":"s1","nonce":"n"}}"#, T0 / 1000 + 90)).unwrap();
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Busy);
+        assert!(f.sent().is_empty());
+        assert!(!d.root.join(ID).join("mail").join(KEY).join(WAKE_FILE).exists());
+        f.now += 90_000;
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
     }
 
     #[test]
