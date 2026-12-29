@@ -93,6 +93,7 @@ fn config(u: &str) -> String {
         "[role.code]\nmodel = \"gpt-test@codex\"\n[role.work]\nmodel = \"gpt-test@codex-work\"\n\
          [role.lead]\nmodel = \"claude-test-1@claude\"\n[role.gone]\nmodel = \"gpt-gone\"\n[role.lone]\nmodel = \"gpt-gone@codex-none\"\n\n",
     );
+    t += "[role.ping-silence]\nmodel = \"gpt-test@codex\"\n";
     t += "[role.blocked]\nmodel = \"gpt-blocked@blocked\"\n[provider.blocked]\nkind = \"codex\"\nbase_url = \"https://example.com\"\n";
     t += &format!("[[model]]\nid = \"gpt-blocked\"\n{FACTS}{}\n", route("blocked", "gpt-6.2-sol"));
     t += "[provider.codex-work]\nkind = \"codex\"\naccount = \"work\"\n\n";
@@ -191,6 +192,84 @@ fn mb(model: &str, stream: bool) -> Value {
 fn rows(t: &T, g: &SessionGrant, n: u64) -> Vec<RequestRow> {
     assert!(t.h.usage_written(n, Duration::from_secs(10)), "usage rows not written");
     Store::open(&t.d.path().join("data/usage.db")).unwrap().requests_for_session(&g.session).unwrap()
+}
+
+struct FakePingClock {
+    now: Arc<std::sync::Mutex<std::time::Instant>>,
+    changed: tokio::sync::watch::Sender<u64>,
+    waiting: std::sync::mpsc::Sender<()>,
+}
+
+impl FakePingClock {
+    fn advance(&self, duration: Duration) {
+        *self.now.lock().unwrap() += duration;
+        self.changed.send_modify(|generation| *generation += 1);
+    }
+}
+
+impl zygo_proxy::forward::PingClock for FakePingClock {
+    fn now(&self) -> std::time::Instant {
+        *self.now.lock().unwrap()
+    }
+
+    fn wait(&self, deadline: std::time::Instant) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        let mut changed = self.changed.subscribe();
+        let now = self.now.clone();
+        self.waiting.send(()).ok();
+        Box::pin(async move {
+            while *now.lock().unwrap() < deadline {
+                if changed.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+}
+
+#[test]
+fn silent_stream_emits_ping_on_deadline() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (finish_tx, finish_rx) = mpsc::channel();
+    let provider = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut request = [0; 8192];
+        socket.read(&mut request).unwrap();
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n: idle\n\n\r\n").unwrap();
+        let _ = finish_rx.recv_timeout(Duration::from_secs(3));
+        let _ = socket.write_all(b"0\r\n\r\n");
+    });
+    let t = setup_at(Some(addr));
+    let g = grant(&t);
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let (changed, _) = tokio::sync::watch::channel(0);
+    let clock = Arc::new(FakePingClock { now: Arc::new(std::sync::Mutex::new(std::time::Instant::now())), changed, waiting: waiting_tx });
+    let _registration = zygo_proxy::forward::register_ping_clock("ping-silence", clock.clone());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut response = client
+            .post(t.h.url().join(M).unwrap())
+            .header("x-zygo-token", g.token.as_str())
+            .header("x-zygo-session", g.session.as_str())
+            .header("authorization", BEARER)
+            .json(&mb("ping-silence", true))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        clock.advance(Duration::from_secs(15));
+        let chunk = tokio::time::timeout(Duration::from_secs(3), response.chunk()).await.unwrap().unwrap().unwrap();
+        assert_eq!(&chunk[..], b"event: ping\ndata: {\"type\":\"ping\"}\n\n");
+    });
+    finish_tx.send(()).ok();
+    provider.join().unwrap();
 }
 
 #[test]
