@@ -10,7 +10,7 @@ use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, St
 
 fn command(root: &Path, config: &str, args: &[&str]) -> Output {
     let config_path = root.join("config.toml");
-    std::fs::write(&config_path, config).unwrap();
+    std::fs::write(&config_path, format!("{config}\n[[marketplace]]\nname = 'zygo'\nref = ''\n")).unwrap();
     Command::new(env!("CARGO_BIN_EXE_zygo"))
         .env_clear()
         .env("HOME", root)
@@ -19,6 +19,8 @@ fn command(root: &Path, config: &str, args: &[&str]) -> Output {
         .env("XDG_CACHE_HOME", root.join("cache"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("ZYGO_CONFIG", config_path)
+        .env("ZYGO_NO_UPDATE_CHECK", "1")
+        .env("SHELL", "/bin/true")
         .env("PATH", format!("{}:/usr/bin:/bin", root.join("bin").display()))
         .current_dir(root)
         .args(args)
@@ -37,7 +39,7 @@ fn stub(root: &Path) {
     // Capture the session before the child invokes any startup hook.
     std::fs::write(
         &agent,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\ncp -R \"$ZYGO_SESSION_DIR\" \"$HOME/captured\"\n",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\nmkdir -m 700 -p \"$HOME/captured\"\ncp \"$ZYGO_SESSION_DIR/handoff-state.json\" \"$HOME/captured/\"\n",
     )
     .unwrap();
     std::fs::set_permissions(agent, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -79,7 +81,7 @@ fn launch_publishes_threshold_and_consent_before_hooks() {
         ("", None, None, false),
         ("[user]\nhandoff = '17'\n", None, Some(17), false),
         ("[profile.chosen]\nhandoff = '23'\n", None, Some(23), false),
-        ("[profile.chosen]\nhandoff = '23'\n", Some("31"), Some(31), true),
+        ("[profile.chosen]\nhandoff = '23'\n", Some("31"), Some(31), false),
         ("[user]\nhandoff = '17'\n", Some("off"), None, false),
         ("[user]\nhandoff = '17'\n", Some("bad"), Some(17), false),
     ] {
@@ -130,7 +132,7 @@ fn workspace_resume_preserves_source_and_runtime_override() {
         std::fs::create_dir_all(paths.data_dir.join("state")).unwrap();
         std::fs::create_dir_all(root.join(".local/state")).unwrap();
         symlink(paths.data_dir.join("state"), root.join(".local/state/zygo")).unwrap();
-        let kind: Agent = "claude".parse().unwrap();
+        let kind: Agent = "claude-code".parse().unwrap();
         let mut member = MemberRecord::new(kind);
         member.state = MemberState::Resumable;
         member.agent_session = Some("12345678-1234-1234-1234-123456789abc".into());
@@ -203,13 +205,13 @@ fn resume_command_reparses_explicit_count_and_off() {
             orig_args: &[],
             cwd: root,
         };
-        let line = build_resume_command("claude".parse().unwrap(), "12345678-1234-1234-1234-123456789abc", &input);
+        let line = build_resume_command("claude-code".parse().unwrap(), "12345678-1234-1234-1234-123456789abc", &input);
         let words: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(words[0], "zygo", "{line}");
         let out = command(root, "", &words[1..]);
         assert_success(&out);
         let sd = SessionDir::new(root.join("captured"));
         assert_eq!(zygo_core::handoff::threshold(&sd).unwrap(), if value == "off" { None } else { Some(41) });
-        assert_eq!(zygo_core::handoff::consent(&sd).unwrap(), value != "off");
+        assert!(!zygo_core::handoff::consent(&sd).unwrap());
     }
 }

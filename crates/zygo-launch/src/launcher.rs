@@ -1083,7 +1083,7 @@ impl Launcher {
                 out.line(&format!("zygo: {warning}"));
             }
             let explicit = matches!(source, Some("pane" | "launch" | "session"));
-            let consent = opts.member.is_some() && explicit && count.is_some();
+            let consent = opts.member.as_ref().is_some_and(|member| !member.direct) && explicit && count.is_some();
             if let Err(e) = zygo_core::handoff::publish(&sd, count, consent) {
                 out.line(&format!("zygo: cannot write handoff state: {e}"));
                 return signals::or_stopped(1);
@@ -1095,6 +1095,13 @@ impl Launcher {
             && let Err(e) = call(&sd, &session, &program, opts.member.as_ref(), &probe_env)
         {
             sd.append_log(&format!("session callback: {}", zygo_plugins::check::esc(&format!("{e:#}"))));
+            if adapter.agent().spec().id == crate::client::claude_code::ID {
+                let revoked = zygo_core::handoff::threshold(&sd).and_then(|count| zygo_core::handoff::set_threshold(&sd, count));
+                if let Err(e) = revoked {
+                    out.line(&format!("zygo: cannot revoke handoff consent: {e}"));
+                    return signals::or_stopped(1);
+                }
+            }
             if e.downcast_ref::<StopLaunch>().is_some() {
                 return signals::or_stopped(1);
             }
