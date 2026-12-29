@@ -32,10 +32,10 @@
 | C3 | Classify failed live and collected streams once | C2 | DONE | judgment | e353ad46c; acceptance pass |
 | C4 | Ping silent translated Messages streams | C3 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/C4; attempts=0 |
 | C5 | Document manual recovery without editing history | — | DONE | judgment | 6fc310aac; acceptance pass |
-| H1 | Prove clear and successor action outside and inside tmux | — | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H1; attempts=0 |
-| H2 | Install and use a private manual prompt | H1 | TODO | judgment | size=8 |
+| H1 | Prove clear and successor action outside and inside tmux | — | DONE | judgment | 5aff51bb9; acceptance pass |
+| H2 | Install and use a private manual prompt | H1 | DONE | judgment | 8301ce5e9; acceptance pass |
 | H3 | Count successful main requests per conversation | H1, C4 | TODO | judgment | size=8 |
-| H4 | Resolve and validate the threshold at every layer | H1 | TODO | judgment | size=8 |
+| H4 | Resolve and validate the threshold at every layer | H1 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H4; attempts=0 |
 | H5 | Launch and resume with the winning setting | H4 | TODO | judgment | size=13 |
 | H6 | Override the live setting without masking the skill | H2, H5 | TODO | judgment | size=8 |
 | H7 | Notify the lead and remind once at Stop | H3, H6 | TODO | judgment | size=8 |
@@ -53,3 +53,6 @@
 | 2026-12-28 | H1 attempt 1: isolated probe in both modes stopped after attach before SessionStart. Probe omitted dummy-key approval and workspace trust and did not check attach. Reuse isolated startup from lib.sh, verify client and drive the complete sequence. |
 | 2026-12-28 | H1 attempt 2: both clients attached but failed pane identity before SessionStart (0.61s). Attach is not proof of agent readiness. Launch directly and compare stable process identity after startup hook return and prompt readiness. |
 | 2026-12-28 | H1 attempt 3: direct launch and delayed identity check still stopped after client attach in both modes (9.15s). Without CLAUDE_CONFIG_DIR the disposable approval file was in the wrong location. Explicitly select the isolated config dir and report sanitized startup states. |
+| 2026-12-28 | H1 attempt 4: both reached resume submission return but no classified successor (9.68s). Mock joined reminder blocks with prompt and always sent JSON. Match exact user block, verify path in request, honor streaming and restrict tool access to scratch files. |
+| 2026-12-28 | H1 attempt 5: outside passed, inside verified successor action then exited 1 after pass (1.13s). Success printed before cleanup; possible scratch teardown race. Wait for pane exit, report sanitized errors, print success only after cleanup. |
+| 2026-12-28 | H4 attempt 1: repository input was removed before resolution. Triage confirmed the user-key filter must retain handoff; added repo_file.rs to the file list. Keep inherited values non-authorizing. |

@@ -1,0 +1,6 @@
+[
+  {"mode":"outside","phase":"original","version":"2.1.358 (Claude Code)","route":"/v1/messages","class":"main","worker_marker_present":false},
+  {"mode":"outside","phase":"successor","version":"2.1.358 (Claude Code)","route":"/v1/messages","class":"main","worker_marker_present":false},
+  {"mode":"inside","phase":"original","version":"2.1.358 (Claude Code)","route":"/v1/messages","class":"main","worker_marker_present":false},
+  {"mode":"inside","phase":"successor","version":"2.1.358 (Claude Code)","route":"/v1/messages","class":"main","worker_marker_present":false}
+]

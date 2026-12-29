@@ -23,8 +23,9 @@ pub mod doctor;
 pub mod down;
 pub mod gc;
 pub mod guards;
+pub mod handoff_file;
 pub mod help;
-pub mod hook;
+mod hook;
 pub mod init;
 pub mod learn;
 pub mod loadout;
@@ -349,6 +350,9 @@ pub(crate) fn bad_compact(agent: &str, v: &str) -> String {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Write a private handoff document
+    #[command(hide = true)]
+    HandoffFile,
     /// Launch Claude Code
     Claude(Launch),
     /// Launch OpenCode
@@ -870,6 +874,9 @@ pub fn run() -> i32 {
             e.exit()
         }
     };
+    if matches!(cli.command, Cmd::HandoffFile) {
+        return handoff_file::run();
+    }
     // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
     if let Some(code) = verb_gate(&cli.command) {
         return code;

@@ -32,8 +32,25 @@ pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput>
         return subagent_text(dir);
     }
     let v = SessionView::load(dir)?;
+    record_handoff_main(input, dir);
     end_run_at_clear(input, dir);
     Ok(output(v.agent, text_of(dir, &Paths::from_env(), &v, checkout_of(input).as_ref())))
+}
+
+/// Keep the main Claude conversation identity from the startup hook, never from a worker.
+fn record_handoff_main(input: &HookInput, dir: &SessionDir) {
+    if input.agent != Agent::DEFAULT
+        || input.has_agent_id
+        || input.cli_event.as_deref() == Some("subagent")
+        || input.event.as_deref() != Some("SessionStart")
+    {
+        return;
+    }
+    if let Some(id) = input.raw.get("session_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        if let Err(e) = dir.set_handoff_main(id) {
+            dir.append_log(&format!("handoff main session: {e}"));
+        }
+    }
 }
 
 /// Lead quick-edit design L§6.12, for a `SessionStart` of the main loop: `source` `clear` ends the execute run (the
@@ -598,6 +615,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         Err(e) => return Err(e),
     };
+    record_handoff_main(input, dir);
     let cleared =
         input.raw.pointer("/source").and_then(Value::as_str) == Some("clear") && matches!(v.agent.spec().session_text, SessionText::StartHook);
     if let Some(id) = agent_session_id(&input.raw) {
