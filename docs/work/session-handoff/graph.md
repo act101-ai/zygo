@@ -33,7 +33,7 @@
 | C4 | Ping silent translated Messages streams | C3 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/C4; attempts=0 |
 | C5 | Document manual recovery without editing history | — | DONE | judgment | 6fc310aac; acceptance pass |
 | H1 | Prove clear and successor action outside and inside tmux | — | DONE | judgment | 5aff51bb9; acceptance pass |
-| H2 | Install and use a private manual prompt | H1 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H2; attempts=0 |
+| H2 | Install and use a private manual prompt | H1 | DONE | judgment | 8301ce5e9; acceptance pass |
 | H3 | Count successful main requests per conversation | H1, C4 | TODO | judgment | size=8 |
 | H4 | Resolve and validate the threshold at every layer | H1 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H4; attempts=0 |
 | H5 | Launch and resume with the winning setting | H4 | TODO | judgment | size=13 |
