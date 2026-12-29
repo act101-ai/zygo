@@ -1022,6 +1022,11 @@ async fn run(
     if tee.line_mode() {
         headers.remove(CONTENT_LENGTH);
     }
+    let keepalive = (translated && status.is_success() && sse_upstream && ctx.dialect == Dialect::Anthropic && mapper.is_some())
+        .then(|| Keepalive::new(ping_clock(&client_model)));
+    if keepalive.is_some() {
+        headers.remove(CONTENT_LENGTH);
+    }
     zygo_headers(&mut headers, &resolved, &adjustments, ctx.redacted);
     let mut p = slot.take().expect("the usage row is pending until the response");
     p.row.status = upstream_status.as_u16();
@@ -1068,6 +1073,7 @@ async fn run(
         login_error,
         terminal: (c.provider.kind == ProviderKind::Codex && sse_upstream && !collect && upstream_status.is_success()).then(codex::Collector::new),
         stream_failure: false,
+        keepalive,
     };
     let mut out = Response::new(Body::from_stream(futures_util::stream::unfold(flow, next_chunk)));
     *out.status_mut() = status;
@@ -2008,6 +2014,84 @@ fn is_message(v: &Value) -> bool {
     v.get("type").and_then(Value::as_str) == Some("message") && v.get("content").is_some_and(Value::is_array)
 }
 
+const PING_INTERVAL: Duration = Duration::from_secs(15);
+const PING: &[u8] = b"event: ping\ndata: {\"type\":\"ping\"}\n\n";
+
+#[cfg(feature = "test-hooks")]
+pub trait PingClock: Send + Sync {
+    fn now(&self) -> Instant;
+    fn wait(&self, deadline: Instant) -> Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+}
+
+#[cfg(not(feature = "test-hooks"))]
+trait PingClock: Send + Sync {
+    fn now(&self) -> Instant;
+    fn wait(&self, deadline: Instant) -> Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+}
+
+#[cfg(feature = "test-hooks")]
+fn ping_clocks() -> &'static std::sync::Mutex<std::collections::HashMap<String, Arc<dyn PingClock>>> {
+    static CLOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<dyn PingClock>>>> = std::sync::OnceLock::new();
+    CLOCKS.get_or_init(Default::default)
+}
+
+/// Holds a test clock registration until dropped. Use a unique client model name per test.
+#[cfg(feature = "test-hooks")]
+pub struct PingClockRegistration(String);
+
+#[cfg(feature = "test-hooks")]
+impl Drop for PingClockRegistration {
+    fn drop(&mut self) {
+        ping_clocks().lock().unwrap().remove(&self.0);
+    }
+}
+
+/// Register a clock for requests with this client model name. Duplicate registrations are rejected.
+#[cfg(feature = "test-hooks")]
+pub fn register_ping_clock(model: impl Into<String>, clock: Arc<dyn PingClock>) -> PingClockRegistration {
+    let model = model.into();
+    let mut clocks = ping_clocks().lock().unwrap();
+    assert!(!clocks.contains_key(&model), "ping clock already registered for model");
+    clocks.insert(model.clone(), clock);
+    PingClockRegistration(model)
+}
+
+fn ping_clock(_model: &str) -> Arc<dyn PingClock> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(clock) = ping_clocks().lock().unwrap().get(_model).cloned() {
+        return clock;
+    }
+    Arc::new(RealPingClock)
+}
+
+struct RealPingClock;
+
+impl PingClock for RealPingClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn wait(&self, deadline: Instant) -> Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        Box::pin(tokio::time::sleep_until(deadline.into()))
+    }
+}
+
+struct Keepalive {
+    clock: Arc<dyn PingClock>,
+    deadline: Instant,
+}
+
+impl Keepalive {
+    fn new(clock: Arc<dyn PingClock>) -> Self {
+        let deadline = clock.now() + PING_INTERVAL;
+        Self { clock, deadline }
+    }
+
+    fn reset(&mut self) {
+        self.deadline = self.clock.now() + PING_INTERVAL;
+    }
+}
+
 /// The response body: upstream chunks through the mapper (a translated stream, §7.6) and the restore filter (injected
 /// nulls, §7.6), then the tee, then the Responses encoder (a Responses client, K§6.4.2); the usage row is written when it is dropped (stream end or client disconnect, §14).
 struct Flow {
@@ -2031,6 +2115,7 @@ struct Flow {
     login_error: Option<Option<Secret>>,
     terminal: Option<codex::Collector>,
     stream_failure: bool,
+    keepalive: Option<Keepalive>,
 }
 
 impl Flow {
@@ -2118,7 +2203,18 @@ impl Flow {
     /// One upstream read through the stages: the client's bytes (empty when there are none yet), or the read error.
     async fn step(&mut self) -> Result<Bytes, std::io::Error> {
         let f = self;
-        let next = f.upstream.next().await;
+        let next = if let Some(keepalive) = &mut f.keepalive {
+            tokio::select! {
+                biased;
+                next = f.upstream.next() => next,
+                _ = keepalive.clock.wait(keepalive.deadline) => {
+                    keepalive.reset();
+                    return Ok(Bytes::from_static(PING));
+                }
+            }
+        } else {
+            f.upstream.next().await
+        };
         if let Some(mut terminal) = f.terminal.take() {
             match &next {
                 Some(Ok(chunk)) => match terminal.push(chunk) {
@@ -2194,6 +2290,14 @@ impl Flow {
         };
         let out = encoded(encode, out, *done);
         rctx.usage = tee.usage();
+        if let Some(keepalive) = &mut f.keepalive {
+            if !out.is_empty() {
+                keepalive.reset();
+            } else if !f.done && keepalive.clock.now() >= keepalive.deadline {
+                keepalive.reset();
+                return Ok(Bytes::from_static(PING));
+            }
+        }
         Ok(out)
     }
 }

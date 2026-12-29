@@ -14,6 +14,7 @@ pub fn is_reserved(marketplace: &str, plugin: &str) -> bool {
 }
 
 const SKILL: &str = include_str!("../embedded/skills/zygo-cli/SKILL.md");
+const HANDOFF_SKILL: &str = include_str!("../embedded/skills/handoff/SKILL.md");
 
 /// A double-quoted YAML scalar.
 fn quoted(s: &str) -> String {
@@ -30,6 +31,7 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
     let mut out = vec![
         (".claude-plugin/plugin.json".to_string(), serde_json::to_vec_pretty(&manifest).unwrap_or_default()),
         ("skills/zygo-cli/SKILL.md".to_string(), SKILL.as_bytes().to_vec()),
+        ("skills/handoff/SKILL.md".to_string(), HANDOFF_SKILL.as_bytes().to_vec()),
         (
             "work-sizes/dumpling.md".to_string(),
             format!("+++\nname = \"Dumpling\"\nsymbol = \"🥟\"\nscale = [1, 2, 3, 5, 8, 13, 20]\n+++\n{}", include_str!("../../../docs/sizing.md"))
