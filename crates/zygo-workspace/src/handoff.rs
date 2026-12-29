@@ -518,7 +518,7 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
                     if mux.display(&target, "#{pane_dead}|#{pane_current_command}").ok().as_deref() != Some("0|claude") {
                         return false;
                     }
-                    if crate::mail::wake::ready_at(&dir.root, SystemTime::now(), Duration::from_secs(2)) != crate::mail::wake::Ready::Idle {
+                    if crate::mail::wake::sender_ready_at(&dir.root, SystemTime::now(), Duration::from_secs(2)) != crate::mail::wake::Ready::Idle {
                         return false;
                     }
                     let mut command = std::process::Command::new("tmux");

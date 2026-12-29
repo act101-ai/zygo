@@ -1,6 +1,35 @@
 use zygo_core::session_dir::SessionDir;
 use zygo_workspace::handoff::sent_clear;
 
+#[test]
+fn sender_requires_checked_proxy_idle_without_changing_mail() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, SystemTime};
+    use zygo_workspace::mail::wake::{ready_at, sender_ready_at, Ready};
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("token"), "t").unwrap();
+    std::fs::write(dir.path().join("activity.json"), r#"{"version":1,"busy":false}"#).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write(dir.path().join("url"), format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let server = std::thread::spawn(move || {
+        for mut stream in listener.incoming().take(2).flatten() {
+            let mut byte = [0];
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                request.push(byte[0]);
+            }
+            let body = serde_json::to_string(&zygo_proxy::client::SessionStatus::default()).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        }
+    });
+    let now = SystemTime::now();
+    assert_eq!(ready_at(dir.path(), now, Duration::from_secs(2)), Ready::Idle);
+    assert_eq!(sender_ready_at(dir.path(), now, Duration::from_secs(2)), Ready::Busy);
+    server.join().unwrap();
+}
+
 #[cfg(unix)]
 fn claimed(dir: &SessionDir) {
     use std::io::Write;
