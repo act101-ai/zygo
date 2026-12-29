@@ -39,7 +39,7 @@
 | H5 | Launch and resume with the winning setting | H4 | DONE | judgment | 121947e69; acceptance pass |
 | H6 | Override the live setting without masking the skill | H2, H5 | DONE | judgment | 171a0b963; acceptance pass |
 | H7 | Notify the lead and remind once at Stop | H3, H6 | DONE | judgment | ec743ac21; acceptance pass |
-| H8 | Arm one fresh prompt and finish the prepared turn | H7 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H8; attempts=0 |
+| H8 | Arm one fresh prompt and finish the prepared turn | H7 | DONE | judgment | b903c06b3; acceptance pass |
 | H9 | Send clear safely after Stop | H8 | TODO | judgment | size=20 · Requires evidence of autonomous consent and pane control. |
 | H10 | Confirm the new conversation and update restore | H9 | TODO | judgment | size=8 |
 | H11 | Submit once and match the successor prompt | H10 | TODO | judgment | size=13 |
