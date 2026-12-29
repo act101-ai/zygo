@@ -49,3 +49,17 @@ These are proposed checks for implementation, not results. **First prove the ter
 | `cargo test -p zygo-plugins --test handoff_skill` | Check the installed skill name, manual instructions, file content and work graph reentry. |
 | `cargo test -p zygo-mcp --test handoff` | An incomplete or stale file cannot arm the transfer. Duplicate calls for the same conversation produce a single pending request. |
 | `cargo test -p zygo-hooks --test handoff` | Simulate threshold crossings, a stop without tools, active workers, mail and shutdown, wrong panes, partial sends and duplicate events. Verify the order of both sends and manual recovery without a second clear. |
+
+## Compaction and provider outcomes
+
+The reported symptoms for high-effort lead compactions through Codex with a long context are a silent wait of about 300 seconds, a nonstreaming retry, a faster HTTP 200 with zero usage, a local 503 and compaction again on resume. These are user reports, not proven causes. Proposed D10 records the final provider or transport outcome once, with bounded, redacted diagnostics and no request content or secrets. A valid zero-usage response and cancellation are not evidence of failure. Preserve the actual HTTP status, including 200 after headers. Classify adjustments separately. Test live and collected routes, including fallback and repeated terminal signals.
+
+Proposed D11 caps effort at medium only for translated OpenAI and Codex compactions, without raising lower, disabled or absent effort. Preserve forced Codex fields. Test the final outgoing body, retries, collected replies, unsupported levels, ordinary traffic, unmarked requests and native routes. Do not add reasoning summaries.
+
+## Stream liveness
+
+Proposed D11 adds a ping every 15 seconds without visible output on successful translated Anthropic event streams. Visible output resets the deadline; upstream activity that produces no visible output does not. Test both live and collected routes, timer races, cancellation, terminal events and unchanged accounting. Do not send early 200 headers. The collected route receives no pings. A collected Codex retry still waits for completion before headers and can time out.
+
+## Manual recovery
+
+Proposed D12 documents recovery without editing history. Synthetic one-million-token usage can persist and cause compaction on resume; changing the threshold does not rewrite history. If responsive, save a private prompt and verify it before `/clear`. If blocked, preserve the original session, start a fresh session without resume and provide verified work context manually. Verify the workspace, outstanding duties and state before continuing. Do not require another successful call in the blocked session or depend on the handoff skill.

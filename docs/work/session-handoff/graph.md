@@ -1,18 +1,20 @@
-# Session handoff Work Graph
+# Session handoff and compaction recovery Work Graph
 
 <!-- work-graph -->
 
-**Goal:** Give a fresh Claude Code lead the current duties through a private prompt, manually anywhere or automatically in the same verified autonomous pane.
+**Goal:** Give a fresh Claude Code lead the current duties through a private prompt, and address reported compaction and provider failure symptoms.
 **Authority:** design.md, decisions.md, CLAUDE.md, docs/sizing.md
 **Run:** parallel=3 · worktrees=.worktrees/session-handoff/ · disk-per-node=—
 **Workflows:** Scoped configuration and precedence checks, crate-specific verification and work sizing — CLAUDE.md, docs/sizing.md.
 
 ## Global constraints
 
-- Prove the real Stop → /clear → successor action from outside and inside tmux before implementation. Reuse the client. Neither a skipped case nor simulated terminal evidence proves this — design.md §Acceptance, D4, D5.
+- Prove the real Stop → /clear → successor action from outside and inside tmux before handoff implementation. Reuse the client. Neither a skipped case nor simulated terminal evidence proves this — design.md §Acceptance, D4, D5.
 - Use `/zygo:handoff` and the private session file only. Context grants no authority. Keep manual use independent of tmux and the threshold — design.md §What crosses the boundary, D2.
 - Default off. Count successful main calls once, retain across compaction, reset on a fresh conversation. One Stop reminder at most. No input on the count or file alone — design.md §When to hand off, D3, D6, D7.
-- Only a managed Claude Code pane with a positive count explicitly set on its loadout pane, `--handoff` launch flag or `zygo handoff` runtime command is opted in to autonomous input. Inherited positive counts allow reminders and a manual file only. Preserve provenance on resume; off revokes consent even during transfer. Uncertain state means preserve the file, explain the last confirmed step and remaining action, never resend blindly — design.md §How the transfer works, D8, proposed D9.
+- Only a managed Claude Code pane with a positive count explicitly set on its loadout pane, `--handoff` launch flag or `zygo handoff` runtime command is opted in to autonomous input. Inherited positive counts allow reminders and a manual file only. Preserve provenance on resume; off revokes consent even during transfer. Uncertain state means preserve the file, explain the last confirmed step and remaining action, never resend blindly — design.md §How the transfer works, D8, D9.
+
+- Apply proposed D10–D12 and design.md §Compaction and provider outcomes, §Stream liveness and §Manual recovery to the C nodes. H1 does not block C work.
 
 ## Verification floor
 
@@ -25,9 +27,14 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
+| C1 | Limit translated compaction effort | — | TODO | judgment | size=8 |
+| C2 | Record final provider and transport failures | C1 | TODO | judgment | size=13 |
+| C3 | Classify failed live and collected streams once | C2 | TODO | judgment | size=13 |
+| C4 | Ping silent translated Messages streams | C3 | TODO | judgment | size=8 |
+| C5 | Document manual recovery without editing history | — | TODO | judgment | size=2 |
 | H1 | Prove clear and successor action outside and inside tmux | — | TODO | judgment | size=13 · Missing or failed live evidence can reshape automation. |
 | H2 | Install and use a private manual prompt | H1 | TODO | judgment | size=8 |
-| H3 | Count successful main requests per conversation | H1 | TODO | judgment | size=8 |
+| H3 | Count successful main requests per conversation | H1, C4 | TODO | judgment | size=8 |
 | H4 | Resolve and validate the threshold at every layer | H1 | TODO | judgment | size=8 |
 | H5 | Launch and resume with the winning setting | H4 | TODO | judgment | size=13 |
 | H6 | Override the live setting without masking the skill | H2, H5 | TODO | judgment | size=8 |
@@ -41,4 +48,5 @@
 
 | Date | Event |
 |------|-------|
+| 2026-12-28 | Add compaction and recovery work: 44; revised total 164. D10–D12 are proposed. |
 | 2026-12-28 | Draft from design.md and D2–D8. Spec estimate above 20, split per docs/sizing.md. Planned: proof 13, manual 8, counting and settings 37, notices and readiness 21, transfer 41; total 120. No live result claimed. |
