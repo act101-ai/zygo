@@ -29,7 +29,7 @@ pub struct VerbSpec {
 const PLAIN: VerbSpec =
     VerbSpec { name: "", args: "", summary: "", scope: Scope::None, slash_args: None, slash_body: None, shell_fallback: true, raw_args: false };
 
-static SPECS: [VerbSpec; 22] = [
+static SPECS: [VerbSpec; 23] = [
     VerbSpec { name: "help", args: "[<verb>]", summary: "Every verb with its arguments and current value; with a verb, its details", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "status", args: "", summary: "As `zygo status`", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "usage", args: "", summary: "The session's savings", scope: Scope::None, ..PLAIN },
@@ -123,6 +123,7 @@ static SPECS: [VerbSpec; 22] = [
         scope: Scope::NextLaunch,
         ..PLAIN
     },
+    VerbSpec { name: "handoff", args: "<count|off>", summary: "Set the session handoff threshold", scope: Scope::Session, ..PLAIN },
 ];
 
 pub static VERB_SPECS: &[VerbSpec] = &SPECS;

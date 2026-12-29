@@ -41,6 +41,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("status"),
         verb("usage"),
         verb("compact"),
+        verb("handoff"),
         verb("redaction"),
         verb("guards"),
         // The toggle verb of the plugin `zygo-work` (PH-24): it writes the `[features]` key `work_units` (user config)

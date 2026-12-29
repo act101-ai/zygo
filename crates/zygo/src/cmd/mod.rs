@@ -24,6 +24,7 @@ pub mod down;
 pub mod gc;
 pub mod guards;
 pub mod handoff_file;
+mod handoff;
 pub mod help;
 mod hook;
 pub mod init;
@@ -353,6 +354,8 @@ enum Cmd {
     /// Write a private handoff document
     #[command(hide = true)]
     HandoffFile,
+    /// Set the session handoff threshold
+    Handoff(VerbArgs),
     /// Launch Claude Code
     Claude(Launch),
     /// Launch OpenCode

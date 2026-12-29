@@ -67,6 +67,7 @@ pub static VERBS: &[Verb] = &[
     Verb { spec: &VERB_SPECS[19], handler: super::decision::verb, now: None },
     Verb { spec: &VERB_SPECS[20], handler: super::mail::verb, now: None },
     Verb { spec: &VERB_SPECS[21], handler: super::work_size::verb, now: None },
+    Verb { spec: &VERB_SPECS[22], handler: super::handoff::verb, now: None },
 ];
 
 /// One session setting (§17.1, §6.1 layer 7).
