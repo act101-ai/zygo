@@ -32,7 +32,7 @@ def hook():
     root = pathlib.Path(os.environ["HANDOFF_ROOT"])
     name = event.get("hook_event_name", "unknown")
     observation = {"event": name, "source": event.get("source"),
-                   "session_id": event.get("session_id"), "boundary": "enter"}
+                   "session_id": event.get("session_id"), "boundary": "enter", "pid": os.getpid()}
     if name == "UserPromptSubmit":
         observation["prompt_matches"] = event.get("prompt") == PROMPT
     record(root, observation)
@@ -140,9 +140,13 @@ def main(mode):
         handoff.chmod(0o600)
         server.root = root
         server.mode = mode
-        server.version = "unrecorded"
+        server.version = "unavailable"
         server.challenge = challenge
-        (home / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True}))
+        project = {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}
+        (home / ".claude" / ".claude.json").write_text(json.dumps({
+            "hasCompletedOnboarding": True, "numStartups": 5, "theme": "dark",
+            "customApiKeyResponses": {"approved": ["dummy"], "rejected": []},
+            "projects": {str(work.resolve()): project, str(work): project}}))
         driver = pathlib.Path(__file__).resolve()
         command = f"{sys.executable} -I {driver} --hook"
         hooks = {name: [{"hooks": [{"type": "command", "command": command}]}]
@@ -158,28 +162,106 @@ def main(mode):
         client = None
         master = None
         last = "isolated provider started"
+        deadline = time.monotonic() + 8.5
+        observations = []
+
+        def tm(*args):
+            return subprocess.check_output(tmux + list(args), env=env, text=True, stderr=subprocess.DEVNULL).strip()
+
+        def events():
+            path = root / "events"
+            return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+        def wait_for(predicate, label):
+            nonlocal last
+            while time.monotonic() < deadline:
+                value = predicate()
+                if value:
+                    last = label
+                    observations.append(label)
+                    return value
+                time.sleep(0.03)
+            raise TimeoutError(label)
+
+        def returned(event):
+            try:
+                os.kill(event["pid"], 0)
+                return False
+            except ProcessLookupError:
+                return True
+
+        def hook_done(name, source=None):
+            found = [e for e in events() if e["event"] == name and e.get("boundary") == "output_complete"
+                     and (source is None or e.get("source") == source)]
+            return found[-1] if found and returned(found[-1]) else None
+
+        def identity():
+            pane = tm("display-message", "-p", "-t", "probe", "#{socket_path}|#{session_id}|#{window_id}|#{pane_id}|#{pane_pid}|#{pane_current_path}")
+            clients = tm("list-clients", "-F", "#{client_pid}|#{client_tty}|#{session_id}")
+            return pane, clients
+
+        def send(text):
+            tm("send-keys", "-t", "probe", "-l", "--", text)
+            tm("send-keys", "-t", "probe", "Enter")
+
         try:
+            server.version = subprocess.check_output(["claude", "--version"], env=env, text=True, timeout=1, stderr=subprocess.DEVNULL).strip()
             subprocess.run(tmux + ["new-session", "-d", "-s", "probe", "-c", str(work),
                                    "claude --dangerously-skip-permissions"], env=env,
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            last = "private tmux session started"
+            if mode == "inside":
+                tm("new-session", "-d", "-s", "staging", "-c", str(work))
             master, slave = pty.openpty()
-            client = subprocess.Popen(tmux + ["attach-session", "-t", "probe"], env=env,
+            client = subprocess.Popen(tmux + ["attach-session", "-t", "staging" if mode == "inside" else "probe"], env=env,
                                       stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
             os.close(slave)
-            last = "private client attach started"
-            deadline = time.monotonic() + 3.5
-            while time.monotonic() < deadline:
-                if (root / "events").exists():
-                    events = [json.loads(line) for line in (root / "events").read_text().splitlines()]
-                    if any(e["event"] == "SessionStart" for e in events):
-                        last = "main SessionStart observed"
-                        break
-                time.sleep(0.05)
-            print(f"{mode}: unavailable; last observation: {last}; needed: ordered live handoff and action proof")
-            return 1
-        except (OSError, subprocess.SubprocessError) as error:
-            print(f"{mode}: unavailable; last observation: {last}; needed: isolated terminal setup ({type(error).__name__})")
+            wait_for(lambda: tm("list-clients", "-F", "#{client_tty}") or None, "client attached")
+            if mode == "inside":
+                tm("switch-client", "-t", "probe")
+            before = identity()
+            if len(before[1].splitlines()) != 1:
+                raise RuntimeError("expected one attached client")
+            start = wait_for(lambda: hook_done("SessionStart"), "original hook returned")
+            wait_for(lambda: "❯" in tm("capture-pane", "-p", "-t", "probe"), "original pane ready")
+            send("Reply ready.")
+            stop = wait_for(lambda: hook_done("Stop"), "original Stop hook returned")
+            if stop.get("session_id") != start.get("session_id") or not start.get("session_id"):
+                raise RuntimeError("original session identity mismatch")
+            wait_for(lambda: "❯" in tm("capture-pane", "-p", "-t", "probe"), "original turn ready")
+            send("/clear")
+            observations.append("clear literal and Enter sent")
+            successor = wait_for(lambda: hook_done("SessionStart", "clear"), "clear hook returned")
+            if not successor.get("session_id") or successor["session_id"] == start["session_id"]:
+                raise RuntimeError("successor session identity mismatch")
+            wait_for(lambda: "❯" in tm("capture-pane", "-p", "-t", "probe"), "successor pane ready")
+            if identity() != before:
+                raise RuntimeError("terminal identity changed")
+            send(PROMPT)
+            observations.append("resume literal and Enter sent")
+            submission = wait_for(lambda: hook_done("UserPromptSubmit") if any(e.get("prompt_matches") for e in events()) else None,
+                                  "resume submission hook returned")
+            if not submission.get("prompt_matches") or submission.get("session_id") != successor["session_id"]:
+                raise RuntimeError("resume submission mismatch")
+            proof = work / "handoff-proof"
+            wait_for(lambda: proof.exists() and challenge in proof.read_text(), "successor action verified")
+            if identity() != before:
+                raise RuntimeError("terminal identity changed after action")
+            trace = events()
+            relevant = [e for e in trace if e.get("boundary") == "enter"]
+            names = [(e["event"], e.get("source")) for e in relevant]
+            expected = [("SessionStart", start.get("source")), ("UserPromptSubmit", None),
+                        ("Stop", None), ("SessionStart", "clear"), ("UserPromptSubmit", None)]
+            if names[:len(expected)] != expected:
+                raise RuntimeError("hook event order mismatch")
+            leads = [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present")}
+                     for e in trace if e["event"] == "provider"]
+            if not {"original", "successor"}.issubset({e["phase"] for e in leads}):
+                raise RuntimeError("missing lead request classification")
+            print(json.dumps({"mode": mode, "outcome": "pass", "version": server.version,
+                              "observations": observations, "lead_shape": leads}))
+            return 0
+        except (OSError, subprocess.SubprocessError, RuntimeError, TimeoutError) as error:
+            print(json.dumps({"mode": mode, "outcome": "unavailable", "last_observation": last, "observations": observations, "needed": str(error) if isinstance(error, (RuntimeError, TimeoutError)) else type(error).__name__, "lead_shape": [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present")} for e in events() if e["event"] == "provider"]}))
             return 1
         finally:
             subprocess.run(tmux + ["kill-server"], env=env, stdout=subprocess.DEVNULL,
