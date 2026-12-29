@@ -662,7 +662,7 @@ fn terminal(block: &[u8]) -> Option<Ended> {
     let v: Value = serde_json::from_str(&data.join("\n")).ok()?;
     match v.get("type").and_then(Value::as_str) {
         Some("response.completed" | "response.incomplete") => v.get("response").filter(|r| r.is_object()).cloned().map(Ended::Response),
-        Some("response.failed") => {
+        Some("response.failed" | "error") => {
             let message = v.pointer("/response/error/message").or_else(|| v.pointer("/error/message"));
             Some(Ended::Failed(message.and_then(Value::as_str).map(str::to_owned)))
         }

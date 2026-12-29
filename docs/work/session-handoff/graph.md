@@ -27,11 +27,11 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| C1 | Limit translated compaction effort | — | IN-PROGRESS | judgment | wt .worktrees/session-handoff/C1; attempts=0 |
-| C2 | Record final provider and transport failures | C1 | TODO | judgment | size=13 |
-| C3 | Classify failed live and collected streams once | C2 | TODO | judgment | size=13 |
-| C4 | Ping silent translated Messages streams | C3 | TODO | judgment | size=8 |
-| C5 | Document manual recovery without editing history | — | IN-PROGRESS | judgment | wt .worktrees/session-handoff/C5; attempts=0 |
+| C1 | Limit translated compaction effort | — | DONE | judgment | 636bb3421; acceptance pass |
+| C2 | Record final provider and transport failures | C1 | DONE | judgment | 006fa74d7; acceptance pass |
+| C3 | Classify failed live and collected streams once | C2 | DONE | judgment | e353ad46c; acceptance pass |
+| C4 | Ping silent translated Messages streams | C3 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/C4; attempts=0 |
+| C5 | Document manual recovery without editing history | — | DONE | judgment | 6fc310aac; acceptance pass |
 | H1 | Prove clear and successor action outside and inside tmux | — | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H1; attempts=0 |
 | H2 | Install and use a private manual prompt | H1 | TODO | judgment | size=8 |
 | H3 | Count successful main requests per conversation | H1, C4 | TODO | judgment | size=8 |
@@ -50,3 +50,8 @@
 |------|-------|
 | 2026-12-28 | Add compaction and recovery work: 44; revised total 164. D10–D12 approved. |
 | 2026-12-28 | Draft from design.md and D2–D8. Spec estimate above 20, split per docs/sizing.md. Planned: proof 13, manual 8, counting and settings 37, notices and readiness 21, transfer 41; total 120. No live result claimed. |
+| 2026-12-28 | H1 attempt 1: isolated probe in both modes stopped after attach before SessionStart. Probe omitted dummy-key approval and workspace trust and did not check attach. Reuse isolated startup from lib.sh, verify client and drive the complete sequence. |
+| 2026-12-28 | H1 attempt 2: both clients attached but failed pane identity before SessionStart (0.61s). Attach is not proof of agent readiness. Launch directly and compare stable process identity after startup hook return and prompt readiness. |
+| 2026-12-28 | H1 attempt 3: direct launch and delayed identity check still stopped after client attach in both modes (9.15s). Without CLAUDE_CONFIG_DIR the disposable approval file was in the wrong location. Explicitly select the isolated config dir and report sanitized startup states. |
+| 2026-12-28 | H1 attempt 4: both reached resume submission return but no classified successor (9.68s). Mock joined reminder blocks with prompt and always sent JSON. Match exact user block, verify path in request, honor streaming and restrict tool access to scratch files. |
+| 2026-12-28 | H1 attempt 5: outside passed, inside verified successor action then exited 1 after pass (1.13s). Success printed before cleanup; possible scratch teardown race. Wait for pane exit, report sanitized errors, print success only after cleanup. |

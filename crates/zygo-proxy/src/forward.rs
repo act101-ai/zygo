@@ -19,7 +19,7 @@ use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, Seq
 use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zygo_config::keys::Secret;
-use zygo_config::{Catalog, Dialect, Facts, Family, Prices, Provider, ProviderKind, SchemaRule, TokenUsage};
+use zygo_config::{Catalog, Dialect, Effort, Facts, Family, Prices, Provider, ProviderKind, SchemaRule, TokenUsage};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RedactionCount, RequestRow};
@@ -295,6 +295,12 @@ impl Drop for Pending {
     }
 }
 
+fn outcome(p: &mut Pending, kind: &str) {
+    p.row.adjustments.push(format!("provider_outcome:{kind}"));
+    let head = format!(r#"{{"error":{{"type":"{kind}","message":"upstream request failed"}}}}"#).into_bytes();
+    p.upstream_error = Some(ErrorCapture { head, credential: None, session: p.session.clone() });
+}
+
 fn names(a: &[Adjustment]) -> Vec<String> {
     a.iter().map(|a| a.0.clone()).collect()
 }
@@ -372,7 +378,12 @@ async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, re
         Ok(r) => r,
         Err(e) => {
             if let Some(p) = slot.as_mut() {
-                p.row.status = e.status.as_u16();
+                if p.row.status == 0 {
+                    p.row.status = e.status.as_u16();
+                }
+                if e.code == "zygo_provider_unavailable" && p.upstream_error.is_none() {
+                    p.row.adjustments.push("provider_outcome:provider_unavailable".into());
+                }
                 p.row.latency_ms = ms(&app, start);
             }
             error_response(&e, route)
@@ -611,6 +622,7 @@ async fn run(
     let test_hosts: &[String] = &app.test_hosts;
     #[cfg(not(feature = "test-hooks"))]
     let test_hosts: &[String] = &[];
+    let mut transport_failed = false;
     for i in 0..ctx.candidates.len() {
         let c = &ctx.candidates[i];
         // count_tokens is not translated (§7.3).
@@ -645,8 +657,10 @@ async fn run(
         // A translation error is this candidate's failure (§7.6); with no candidate attempted it is the reply (§7.3 note (d)).
         // The `codex` kind: the forced fields of PA1 on the body the candidate gets (A§5.6 item 4).
         let (body, extra, nulls) = match attempt_body(&mut ctx.body, &ctx.raw, ctx.changed, c, ctx.dialect, &rw).and_then(|(b, e, n)| {
-            if chatgpt {
-                codex::force_fields(&b).map(|b| (b, e, n))
+            let b = if chatgpt { codex::force_fields(&b)? } else { b };
+            let marked = s.agent.spec().compaction_header.is_some_and(|h| ctx.headers.contains_key(h));
+            if marked && ctx.dialect == Dialect::Anthropic && matches!(c.dialect, Dialect::Openai | Dialect::OpenaiChat) {
+                cap_compaction_effort(&b, &ctx.body, c.dialect, rw.facts).map(|b| (b, e, n))
             } else {
                 Ok((b, e, n))
             }
@@ -680,9 +694,12 @@ async fn run(
                 served = Some((r, i, extra, nulls));
                 break;
             }
-            Err(e) if e.is_connect() => {}
+            Err(e) if e.is_connect() => {
+                transport_failed = true;
+            }
             // Request bytes went out: no retry (§7.3 note). Keep any earlier 429/5xx response if present.
             Err(_) => {
+                transport_failed = true;
                 break;
             }
         }
@@ -706,12 +723,23 @@ async fn run(
             if attempted && unpinned {
                 pins().remove(&model);
             }
+            if transport_failed {
+                outcome(pending(slot), "transport_failure");
+            }
             return Err(refused.filter(|_| !attempted).unwrap_or_else(unavailable));
         }
     };
     let c = &ctx.candidates[i];
 
     let mut status = resp.status();
+    let upstream_status = status;
+    if c.provider.kind == ProviderKind::Codex {
+        let p = pending(slot);
+        p.row.status = status.as_u16();
+        if !status.is_success() {
+            outcome(p, "provider_rejection");
+        }
+    }
     // The upstream `content-length`: a body that reached it is finished although the server stops polling (FIX-10).
     let body_len = resp.content_length();
     // The Codex backend sends its 2xx stream with no content-type (PA1 `response_content_type` null; the live run of
@@ -996,13 +1024,15 @@ async fn run(
     }
     zygo_headers(&mut headers, &resolved, &adjustments, ctx.redacted);
     let mut p = slot.take().expect("the usage row is pending until the response");
-    p.row.status = status.as_u16();
+    p.row.status = upstream_status.as_u16();
     p.row.latency_ms = ms(app, start);
     p.row.provider = c.provider.name.clone();
     // A-D28: the column records a subscription route; such a route has no price, so the row costs 0 and the session
     // spend takes the notional price.
     p.row.passthrough = c.provider.kind.is_subscription();
+    let outcome_adjustments = std::mem::take(&mut p.row.adjustments);
     p.row.adjustments = names(&adjustments);
+    p.row.adjustments.extend(outcome_adjustments.into_iter().filter(|a| a.starts_with("provider_outcome:")));
     let subscription = c.provider.kind.is_subscription();
     p.prices = c.provider.price_usd_per_mtok.clone().filter(|_| !subscription);
     p.notional_prices = resolved.notional_prices.clone().filter(|_| subscription);
@@ -1036,6 +1066,8 @@ async fn run(
         failed: false,
         body_len,
         login_error,
+        terminal: (c.provider.kind == ProviderKind::Codex && sse_upstream && !collect && upstream_status.is_success()).then(codex::Collector::new),
+        stream_failure: false,
     };
     let mut out = Response::new(Body::from_stream(futures_util::stream::unfold(flow, next_chunk)));
     *out.status_mut() = status;
@@ -1089,7 +1121,12 @@ fn anthropic_limit_form(m: &str) -> bool {
 fn read_failed(slot: &mut Option<Pending>, c: &Candidate, adjustments: &[Adjustment], e: ZygoError) -> ZygoError {
     let p = pending(slot);
     p.row.provider = c.provider.name.clone();
+    let prior = std::mem::take(&mut p.row.adjustments);
     p.row.adjustments = names(adjustments);
+    p.row.adjustments.extend(prior.into_iter().filter(|a| a.starts_with("provider_outcome:")));
+    if c.provider.kind == ProviderKind::Codex && p.upstream_error.is_none() {
+        outcome(p, if e.code == "zygo_upstream_failed" || e.code == "zygo_upstream_bad_response" { "provider_failure" } else { "transport_failure" });
+    }
     e
 }
 
@@ -1267,6 +1304,42 @@ struct Rewrite<'a> {
     /// `[cache] insert_markers.<agent>` for the session's agent (§10.4); read only toward an `anthropic` candidate of a
     /// Responses client (K§6.4.2).
     markers: bool,
+}
+
+/// Limit only an existing translated effort, after all candidate-specific rewrites.
+fn cap_compaction_effort(body: &Bytes, source: &Value, dialect: Dialect, facts: Option<&Facts>) -> Result<Bytes, ZygoError> {
+    let mut v: Value = serde_json::from_slice(body).map_err(|_| ZygoError::bad_request("the body must be a JSON object"))?;
+    let effort = match dialect {
+        Dialect::Openai => v.get_mut("reasoning").and_then(Value::as_object_mut),
+        Dialect::OpenaiChat => v.as_object_mut(),
+        _ => None,
+    };
+    let Some(obj) = effort else { return Ok(body.clone()) };
+    let key = if dialect == Dialect::Openai { "effort" } else { "reasoning_effort" };
+    let Some(sent) = obj.get(key).and_then(|v| serde_json::from_value::<Effort>(v.clone()).ok()) else { return Ok(body.clone()) };
+    let requested = if source.get("thinking").and_then(|v| v.get("type")).and_then(Value::as_str) == Some("disabled") {
+        Some(Effort::None)
+    } else {
+        source.get("output_config").and_then(|v| v.get("effort")).and_then(|v| serde_json::from_value::<Effort>(v.clone()).ok())
+    };
+    let Some(requested) = requested else {
+        obj.shift_remove(key);
+        return serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"));
+    };
+    let limit = requested.min(Effort::Medium);
+    if sent > limit {
+        let replacement = match facts {
+            Some(f) => f.effort_levels.iter().copied().filter(|e| *e <= limit).max(),
+            None => Some(limit),
+        };
+        if let Some(e) = replacement {
+            obj.insert(key.into(), json!(e));
+        } else {
+            obj.shift_remove(key);
+        }
+        return serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"));
+    }
+    Ok(body.clone())
 }
 
 /// One attempt's body (§7.6): translated when the candidate's dialect is not the client's (facts, then the schema
@@ -1956,6 +2029,8 @@ struct Flow {
     body_len: Option<u64>,
     /// A `claude` route that answered a status that is not 2xx: the login, for the scrub of the `upstream_errors` row.
     login_error: Option<Option<Secret>>,
+    terminal: Option<codex::Collector>,
+    stream_failure: bool,
 }
 
 impl Flow {
@@ -1997,7 +2072,16 @@ impl Drop for Flow {
             self.rctx.adjustments.push(Adjustment("usage_unread".into()));
         }
         // Codes a line stage added (§10.2.3) reach the row, not the headers.
+        let outcome_adjustments = std::mem::take(&mut self.pending.row.adjustments);
         self.pending.row.adjustments = names(&self.rctx.adjustments);
+        self.pending.row.adjustments.extend(outcome_adjustments.into_iter().filter(|a| a.starts_with("provider_outcome:")));
+        if self.pending.upstream_error.is_none() {
+            if self.failed {
+                outcome(&mut self.pending, "transport_failure");
+            } else if self.stream_failure || self.mapper.as_ref().is_some_and(StreamMapper::failed) {
+                outcome(&mut self.pending, "provider_failure");
+            }
+        }
     }
 }
 
@@ -2035,6 +2119,19 @@ impl Flow {
     async fn step(&mut self) -> Result<Bytes, std::io::Error> {
         let f = self;
         let next = f.upstream.next().await;
+        if let Some(mut terminal) = f.terminal.take() {
+            match &next {
+                Some(Ok(chunk)) => match terminal.push(chunk) {
+                    codex::Collect::More => f.terminal = Some(terminal),
+                    codex::Collect::Done(_) => {}
+                    codex::Collect::Failed(_) | codex::Collect::TooLarge => f.stream_failure = true,
+                },
+                Some(Err(_)) => {}
+                None => {
+                    f.stream_failure = !matches!(terminal.end(), codex::Collect::Done(_));
+                }
+            }
+        }
         let Flow { tee, rctx, pipeline, mapper, restore, encode, window, done, failed, .. } = f;
         // The stages see the upstream numbers up to and including this line.
         let mut on_line = |l: &mut SseLine| {

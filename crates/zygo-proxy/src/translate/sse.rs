@@ -77,6 +77,7 @@ pub struct StreamMapper {
     data: Option<Vec<u8>>,
     started: bool,
     ended: bool,
+    failed: bool,
     id: String,
     model: Option<String>,
     next: u32,
@@ -115,6 +116,7 @@ impl StreamMapper {
             data: None,
             started: false,
             ended: false,
+            failed: false,
             id: String::new(),
             model: None,
             next: 0,
@@ -158,6 +160,10 @@ impl StreamMapper {
     /// A terminal or error event was emitted.
     pub fn ended(&self) -> bool {
         self.ended
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
@@ -547,6 +553,7 @@ impl StreamMapper {
 
     fn emit_error(&mut self, body: Value, out: &mut Vec<SseEvent>) {
         out.push(ev("error", body));
+        self.failed = true;
         self.ended = true;
     }
 }
