@@ -153,6 +153,8 @@ def main(mode):
                  for name in ("SessionStart", "Stop", "UserPromptSubmit")}
         (home / ".claude" / "settings.json").write_text(json.dumps({"hooks": hooks}))
         env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+               "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+               "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
                "HANDOFF_ROOT": str(root), "ANTHROPIC_API_KEY": "dummy",
                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
                "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
@@ -172,9 +174,42 @@ def main(mode):
             path = root / "events"
             return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+        startup_labels = []
+
+        def observe_startup():
+            try:
+                pane = tm("capture-pane", "-p", "-t", "probe").lower()
+                dead = tm("display-message", "-p", "-t", "probe", "#{pane_dead}") == "1"
+                if dead:
+                    label = "exited"
+                elif "trust" in pane and ("folder" in pane or "workspace" in pane):
+                    label = "trust dialog"
+                elif "api key" in pane and ("approve" in pane or "use this" in pane):
+                    label = "key approval"
+                elif "onboarding" in pane or "choose the text style" in pane or "select login method" in pane:
+                    label = "onboarding"
+                elif "❯" in pane:
+                    label = "ready"
+                else:
+                    label = "other"
+            except subprocess.SubprocessError:
+                label = "exited"
+            labels = [label]
+            for event in events():
+                if event.get("event") == "SessionStart":
+                    if event.get("boundary") == "enter":
+                        labels.append("hook entry")
+                    elif event.get("boundary") == "output_complete":
+                        labels.append("hook output")
+            for item in labels:
+                if item not in startup_labels:
+                    startup_labels.append(item)
+
         def wait_for(predicate, label):
             nonlocal last
             while time.monotonic() < deadline:
+                if label in ("original hook returned", "original pane ready"):
+                    observe_startup()
                 value = predicate()
                 if value:
                     last = label
@@ -262,10 +297,10 @@ def main(mode):
             if not {"original", "successor"}.issubset({e["phase"] for e in leads}):
                 raise RuntimeError("missing lead request classification")
             print(json.dumps({"mode": mode, "outcome": "pass", "version": server.version,
-                              "observations": observations, "lead_shape": leads}))
+                              "observations": observations, "startup_labels": startup_labels, "lead_shape": leads}))
             return 0
         except (OSError, subprocess.SubprocessError, RuntimeError, TimeoutError) as error:
-            print(json.dumps({"mode": mode, "outcome": "unavailable", "last_observation": last, "observations": observations, "needed": str(error) if isinstance(error, (RuntimeError, TimeoutError)) else type(error).__name__, "lead_shape": [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present")} for e in events() if e["event"] == "provider"]}))
+            print(json.dumps({"mode": mode, "outcome": "unavailable", "last_observation": last, "observations": observations, "startup_labels": startup_labels, "version": server.version, "needed": str(error) if isinstance(error, (RuntimeError, TimeoutError)) else type(error).__name__, "lead_shape": [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present")} for e in events() if e["event"] == "provider"]}))
             return 1
         finally:
             subprocess.run(tmux + ["kill-server"], env=env, stdout=subprocess.DEVNULL,

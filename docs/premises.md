@@ -11,6 +11,12 @@ tmux: 3.2
 git: 2.50.1
 zygo: 0.5.3
 
+## Session handoff live check, 2026-12-28
+
+The isolated handoff check ran on Linux with Claude Code 2.1.358 and tmux 3.8. Both the outside and inside cases were **unavailable**: each reached the matching resume submission hook return, but neither verified the successor action before the deadline. Both observed client attachment, original startup and Stop hook returns, `/clear`, a distinct successor startup, a ready pane, and the resume submission. Startup labels in both cases were `other`, `ready`, `hook entry`, and `hook output`. The terminal identity matched before the resume submission; it was not checked after an action.
+
+The local mock recorded requests classified as original, including main and auxiliary classes, with no worker markers. It did not classify a successor request. This does not establish whether a successor request was absent or failed the mock's classification conditions. No lead fixture was written from the incomplete traces. The missing resource is a diagnosis of the successor request and action within the 10-second test bound; no longer time budget or credentials have been established as necessary.
+
 ## Method
 
 - Harness: `scripts/premises/` (`run-all.sh` runs every experiment in order and rewrites `fixtures/`). Each agent runs under `env -i` with a temporary `HOME` (`CLAUDE_CONFIG_DIR` and `XDG_*` under it), a dummy API key built at run time, and `ANTHROPIC_BASE_URL` = `scripts/premises/mock_upstream.py`. The mock answers only the dummy key; a request with any other credential gets HTTP 401 and aborts the run. A request with no credential at all (Claude Code's `HEAD /api/hello` connectivity check) is recorded and answered 401 without aborting. No run read the operator's own agent config, login or memory files.
