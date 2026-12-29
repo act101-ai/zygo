@@ -26,7 +26,7 @@ pub mod guards;
 mod handoff;
 pub mod handoff_file;
 pub mod help;
-mod hook;
+pub mod hook;
 pub mod init;
 pub mod learn;
 pub mod loadout;

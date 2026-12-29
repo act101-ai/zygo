@@ -554,7 +554,7 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
             Step::Resume => successor_owner(dir, id, nonce).ok()??,
         };
         let view = SessionView::load(dir).ok()?;
-        if view.agent.as_str() != "claude-code" {
+        if view.agent.as_str() != zygo_core::Agent::DEFAULT.spec().id {
             return None;
         }
         let member = view.workspace?.member;

@@ -502,6 +502,7 @@ fn member_name_fresh_member_takes_the_plan_pane_name() {
         pool: false,
         pool_member: false,
         definition: None,
+        handoff: None,
     };
     let lead = zygo_workspace::up::testing::fresh_member("claude-code".parse::<Agent>().unwrap(), &pp(Some("lead")));
     assert_eq!(lead.name.as_deref(), Some("lead"));
@@ -638,6 +639,7 @@ fn member_name_loadout_pane_entry_takes_the_name_of_an_agent_pane_only() {
         pool: false,
         pool_member: false,
         definition: None,
+        handoff: None,
     };
     let entry = |p: &PlanPane| zygo_workspace::up::testing::loadout_pane(p);
     let agent = entry(&pp(PlanKind::Agent("claude-code".parse::<Agent>().unwrap()), Some("https://zygo.example")));
@@ -1584,6 +1586,7 @@ fn fresh_member_and_launch_preserve_learn_capture() {
         pool: false,
         pool_member: false,
         definition: None,
+        handoff: None,
     };
     let rec_on = zygo_workspace::up::testing::fresh_member("claude-code".parse::<Agent>().unwrap(), &pp(Some(true)));
     assert_eq!(rec_on.launch.learn_capture, Some(true));

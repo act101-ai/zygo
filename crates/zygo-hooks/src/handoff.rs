@@ -29,7 +29,7 @@ pub fn on_start(input: &HookInput, dir: &SessionDir) -> anyhow::Result<Option<St
         || input.has_agent_id
         || input.cli_event.as_deref() == Some("subagent")
         || input.event.as_deref() != Some("SessionStart")
-        || input.raw.get("source").and_then(|v| v.as_str()) == Some("compact")
+        || input.raw.get("source").and_then(|v| v.as_str()) == Some(zygo_core::module::tools::COMPACT)
     {
         return Ok(None);
     }

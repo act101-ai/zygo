@@ -39,7 +39,7 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
             if !record_of(rec, &member.session) {
                 bail!("workspace member belongs to another session");
             }
-            let managed = !rec.direct && rec.launch.kind == "claude-code".parse::<Agent>().unwrap();
+            let managed = !rec.direct && rec.launch.kind == Agent::DEFAULT;
             handoff::publish(dir, count, managed && count.is_some())?;
             rec.handoff = Some(value.clone());
             Ok(())
