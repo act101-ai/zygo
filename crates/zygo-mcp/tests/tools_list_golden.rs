@@ -232,8 +232,11 @@ fn tools_list_matches_the_goldens() {
         assert_eq!(std::fs::read_dir(root.join(c)).unwrap().count(), 9, "{c}");
     }
     for (agent, kind, text) in &got {
-        let want: Vec<&str> =
+        let mut want: Vec<&str> =
             NAMES.iter().find(|(k, _)| k == kind).unwrap().1.iter().copied().filter(|n| *n != "compact" || agent.spec().lists_compact_tool).collect();
+        if *agent == Agent::DEFAULT && *kind != "no-session" {
+            want.insert(0, "handoff");
+        }
         assert_eq!(golden_names(*agent, kind), want, "{agent}/{kind}");
         // no machine value (HC§10): the root of this run and the version
         assert!(!text.contains(&*d.path().to_string_lossy()), "{agent}/{kind} holds the temp path");

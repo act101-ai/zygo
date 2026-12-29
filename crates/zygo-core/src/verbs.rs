@@ -10,6 +10,8 @@ pub enum Scope {
 
 #[derive(Debug)]
 pub struct VerbSpec {
+    /// Whether this verb has a generated slash command.
+    pub slash_command: bool,
     pub name: &'static str,
     pub args: &'static str,
     pub summary: &'static str,
@@ -26,14 +28,24 @@ pub struct VerbSpec {
 }
 
 /// The slash fields of most verbs: no slash data of their own, a shell fallback, the `--save` parse.
-const PLAIN: VerbSpec =
-    VerbSpec { name: "", args: "", summary: "", scope: Scope::None, slash_args: None, slash_body: None, shell_fallback: true, raw_args: false };
+const PLAIN: VerbSpec = VerbSpec {
+    slash_command: true,
+    name: "",
+    args: "",
+    summary: "",
+    scope: Scope::None,
+    slash_args: None,
+    slash_body: None,
+    shell_fallback: true,
+    raw_args: false,
+};
 
 static SPECS: [VerbSpec; 23] = [
     VerbSpec { name: "help", args: "[<verb>]", summary: "Every verb with its arguments and current value; with a verb, its details", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "status", args: "", summary: "As `zygo status`", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "usage", args: "", summary: "The session's savings", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "compact", args: "<tokens|on|off>", summary: "Set the compaction window for the session", scope: Scope::Session, ..PLAIN },
+    VerbSpec { name: "handoff", slash_command: false, args: "<count|off>", summary: "Set the session handoff threshold", scope: Scope::Session, ..PLAIN },
     VerbSpec { name: "results", args: "on|off|threshold <bytes>", summary: "Result trimming", scope: Scope::SessionSave, ..PLAIN },
     VerbSpec {
         name: "redaction",
@@ -72,6 +84,7 @@ static SPECS: [VerbSpec; 23] = [
         ..PLAIN
     },
     VerbSpec {
+        slash_command: true,
         name: "down",
         args: "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]",
         summary: "zygo down: stop the workspace of this folder or of <name>, in the foreground (detached from an agent or from a pane of that workspace). /zygo:down takes only --now and stops the workspace of this session, detached",
@@ -104,6 +117,7 @@ static SPECS: [VerbSpec; 23] = [
         ..PLAIN
     },
     VerbSpec {
+        slash_command: true,
         name: "mail",
         args: "send|read|ls …",
         summary: "Unread mail of this workspace's members; /zygo:mail lists only",
@@ -123,7 +137,6 @@ static SPECS: [VerbSpec; 23] = [
         scope: Scope::NextLaunch,
         ..PLAIN
     },
-    VerbSpec { name: "handoff", args: "<count|off>", summary: "Set the session handoff threshold", scope: Scope::Session, ..PLAIN },
 ];
 
 pub static VERB_SPECS: &[VerbSpec] = &SPECS;

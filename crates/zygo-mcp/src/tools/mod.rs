@@ -99,7 +99,6 @@ pub fn build_from(
             let first = row.names.first().copied().unwrap_or_default();
             let module = owner(Contribution::Tool, first);
             match module.map(|m| m.as_str()) {
-                _ if first == "handoff" => v.extend((row.make)(ctx)),
                 _ if row.names.contains(&tools::WORK_BEGIN) => {
                     if let Some(f) = work.take() {
                         if toggle_on(ctx, first) {

@@ -1,6 +1,26 @@
 {
   "tools": [
     {
+      "name": "handoff",
+      "description": "Prepare a published handoff for the current conversation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "nonce"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "result_view",
       "description": "Read lines of a stored tool output. `lines` is a range such as \"61-120\" (at most 400 lines per call; default \"1-400\").",
       "inputSchema": {

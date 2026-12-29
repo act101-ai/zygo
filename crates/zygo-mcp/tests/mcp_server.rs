@@ -524,12 +524,12 @@ fn session_view_outranks_config_and_removes_the_tools() {
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
     assert!(!c.features.compact_tool && c.features.results);
     let t = build_with(&c, fake("result_view"), |_| vec![]).unwrap();
-    assert_eq!(names(&t), ["result_view", "plan_status"]); // `compact` removed
+    assert_eq!(names(&t), ["handoff", "result_view", "plan_status"]); // `compact` removed
     view(false, true, true).save(&sd).unwrap(); // view: results off
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
     let t = build_with(&c, fake("result_view"), |_| vec![]).unwrap();
-    assert_eq!(names(&t), ["compact", "plan_status"]); // result tools removed
-                                                       // the view says off while config says on, and the reverse
+    assert_eq!(names(&t), ["handoff", "compact", "plan_status"]); // result tools removed
+                                                                  // the view says off while config says on, and the reverse
     let p2 = paths(d.path(), "[features]\nresults = false\ncompact_tool = false\n");
     view(true, true, true).save(&sd).unwrap();
     let c = resolve(&p2, Some(sd.clone())).0.unwrap();
@@ -1147,4 +1147,18 @@ fn enlist_workspace_down_is_not_listed_for_a_direct_member() {
     v.workspace.as_mut().unwrap().member.direct = true;
     v.save(&sd).unwrap();
     assert!(workspace_down::tools(&c).is_empty());
+}
+
+#[test]
+fn handoff_is_listed_only_for_default_client_with_session() {
+    for agent in Agent::ALL {
+        for has_session in [false, true] {
+            let mut c = ctx(agent, |_| {});
+            if has_session {
+                c.session_dir = Some(SessionDir::new(std::path::PathBuf::from("session")));
+            }
+            let tools = zygo_mcp::tools::build(&c).unwrap();
+            assert_eq!(names(&tools).iter().any(|n| n == "handoff"), agent == Agent::DEFAULT && has_session);
+        }
+    }
 }

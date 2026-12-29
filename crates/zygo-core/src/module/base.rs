@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{Decl, Gate, GuardDecl, HookDecl, ModuleSpec, SentenceDecl, Toggle, VerbDecl, OPEN};
+use super::{Clients, Decl, Gate, GuardDecl, HookDecl, ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN};
 
 /// A hook that reads stdin and has no deadline.
 const fn hook(name: &'static str, gate: Gate, capability: &'static str) -> HookDecl {
@@ -28,7 +28,12 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
     id: "base",
     toggle: Toggle::Always,
     gate: OPEN,
-    tools: &[],
+    tools: &[ToolDecl {
+        name: super::tools::HANDOFF,
+        gate: Gate { clients: Clients::Fact(|c| c.id == crate::Agent::DEFAULT.spec().id), needs: &[Need::SessionDir], ..OPEN },
+        before: None,
+        listed: "A-23",
+    }],
     hooks: &[
         HookDecl { name: "token", gate: OPEN, reads_stdin: false, deadline: None, capability: "A-1" },
         hook("session-start", OPEN, "A-8"),

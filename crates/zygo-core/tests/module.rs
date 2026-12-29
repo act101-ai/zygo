@@ -140,13 +140,14 @@ fn module_declarations_match_rule_4() {
     let table: [(&str, &[&str], &[&str], &[&str]); 5] = [
         (
             "base",
-            &[],
+            &["handoff"],
             &["token", "session-start", "prompt", "pre-compact", "guard"],
             &[
                 "help",
                 "status",
                 "usage",
                 "compact",
+                "handoff",
                 "redaction",
                 "guards",
                 "units",
@@ -268,6 +269,7 @@ fn module_order_tools_holds_each_declared_tool_once() {
     assert_eq!(
         order::TOOLS,
         [
+            "handoff",
             "compact",
             "result_view",
             "result_search",
@@ -291,7 +293,10 @@ fn module_order_verbs_holds_each_declared_verb_once() {
 
 #[test]
 fn module_declared_and_owner() {
-    assert_eq!(declared(Contribution::Tool), ["result_view", "result_search", "result_tree", "work_begin", "work_verdict", "plan_status",]);
+    assert_eq!(
+        declared(Contribution::Tool),
+        ["handoff", "result_view", "result_search", "result_tree", "work_begin", "work_verdict", "plan_status",]
+    );
     // PH-21: the mail tools are of the plugin `zygo-mail`; no module declares them.
     for t in ["mail_send", "mail_read", "mail_list"] {
         assert!(owner(Contribution::Tool, t).is_none(), "{t}");

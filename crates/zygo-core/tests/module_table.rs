@@ -61,13 +61,14 @@ const TABLE: [(&str, [&[&str]; 8]); 3] = [
     (
         "base",
         [
-            &[],
+            &["handoff"],
             &["token", "session-start", "prompt", "pre-compact", "guard"],
             &[
                 "help",
                 "status",
                 "usage",
                 "compact",
+                "handoff",
                 "redaction",
                 "guards",
                 "units",

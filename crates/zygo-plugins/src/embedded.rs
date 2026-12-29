@@ -37,7 +37,7 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
         ),
     ];
     for v in VERB_SPECS {
-        if v.name == "handoff" {
+        if !v.slash_command {
             continue;
         }
         let mut t = format!("---\ndescription: {}\n", quoted(v.summary));
