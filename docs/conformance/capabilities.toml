@@ -407,6 +407,16 @@ id = "A-23.1"
 text = "A typed `/zygo:<verb>` line runs the verb, and the line does not reach the model."
 
 [[capability]]
+id = "A-24"
+name = "Session handoff"
+tier = "extra"
+standard = "A session handoff can prepare a fresh conversation (session handoff design)."
+
+[[capability.criterion]]
+id = "A-24.1"
+text = "The `handoff` tool is listed to the model for Claude Code sessions with a session directory."
+
+[[capability]]
 id = "WA-1"
 name = "Resume"
 tier = "standard"

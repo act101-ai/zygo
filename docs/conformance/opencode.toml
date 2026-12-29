@@ -91,6 +91,10 @@ capability = "A-23"
 url = "https://opencode.ai/docs/plugins/"
 
 [[cell]]
+capability = "A-24"
+url = "https://opencode.ai/docs/mcp-servers/"
+
+[[cell]]
 capability = "WA-1"
 url = "https://opencode.ai/docs/cli/"
 
@@ -193,6 +197,11 @@ evidence = ["premise:docs/premises.md#P4", "test:crates/zygo-launch/tests/openco
 criterion = "A-6.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/opencode.rs::inline_config_values", "premise:docs/premises.md#P5"]
+
+[[grade]]
+criterion = "A-24.1"
+status = "not-met"
+reason = "The handoff tool is gated to Claude Code sessions with a session directory."
 
 [[grade]]
 criterion = "A-7.1"

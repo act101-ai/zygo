@@ -32,7 +32,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         name: super::tools::HANDOFF,
         gate: Gate { clients: Clients::Fact(|c| c.id == crate::Agent::DEFAULT.spec().id), needs: &[Need::SessionDir], ..OPEN },
         before: None,
-        listed: "A-23",
+        listed: "A-24.1",
     }],
     hooks: &[
         HookDecl { name: "token", gate: OPEN, reads_stdin: false, deadline: None, capability: "A-1" },

@@ -622,6 +622,20 @@
           ],
           "na": []
         },
+        "A-24": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/mcp/",
+          "missing": [
+            {
+              "criterion": "A-24.1",
+              "text": "The `handoff` tool is listed to the model for Claude Code sessions with a session directory.",
+              "reason": "The handoff tool is gated to Claude Code sessions with a session directory."
+            }
+          ],
+          "na": []
+        },
         "WA-4": {
           "tier": "extra",
           "grade": "none",
@@ -657,18 +671,18 @@
         "extra": {
           "full": 0,
           "partial": 1,
-          "none": 5,
+          "none": 6,
           "na": 0,
           "met": 1,
-          "applicable": 21
+          "applicable": 22
         },
         "total": {
           "full": 7,
           "partial": 6,
-          "none": 13,
+          "none": 14,
           "na": 0,
           "met": 21,
-          "applicable": 82
+          "applicable": 83
         },
         "bar": {
           "verdict": "meets bar",
@@ -954,6 +968,14 @@
           "missing": [],
           "na": []
         },
+        "A-24": {
+          "tier": "extra",
+          "grade": "full",
+          "value": 1.0,
+          "url": "https://code.claude.com/docs/en/mcp",
+          "missing": [],
+          "na": []
+        },
         "WA-4": {
           "tier": "extra",
           "grade": "full",
@@ -981,20 +1003,20 @@
           "applicable": 41
         },
         "extra": {
-          "full": 5,
+          "full": 6,
           "partial": 1,
           "none": 0,
           "na": 0,
-          "met": 20,
-          "applicable": 21
+          "met": 21,
+          "applicable": 22
         },
         "total": {
-          "full": 22,
+          "full": 23,
           "partial": 4,
           "none": 0,
           "na": 0,
-          "met": 77,
-          "applicable": 82
+          "met": 78,
+          "applicable": 83
         },
         "bar": {
           "verdict": "meets bar",
@@ -1361,6 +1383,20 @@
           ],
           "na": []
         },
+        "A-24": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://opencode.ai/docs/mcp-servers/",
+          "missing": [
+            {
+              "criterion": "A-24.1",
+              "text": "The `handoff` tool is listed to the model for Claude Code sessions with a session directory.",
+              "reason": "The handoff tool is gated to Claude Code sessions with a session directory."
+            }
+          ],
+          "na": []
+        },
         "WA-4": {
           "tier": "extra",
           "grade": "full",
@@ -1390,18 +1426,18 @@
         "extra": {
           "full": 3,
           "partial": 1,
-          "none": 2,
+          "none": 3,
           "na": 0,
           "met": 15,
-          "applicable": 20
+          "applicable": 21
         },
         "total": {
           "full": 16,
           "partial": 8,
-          "none": 2,
+          "none": 3,
           "na": 0,
           "met": 65,
-          "applicable": 80
+          "applicable": 81
         },
         "bar": {
           "verdict": "meets bar",
@@ -1413,10 +1449,10 @@
         "release": "supported"
       },
       "score": {
-        "total": 86,
+        "total": 84,
         "core": 96,
         "standard": 82,
-        "extra": 63
+        "extra": 54
       }
     }
   ],
@@ -2037,6 +2073,20 @@
           ],
           "na": []
         },
+        "A-24": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/mcp/",
+          "missing": [
+            {
+              "criterion": "A-24.1",
+              "text": "The `handoff` tool is listed to the model for Claude Code sessions with a session directory.",
+              "reason": "The handoff tool is gated to Claude Code sessions with a session directory."
+            }
+          ],
+          "na": []
+        },
         "WA-4": {
           "tier": "extra",
           "grade": "full",
@@ -2072,18 +2122,18 @@
         "extra": {
           "full": 2,
           "partial": 2,
-          "none": 2,
+          "none": 3,
           "na": 0,
           "met": 15,
-          "applicable": 21
+          "applicable": 22
         },
         "total": {
           "full": 10,
           "partial": 7,
-          "none": 9,
+          "none": 10,
           "na": 0,
           "met": 44,
-          "applicable": 82
+          "applicable": 83
         },
         "bar": {
           "verdict": "below bar",
@@ -2097,10 +2147,10 @@
         "release": "assessment, not a client"
       },
       "score": {
-        "total": 55,
+        "total": 54,
         "core": 62,
         "standard": 44,
-        "extra": 55
+        "extra": 47
       },
       "assessment": true,
       "note": "Historical projected assessment (agy 1.5.20), superseded by docs/conformance/agy.toml for live native AGY 1.6.1. Preserves Antigravity terms rationale (clause 6, read 2026-12-03): no zygo proxy in agy's model path — 6(a) forbids its OAuth tokens in third-party software, 6(b) forbids a raw model proxy or changed runtime, and 6(c) forbids login pools. Role routing is by subagent model tier only. Not a client grade and not backed by live test evidence."
