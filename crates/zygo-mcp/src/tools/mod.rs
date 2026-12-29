@@ -1,3 +1,4 @@
+pub mod handoff;
 pub mod plan;
 pub mod plugin;
 pub mod results;
@@ -98,6 +99,7 @@ pub fn build_from(
             let first = row.names.first().copied().unwrap_or_default();
             let module = owner(Contribution::Tool, first);
             match module.map(|m| m.as_str()) {
+                _ if first == "handoff" => v.extend((row.make)(ctx)),
                 _ if row.names.contains(&tools::WORK_BEGIN) => {
                     if let Some(f) = work.take() {
                         if toggle_on(ctx, first) {
@@ -178,6 +180,7 @@ pub struct ToolGroup {
 /// The tool behavior table (FM§6.2, HC§6.1), in `order::TOOLS` order. `build_with` reads it through `build_from`.
 /// The `plan_status` row (SL-12) is of the module `plan` (FM§6.1, FM-26) and takes the gated arm of `build_from` (D64 a).
 pub const TOOLS: &[ToolGroup] = &[
+    ToolGroup { names: &["handoff"], make: handoff::tools, defs: handoff::defs },
     ToolGroup { names: &["result_view", "result_search", "result_tree"], make: results::tools, defs: results::defs },
     ToolGroup { names: &["work_begin", "work_verdict"], make: work::tools, defs: work::defs },
     ToolGroup { names: &["plan_status"], make: plan::tools, defs: plan::defs },

@@ -74,6 +74,231 @@ pub fn publish(dir: &SessionDir, count: Option<u64>, consent: bool) -> io::Resul
     Ok(())
 }
 
+#[cfg(unix)]
+mod transfer {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    const SECTIONS: &[&str] = &[
+        "goal",
+        "done",
+        "constraints",
+        "permissions",
+        "decisions",
+        "assumptions",
+        "repository",
+        "branch",
+        "changes",
+        "checks",
+        "duties",
+        "blockers",
+        "questions",
+        "next_action",
+        "graph_reentry",
+    ];
+
+    #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+    struct Identity {
+        device: u64,
+        inode: u64,
+        size: u64,
+        modified: i64,
+        modified_ns: i64,
+        changed: i64,
+        changed_ns: i64,
+    }
+
+    #[derive(Deserialize, Serialize)]
+    struct Transfer {
+        file_identity: Identity,
+        session_id: String,
+        writer_nonce: String,
+        one_use_nonce: String,
+        phase: String,
+    }
+
+    fn private(metadata: &std::fs::Metadata) -> bool {
+        metadata.is_file() && metadata.nlink() == 1 && metadata.mode() & 0o077 == 0 && metadata.uid() == unsafe { libc::geteuid() }
+    }
+
+    fn lock(dir: &SessionDir) -> io::Result<std::fs::File> {
+        dir.check_handoff_dir()?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(dir.root.join("handoff-transfer.lock"))?;
+        if !private(&file.metadata()?) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid handoff lock"));
+        }
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn load(dir: &SessionDir) -> io::Result<Option<Transfer>> {
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(dir.root.join("handoff-transfer.json"))
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if !private(&file.metadata()?) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid handoff transfer"));
+        }
+        let mut data = Vec::new();
+        file.take(16385).read_to_end(&mut data)?;
+        if data.len() > 16384 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "handoff transfer is too large"));
+        }
+        serde_json::from_slice(&data).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    fn save(dir: &SessionDir, state: &Transfer) -> io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(&dir.root)?;
+        serde_json::to_writer(&mut file, state).map_err(io::Error::other)?;
+        file.flush()?;
+        file.as_file().sync_all()?;
+        file.persist(dir.root.join("handoff-transfer.json")).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    fn identity(metadata: &std::fs::Metadata) -> Identity {
+        Identity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            modified: metadata.mtime(),
+            modified_ns: metadata.mtime_nsec(),
+            changed: metadata.ctime(),
+            changed_ns: metadata.ctime_nsec(),
+        }
+    }
+
+    fn file_identity(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<Option<Identity>> {
+        let file =
+            match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(dir.root.join("handoff.md"))
+            {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+        let metadata = file.metadata()?;
+        if !private(&metadata) || metadata.len() > 1024 * 1024 {
+            return Ok(None);
+        }
+        let before = identity(&metadata);
+        let mut data = String::new();
+        (&file).take(1024 * 1024 + 1).read_to_string(&mut data)?;
+        if identity(&file.metadata()?) != before {
+            return Ok(None);
+        }
+        let prefix = format!("# Session handoff\n\nsession_id: {id}\n\nnonce: {nonce}\n\n");
+        let Some(mut rest) = data.strip_prefix(&prefix) else { return Ok(None) };
+        for (i, section) in SECTIONS.iter().enumerate() {
+            let heading = format!("## {section}\n\n");
+            let Some(body) = rest.strip_prefix(&heading) else { return Ok(None) };
+            if let Some(next) = SECTIONS.get(i + 1) {
+                let delimiter = format!("\n\n## {next}\n\n");
+                let Some((text, remaining)) = body.split_once(&delimiter) else { return Ok(None) };
+                if text.trim().is_empty() {
+                    return Ok(None);
+                }
+                rest = &body[text.len() + 2..];
+                let _ = remaining;
+            } else if body.trim().is_empty() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(before))
+    }
+
+    pub fn authorize(dir: &SessionDir, id: &str, writer_nonce: &str) -> io::Result<Option<String>> {
+        let _lock = lock(dir)?;
+        if current(dir)?.as_deref() != Some(id) || !consent(dir)? || id.contains('\n') || writer_nonce.contains('\n') || writer_nonce.is_empty() {
+            return Ok(None);
+        }
+        let Some(file_identity) = file_identity(dir, id, writer_nonce)? else { return Ok(None) };
+        if let Some(previous) = load(dir)? {
+            if previous.file_identity == file_identity || previous.writer_nonce == writer_nonce || previous.phase == "pending" {
+                return Ok(None);
+            }
+        }
+        let code = ulid::Ulid::generate().to_string();
+        save(
+            dir,
+            &Transfer {
+                file_identity,
+                session_id: id.to_owned(),
+                writer_nonce: writer_nonce.to_owned(),
+                one_use_nonce: code.clone(),
+                phase: "authorized".into(),
+            },
+        )?;
+        Ok(Some(code))
+    }
+
+    pub fn request(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<&'static str> {
+        let _lock = lock(dir)?;
+        if current(dir)?.as_deref() != Some(id) || !consent(dir)? {
+            return Ok("manual");
+        }
+        let Some(mut state) = load(dir)? else { return Ok("manual") };
+        if state.session_id != id || state.one_use_nonce != nonce {
+            return Ok("manual");
+        }
+        if state.phase != "authorized" {
+            return Ok("rejected");
+        }
+        if file_identity(dir, id, &state.writer_nonce)?.as_ref() != Some(&state.file_identity) {
+            state.phase = "rejected".into();
+            save(dir, &state)?;
+            return Ok("rejected");
+        }
+        state.phase = "pending".into();
+        save(dir, &state)?;
+        Ok("pending")
+    }
+
+    pub fn stopped(dir: &SessionDir, id: &str) -> io::Result<Option<String>> {
+        let _lock = lock(dir)?;
+        if current(dir)?.as_deref() != Some(id) || !consent(dir)? {
+            return Ok(None);
+        }
+        let Some(mut state) = load(dir)? else { return Ok(None) };
+        if state.session_id != id || state.phase != "pending" || file_identity(dir, id, &state.writer_nonce)?.as_ref() != Some(&state.file_identity) {
+            return Ok(None);
+        }
+        state.phase = "stopped".into();
+        save(dir, &state)?;
+        Ok(Some(state.writer_nonce))
+    }
+}
+
+/// Authorize one tool call for a verified main conversation.
+#[cfg(unix)]
+pub use transfer::{authorize, request, stopped};
+
+/// Platforms without verified private file identity use manual handoff.
+#[cfg(not(unix))]
+pub fn authorize(_: &SessionDir, _: &str, _: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+/// Platforms without verified private file identity use manual handoff.
+#[cfg(not(unix))]
+pub fn request(_: &SessionDir, _: &str, _: &str) -> io::Result<&'static str> {
+    Ok("manual")
+}
+/// Platforms without verified private file identity cannot claim a transfer.
+#[cfg(not(unix))]
+pub fn stopped(_: &SessionDir, _: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,7 +9,8 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_proxy::client::SessionClient;
 
-const NOTE: &str = "Finish the current task, settle outstanding workers, start no new task, write the handoff with /zygo:handoff, and end the turn.";
+const NOTE: &str =
+    "Finish the current task, settle outstanding workers, start no new task, write the handoff with /act101-skills:handoff, and end the turn.";
 
 fn main_id<'a>(input: &'a HookInput, dir: &SessionDir) -> Option<&'a str> {
     if input.agent != Agent::DEFAULT || input.has_agent_id || input.cli_event.as_deref() == Some("subagent") {
@@ -61,6 +62,22 @@ fn prepared(dir: &SessionDir, id: &str) -> bool {
 /// Add a threshold notice without changing other hooks' replies.
 pub fn on_event(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput> {
     let Some(id) = main_id(input, dir) else { return Ok(HookOutput::None) };
+    if input.event.as_deref() == Some("PreToolUse") && input.tool_name.as_deref() == Some("mcp__zygo__handoff") {
+        if let Some(args) = input.raw.get("tool_input").and_then(|v| v.as_object()) {
+            if args.len() == 2 && args.get("session_id").and_then(|v| v.as_str()) == Some(id) {
+                if let Some(nonce) = args.get("nonce").and_then(|v| v.as_str()) {
+                    if let Some(code) = zygo_core::handoff::authorize(dir, id, nonce)? {
+                        let rewritten = serde_json::json!({"session_id": id, "nonce": code});
+                        return Ok(HookOutput::Json((input.agent.spec().hook_output)(&HookReply::Rewrite { input: &rewritten })));
+                    }
+                }
+            }
+        }
+        return Ok(HookOutput::None);
+    }
+    if input.event.as_deref() == Some("Stop") && zygo_core::handoff::stopped(dir, id)?.is_some() {
+        return Ok(HookOutput::None);
+    }
     let Some(threshold) = zygo_core::handoff::threshold(dir).ok().flatten() else { return Ok(HookOutput::None) };
     let Some(turns) = client(dir).and_then(|c| c.handoff_turns().ok().flatten()) else { return Ok(HookOutput::None) };
     if turns < threshold {

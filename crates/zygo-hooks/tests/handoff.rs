@@ -13,6 +13,55 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 
+#[cfg(unix)]
+#[test]
+fn main_handoff_rewrite_and_single_stop_claim() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    dir.set_handoff_main("main").unwrap();
+    zygo_core::handoff::publish(&dir, Some(1), true).unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(&dir.root).unwrap();
+    write!(file, "# Session handoff\n\nsession_id: main\n\nnonce: writer\n\n").unwrap();
+    for key in [
+        "goal",
+        "done",
+        "constraints",
+        "permissions",
+        "decisions",
+        "assumptions",
+        "repository",
+        "branch",
+        "changes",
+        "checks",
+        "duties",
+        "blockers",
+        "questions",
+        "next_action",
+        "graph_reentry",
+    ] {
+        write!(file, "## {key}\n\nvalue\n\n").unwrap();
+    }
+    file.persist(dir.root.join("handoff.md")).unwrap();
+    let worker = input(
+        json!({"hook_event_name":"PreToolUse", "session_id":"main", "agent_id":"worker", "tool_name":"mcp__zygo__handoff", "tool_input":{"session_id":"main","nonce":"writer"}}),
+    );
+    assert_eq!(zygo_hooks::handoff::on_event(&worker, &dir).unwrap(), HookOutput::None);
+    let main = input(
+        json!({"hook_event_name":"PreToolUse", "session_id":"main", "tool_name":"mcp__zygo__handoff", "tool_input":{"session_id":"main","nonce":"writer"}}),
+    );
+    let HookOutput::Json(reply) = zygo_hooks::handoff::on_event(&main, &dir).unwrap() else { panic!("missing rewrite") };
+    let code = reply["hookSpecificOutput"]["updatedInput"]["nonce"].as_str().unwrap();
+    assert_ne!(code, "writer");
+    assert_eq!(zygo_core::handoff::request(&dir, "main", code).unwrap(), "pending");
+    assert_eq!(
+        zygo_hooks::handoff::on_event(&input(json!({"hook_event_name":"Stop","session_id":"main","agent_id":"worker"})), &dir).unwrap(),
+        HookOutput::None
+    );
+    assert_eq!(zygo_hooks::handoff::on_event(&input(json!({"hook_event_name":"Stop","session_id":"main"})), &dir).unwrap(), HookOutput::None);
+    assert_eq!(zygo_core::handoff::stopped(&dir, "main").unwrap(), None);
+}
+
 fn input(value: Value) -> HookInput {
     HookInput::parse(Agent::DEFAULT, value.to_string().as_bytes()).unwrap()
 }
