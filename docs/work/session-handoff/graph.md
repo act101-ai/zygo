@@ -14,7 +14,7 @@
 - Default off. Count successful main calls once, retain across compaction, reset on a fresh conversation. One Stop reminder at most. No input on the count or file alone — design.md §When to hand off, D3, D6, D7.
 - Only a managed Claude Code pane with a positive count explicitly set on its loadout pane, `--handoff` launch flag or `zygo handoff` runtime command is opted in to autonomous input. Inherited positive counts allow reminders and a manual file only. Preserve provenance on resume; off revokes consent even during transfer. Uncertain state means preserve the file, explain the last confirmed step and remaining action, never resend blindly — design.md §How the transfer works, D8, D9.
 
-- Apply proposed D10–D12 and design.md §Compaction and provider outcomes, §Stream liveness and §Manual recovery to the C nodes. H1 does not block C work.
+- Apply D10–D12 and design.md §Compaction and provider outcomes, §Stream liveness and §Manual recovery to the C nodes. H1 does not block C work.
 
 ## Verification floor
 
@@ -48,5 +48,5 @@
 
 | Date | Event |
 |------|-------|
-| 2026-12-28 | Add compaction and recovery work: 44; revised total 164. D10–D12 are proposed. |
+| 2026-12-28 | Add compaction and recovery work: 44; revised total 164. D10–D12 approved. |
 | 2026-12-28 | Draft from design.md and D2–D8. Spec estimate above 20, split per docs/sizing.md. Planned: proof 13, manual 8, counting and settings 37, notices and readiness 21, transfer 41; total 120. No live result claimed. |
