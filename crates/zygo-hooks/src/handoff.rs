@@ -135,15 +135,25 @@ pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::h
     })();
     let _ = std::fs::remove_file(temp);
     if result? {
-        std::process::Command::new(std::env::current_exe()?)
-            .arg("handoff-send")
-            .arg(&dir.root)
-            .arg(id)
-            .arg(nonce)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+        if !zygo_workspace::handoff::reserve(dir, id, nonce)? {
+            return Ok(());
+        }
+        let spawned = (|| -> anyhow::Result<()> {
+            std::process::Command::new(std::env::current_exe()?)
+                .arg("handoff-send")
+                .arg(&dir.root)
+                .arg(id)
+                .arg(nonce)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            Ok(())
+        })();
+        if spawned.is_err() {
+            zygo_workspace::handoff::release(dir, id, nonce);
+        }
+        spawned?;
     }
     Ok(())
 }
@@ -182,6 +192,7 @@ pub fn run_scheduled(dir: &SessionDir, id: &str, nonce: &str) -> anyhow::Result<
             break;
         }
         if Instant::now() >= deadline {
+            zygo_workspace::handoff::release(dir, id, nonce);
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(50));

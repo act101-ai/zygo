@@ -93,6 +93,108 @@ fn save(dir: &SessionDir, state: &Attempt) -> io::Result<()> {
     result
 }
 
+#[cfg(unix)]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Owner {
+    expiry: u64,
+    old_id: String,
+    nonce: String,
+}
+
+#[cfg(unix)]
+fn now() -> io::Result<u64> {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).map_err(io::Error::other)
+}
+
+#[cfg(unix)]
+fn owner(dir: &SessionDir) -> io::Result<Option<Owner>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(dir.root.join("handoff-owner"))
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    private(&file)?;
+    let mut data = Vec::new();
+    file.take(16385).read_to_end(&mut data)?;
+    if data.len() > 16384 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "handoff owner too large"));
+    }
+    serde_json::from_slice(&data).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+#[cfg(unix)]
+fn matches_owner(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<bool> {
+    let now = now()?;
+    Ok(owner(dir)?.is_some_and(|o| o.expiry > now && o.expiry <= now.saturating_add(90) && o.old_id == id && o.nonce == nonce))
+}
+
+/// Reserve the session for a deferred handoff.
+#[cfg(unix)]
+pub fn reserve(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<bool> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let _lock = lock(dir)?;
+    let now = now()?;
+    if let Some(o) = owner(dir)? {
+        if o.expiry > now {
+            return Ok(false);
+        }
+        std::fs::remove_file(dir.root.join("handoff-owner"))?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir.root.join("handoff-owner"))?;
+    let result = (|| {
+        serde_json::to_writer(&mut file, &Owner { expiry: now.saturating_add(90), old_id: id.into(), nonce: nonce.into() })
+            .map_err(io::Error::other)?;
+        file.flush()?;
+        file.sync_all()
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(dir.root.join("handoff-owner"));
+    }
+    result.map(|()| true)
+}
+
+/// Check whether a handoff owns the session. Errors keep it reserved.
+#[cfg(unix)]
+pub fn reserved(root: &std::path::Path) -> bool {
+    let dir = SessionDir::new(root.to_path_buf());
+    (|| -> io::Result<bool> {
+        let _lock = lock(&dir)?;
+        Ok(owner(&dir)?.is_some_and(|o| o.expiry > now().unwrap_or(0)))
+    })()
+    .unwrap_or(true)
+}
+
+/// Release only the matching handoff owner.
+#[cfg(unix)]
+pub fn release(dir: &SessionDir, id: &str, nonce: &str) {
+    let _ = (|| -> io::Result<()> {
+        let _lock = lock(dir)?;
+        if owner(dir)?.is_some_and(|o| o.old_id == id && o.nonce == nonce) {
+            std::fs::remove_file(dir.root.join("handoff-owner"))?;
+        }
+        Ok(())
+    })();
+}
+
+#[cfg(not(unix))]
+pub fn reserved(_root: &std::path::Path) -> bool {
+    false
+}
+#[cfg(not(unix))]
+pub fn release(_dir: &SessionDir, _id: &str, _nonce: &str) {}
+
 /// Return whether both clear key operations have been confirmed.
 #[cfg(unix)]
 pub fn sent_clear(dir: &SessionDir, old_id: &str, nonce: &str) -> io::Result<bool> {
@@ -163,11 +265,20 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
             .ok()?;
         private(&wake).ok()?;
         wake.try_lock().ok()?;
+        {
+            let _owner_lock = lock(dir).ok()?;
+            if !matches_owner(dir, id, nonce).ok()? {
+                return None;
+            }
+        }
         if std::env::var_os("TMUX").is_some() {
             mux.switch_client(&ws.tmux_session).ok()?;
         }
         let mut entered = false;
         let outcome = send_with(dir, id, nonce, &mux, &target, || {
+            if !matches_owner(dir, id, nonce).unwrap_or(false) {
+                return false;
+            }
             let expected = if entered { "❯ /clear" } else { "❯" };
             entered = true;
             let Ok(root) = dir.root.canonicalize() else { return false };
@@ -200,7 +311,11 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
         });
         Some(outcome)
     }
-    run(dir, id, nonce, step).unwrap_or(Outcome::Manual)
+    let outcome = run(dir, id, nonce, step).unwrap_or(Outcome::Manual);
+    if outcome == Outcome::Manual {
+        release(dir, id, nonce);
+    }
+    outcome
 }
 
 #[cfg(not(unix))]

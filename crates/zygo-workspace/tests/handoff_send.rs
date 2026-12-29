@@ -115,3 +115,20 @@ fn confirmation_requires_private_matching_record() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(sent_clear(&dir, "conversation", "nonce").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn reservation_requires_matching_release() {
+    use zygo_workspace::handoff::{release, reserve, reserved};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    assert!(!reserved(&dir.root));
+    assert!(reserve(&dir, "main\nother", "nonce").unwrap());
+    assert!(reserved(&dir.root));
+    assert!(!reserve(&dir, "other", "nonce").unwrap());
+    release(&dir, "main", "nonce");
+    assert!(reserved(&dir.root));
+    release(&dir, "main\nother", "nonce");
+    assert!(!reserved(&dir.root));
+}
