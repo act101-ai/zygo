@@ -197,7 +197,7 @@ fn rows(t: &T, g: &SessionGrant, n: u64) -> Vec<RequestRow> {
 struct FakePingClock {
     now: Arc<std::sync::Mutex<std::time::Instant>>,
     changed: tokio::sync::watch::Sender<u64>,
-    waiting: std::sync::mpsc::Sender<()>,
+    waiting: std::sync::mpsc::Sender<std::time::Instant>,
 }
 
 impl FakePingClock {
@@ -215,7 +215,7 @@ impl zygo_proxy::forward::PingClock for FakePingClock {
     fn wait(&self, deadline: std::time::Instant) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         let mut changed = self.changed.subscribe();
         let now = self.now.clone();
-        self.waiting.send(()).ok();
+        self.waiting.send(deadline).ok();
         Box::pin(async move {
             while *now.lock().unwrap() < deadline {
                 if changed.changed().await.is_err() {
@@ -234,14 +234,18 @@ fn silent_stream_emits_ping_on_deadline() {
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let (finish_tx, finish_rx) = mpsc::channel();
+    let (data_tx, data_rx) = mpsc::channel::<String>();
     let provider = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let mut request = [0; 8192];
         socket.read(&mut request).unwrap();
         socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n: idle\n\n\r\n").unwrap();
-        let _ = finish_rx.recv_timeout(Duration::from_secs(3));
+        while let Ok(data) = data_rx.recv_timeout(Duration::from_secs(5)) {
+            if write!(socket, "{:x}\r\n{}\r\n", data.len(), data).is_err() {
+                break;
+            }
+        }
         let _ = socket.write_all(b"0\r\n\r\n");
     });
     let t = setup_at(Some(addr));
@@ -263,13 +267,30 @@ fn silent_stream_emits_ping_on_deadline() {
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
-        waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        clock.advance(Duration::from_secs(15));
+        let deadline = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        for _ in 0..2 {
+            clock.advance(Duration::from_secs(5));
+            data_tx.send(": invisible\n\n".into()).unwrap();
+            assert_eq!(waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap(), deadline);
+        }
+        clock.advance(Duration::from_secs(5));
         let chunk = tokio::time::timeout(Duration::from_secs(3), response.chunk()).await.unwrap().unwrap().unwrap();
         assert_eq!(&chunk[..], b"event: ping\ndata: {\"type\":\"ping\"}\n\n");
+        let ping_deadline = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(ping_deadline, deadline + Duration::from_secs(15));
+        clock.advance(Duration::from_secs(5));
+        let stream = support::stream("hello");
+        let first = stream.split("\n\n").next().unwrap();
+        data_tx.send(format!("{first}\n\n")).unwrap();
+        let visible = tokio::time::timeout(Duration::from_secs(3), response.chunk()).await.unwrap().unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&visible).contains("event: message_start"));
+        let reset_deadline = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(reset_deadline, ping_deadline + Duration::from_secs(5));
+        drop(response);
     });
-    finish_tx.send(()).ok();
+    drop(data_tx);
     provider.join().unwrap();
+    assert_eq!(rows(&t, &g, 1).len(), 1);
 }
 
 #[test]
