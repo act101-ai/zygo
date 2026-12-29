@@ -224,6 +224,46 @@ pub fn sent_clear(_dir: &SessionDir, _old_id: &str, _nonce: &str) -> io::Result<
     Ok(false)
 }
 
+/// Record an uncertain delivery before releasing the matching owner.
+#[cfg(unix)]
+pub fn manual(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> io::Result<()> {
+    let _lock = lock(dir)?;
+    let Some(owner) = owner(dir)? else { return Ok(()) };
+    if owner.nonce != nonce || !matches_owner(dir, &owner.old_id, nonce)? {
+        return Ok(());
+    }
+    if (step == Step::Clear && id != owner.old_id)
+        || (step == Step::Resume && (id == owner.old_id || zygo_core::handoff::current(dir)?.as_deref() != Some(id)))
+    {
+        return Ok(());
+    }
+    let mut state = match load(dir)? {
+        Some(state) if state.old_id == owner.old_id && state.nonce == nonce && state.phase != "complete" && state.phase != "resume_enter" => state,
+        None if step == Step::Clear => Attempt {
+            old_id: owner.old_id.clone(),
+            nonce: nonce.into(),
+            last_confirmed_step: "none".into(),
+            phase: String::new(),
+            manual_action: String::new(),
+        },
+        _ => return Ok(()),
+    };
+    state.phase = "manual".into();
+    state.manual_action = format!(
+        "Last confirmed step: {}. Inspect the prompt for unsent text and {} before continuing manually; do not retry keys.",
+        state.last_confirmed_step,
+        dir.root.join("handoff.md").display()
+    );
+    save(dir, &state)?;
+    std::fs::remove_file(dir.root.join("handoff-owner"))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn manual(_dir: &SessionDir, _id: &str, _nonce: &str, _step: Step) -> io::Result<()> {
+    Ok(())
+}
+
 /// Find the active owner of a confirmed successor.
 #[cfg(unix)]
 pub fn successor_owner(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<Option<String>> {
@@ -388,15 +428,9 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
             Step::Resume => send_resume_with(dir, &old_id, id, nonce, &mux, &target, &mut ready),
         })
     }
-    let owner_id = match step {
-        Step::Clear => Some(id.to_owned()),
-        Step::Resume => successor_owner(dir, id, nonce).ok().flatten(),
-    };
     let outcome = run(dir, id, nonce, step).unwrap_or(Outcome::Manual);
     if outcome == Outcome::Manual {
-        if let Some(owner_id) = owner_id {
-            release(dir, &owner_id, nonce);
-        }
+        let _ = manual(dir, id, nonce, step);
     }
     outcome
 }
@@ -469,7 +503,11 @@ pub fn send_resume_with<M: crate::mux::Multiplexer>(
         save(dir, &state)?;
         Ok(Outcome::Sent)
     }
-    run(dir, old_id, new_id, nonce, mux, target, &mut ready).unwrap_or(Outcome::Manual)
+    let outcome = run(dir, old_id, new_id, nonce, mux, target, &mut ready).unwrap_or(Outcome::Manual);
+    if outcome == Outcome::Manual {
+        let _ = manual(dir, new_id, nonce, Step::Resume);
+    }
+    outcome
 }
 
 /// Run the clear sequence with a caller-verified target and readiness check.

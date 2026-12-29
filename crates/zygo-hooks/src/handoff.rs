@@ -164,8 +164,8 @@ pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::h
                 .spawn()?;
             Ok(())
         })();
-        if spawned.is_err() && step == zygo_workspace::handoff::Step::Clear {
-            zygo_workspace::handoff::release(dir, id, nonce);
+        if spawned.is_err() {
+            let _ = zygo_workspace::handoff::manual(dir, id, nonce, step);
         }
         spawned?;
     }
@@ -206,9 +206,8 @@ pub fn run_scheduled(dir: &SessionDir, id: &str, nonce: &str) -> anyhow::Result<
             break;
         }
         if Instant::now() >= deadline {
-            if !job.resume {
-                zygo_workspace::handoff::release(dir, id, nonce);
-            }
+            let step = if job.resume { zygo_workspace::handoff::Step::Resume } else { zygo_workspace::handoff::Step::Clear };
+            let _ = zygo_workspace::handoff::manual(dir, id, nonce, step);
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(50));

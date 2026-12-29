@@ -1,0 +1,117 @@
+#![cfg(unix)]
+
+use serde_json::json;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
+use zygo_core::{
+    hook::{HookInput, HookOutput},
+    paths::Paths,
+    session_dir::SessionDir,
+    Agent,
+};
+use zygo_workspace::handoff::{self, Outcome, RESUME_PROMPT};
+
+struct Flow {
+    temp: tempfile::TempDir,
+    dir: SessionDir,
+    log: std::path::PathBuf,
+    mux: zygo_workspace::mux::Mux,
+}
+
+impl Flow {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = SessionDir::new(temp.path().join("session"));
+        dir.create().unwrap();
+        dir.set_handoff_main("old").unwrap();
+        zygo_core::handoff::publish(&dir, Some(1), true).unwrap();
+        let script = temp.path().join("tmux");
+        let log = temp.path().join("calls");
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mux = zygo_workspace::mux::open(script, None);
+        Self { temp, dir, log, mux }
+    }
+
+    fn clear(&self, old: &str, nonce: &str, new: &str) {
+        let mut file = tempfile::NamedTempFile::new_in(&self.dir.root).unwrap();
+        write!(file, "# Session handoff\n\nsession_id: {old}\n\nnonce: {nonce}\n\n").unwrap();
+        for key in [
+            "goal",
+            "done",
+            "constraints",
+            "permissions",
+            "decisions",
+            "assumptions",
+            "repository",
+            "branch",
+            "changes",
+            "checks",
+            "duties",
+            "blockers",
+            "questions",
+            "next_action",
+            "graph_reentry",
+        ] {
+            write!(file, "## {key}\n\nprivate-content\n\n").unwrap();
+        }
+        zygo_core::handoff::publish_file(&self.dir, old, nonce, file).unwrap();
+        let code = zygo_core::handoff::authorize(&self.dir, old, nonce).unwrap().unwrap();
+        assert_eq!(zygo_core::handoff::request(&self.dir, old, &code).unwrap(), "pending");
+        assert_eq!(zygo_core::handoff::stopped(&self.dir, old).unwrap().as_deref(), Some(nonce));
+        assert!(handoff::reserve(&self.dir, old, nonce).unwrap());
+        assert_eq!(handoff::send_with(&self.dir, old, nonce, &self.mux, "%1", || true), Outcome::Sent);
+        assert_eq!(handoff::confirm(&self.dir, new).unwrap().as_deref(), Some(nonce));
+        self.dir.set_handoff_main(new).unwrap();
+    }
+
+    fn prompt(&self, id: &str, text: &str, worker: bool) -> HookOutput {
+        let mut payload = json!({"hook_event_name":"UserPromptSubmit", "session_id":id, "prompt":text});
+        if worker {
+            payload["agent_id"] = json!("worker");
+        }
+        let input = HookInput::parse(Agent::DEFAULT, payload.to_string().as_bytes()).unwrap();
+        let env = |key: &str| (key == "ZYGO_SESSION_DIR").then(|| self.dir.root.clone().into_os_string());
+        zygo_hooks::prompt::run_in_env(&input, None, Duration::from_secs(1), &Paths::from_env(), &env).unwrap()
+    }
+}
+
+#[test]
+fn successor_submission_completes_and_allows_a_second_cycle() {
+    let f = Flow::new();
+    for (old, nonce, new) in [("old", "writer", "new"), ("new", "writer2", "newer")] {
+        f.clear(old, nonce, new);
+        assert_eq!(f.prompt(new, RESUME_PROMPT, false), HookOutput::None);
+        assert!(handoff::reserved(&f.dir.root));
+        assert_eq!(handoff::send_resume_with(&f.dir, old, new, nonce, &f.mux, "%1", || true), Outcome::Sent);
+        assert_eq!(f.prompt(old, RESUME_PROMPT, false), HookOutput::None);
+        assert_eq!(f.prompt(new, "unsafe input", false), HookOutput::None);
+        assert_eq!(f.prompt(new, RESUME_PROMPT, true), HookOutput::None);
+        assert!(handoff::reserved(&f.dir.root));
+        assert_eq!(f.prompt(new, RESUME_PROMPT, false), HookOutput::None);
+        assert!(!handoff::reserved(&f.dir.root));
+        assert_eq!(f.prompt(new, RESUME_PROMPT, false), HookOutput::None);
+        assert_eq!(handoff::send_resume_with(&f.dir, old, new, nonce, &f.mux, "%1", || true), Outcome::Manual);
+    }
+    let calls = std::fs::read_to_string(&f.log).unwrap();
+    assert_eq!(calls.matches(RESUME_PROMPT).count(), 2);
+    assert!(!calls.contains("private-content"));
+    let _ = &f.temp;
+}
+
+#[test]
+fn revoked_consent_prevents_successor_input() {
+    let f = Flow::new();
+    f.clear("old", "writer", "new");
+    zygo_core::handoff::publish(&f.dir, Some(1), false).unwrap();
+    assert_eq!(handoff::send_resume_with(&f.dir, "old", "new", "writer", &f.mux, "%1", || true), Outcome::Manual);
+    assert!(!std::fs::read_to_string(&f.log).unwrap().contains(RESUME_PROMPT));
+    assert!(!handoff::reserved(&f.dir.root));
+    let state = std::fs::read_to_string(f.dir.root.join("handoff-attempt.json")).unwrap();
+    assert!(state.contains("clear_enter"));
+    assert!(state.contains("handoff.md"));
+    assert!(state.contains("unsent text"));
+    zygo_core::handoff::publish(&f.dir, Some(1), true).unwrap();
+    assert_eq!(handoff::send_resume_with(&f.dir, "old", "new", "writer", &f.mux, "%1", || true), Outcome::Manual);
+}
