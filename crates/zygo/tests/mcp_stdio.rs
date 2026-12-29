@@ -85,7 +85,7 @@ fn binary_honours_config_session_view_and_agent() {
     assert_eq!(out[2]["error"]["code"], -32602);
     let (_, out, _) = run_mcp("claude-code", "", View::CompactOff, SESSION); // session view outranks config
     let names: Vec<_> = out[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["result_view", "result_search", "result_tree", "work_begin", "work_verdict", "plan_status"]); // view has results and work units on (N18, N24)
+    assert_eq!(names, ["handoff", "result_view", "result_search", "result_tree", "work_begin", "work_verdict", "plan_status"]); // view has results and work units on (N18, N24)
     let (_, out, _) = run_mcp("opencode", "", View::None, SESSION);
     assert_eq!(out[1]["result"]["tools"], serde_json::json!([]));
 }
@@ -95,7 +95,8 @@ fn binary_with_a_corrupt_session_view_warns_once_and_uses_config() {
     let (code, out, err) = run_mcp("claude-code", "", View::Corrupt, SESSION);
     assert_eq!(code, Some(0));
     assert_eq!(err.lines().count(), 1, "{err:?}");
-    assert_eq!(out[1]["result"]["tools"][0]["name"], "compact");
+    assert_eq!(out[1]["result"]["tools"][0]["name"], "handoff");
+    assert!(out[1]["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "compact"));
 }
 
 #[test]

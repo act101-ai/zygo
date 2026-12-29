@@ -113,6 +113,7 @@ fn seed_calls(p: &Paths) {
     let b = b();
     let s = Store::open(&p.usage_db).unwrap();
     for r in [
+        tc(b + 12, "S1", "base", "handoff", true, 8),
         tc(b + 12, "S1", "results", "result_view", true, 30),
         tc(b + 13, "S1", "results", "result_view", false, 50),
         tc(b + 14, "S2", "results", "result_view", true, 10),
@@ -184,6 +185,7 @@ fn k(id: &str) -> u64 {
 /// The varying values of the expected text of plan §2a.
 struct Want<'a> {
     scope: &'a str,
+    handoff: &'a str,
     rv: &'a str,
     cp: &'a str,
     kept: i64,
@@ -204,8 +206,9 @@ struct Want<'a> {
 fn expected(w: &Want) -> String {
     let work = if w.plugin { format!("\n  work units: {}\n  guard events: {}", w.units, w.guards) } else { String::new() };
     let mut t = format!(
-        "scope: {}\nbase:\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls{}\nworkspace_tool:\n  workspace_down: 0 calls\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\nplan:\n  plan_status: 0 calls\ncompact_tool:\n  compact: {}",
+        "scope: {}\nbase:\n  handoff: {}\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls{}\nworkspace_tool:\n  workspace_down: 0 calls\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\nplan:\n  plan_status: 0 calls\ncompact_tool:\n  compact: {}",
         w.scope,
+        w.handoff,
         k("base"),
         w.rv,
         k("results"),
@@ -234,6 +237,7 @@ fn usage_modules_text_on_a_stored_fixture() {
     let rv = "3 calls, 1 failed, median 30 ms, max 50 ms";
     let all = expected(&Want {
         scope: "all sessions",
+        handoff: "1 calls, 0 failed, median 8 ms, max 8 ms",
         rv,
         cp: "3 calls, 1 failed, median 7 ms, max 86400000 ms",
         kept: 1375,
@@ -245,6 +249,7 @@ fn usage_modules_text_on_a_stored_fixture() {
     });
     let s1 = expected(&Want {
         scope: "session S1",
+        handoff: "1 calls, 0 failed, median 8 ms, max 8 ms",
         rv: "2 calls, 1 failed, median 30 ms, max 50 ms",
         cp: "0 calls",
         kept: 1000,
@@ -256,6 +261,7 @@ fn usage_modules_text_on_a_stored_fixture() {
     });
     let since = expected(&Want {
         scope: "since 2026-11-18",
+        handoff: "1 calls, 0 failed, median 8 ms, max 8 ms",
         rv,
         cp: "2 calls, 1 failed, median 0 ms, max 86400000 ms",
         kept: 1375,
@@ -356,7 +362,18 @@ fn usage_modules_spend_forms_equal_usage() {
 fn usage_modules_no_database_zero_values_and_no_file() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let zero = |spend| Want { scope: "all sessions", rv: "0 calls", cp: "0 calls", kept: 0, spend, units: 0, guards: 0, other: 0, plugin: false };
+    let zero = |spend| Want {
+        scope: "all sessions",
+        handoff: "0 calls",
+        rv: "0 calls",
+        cp: "0 calls",
+        kept: 0,
+        spend,
+        units: 0,
+        guards: 0,
+        other: 0,
+        plugin: false,
+    };
     assert_eq!(run(&p, &["--modules"], None).unwrap(), expected(&zero("≈$0.0000")));
     assert!(!p.usage_db.exists() && !p.data_dir.exists());
     std::fs::write(&p.config_file, "[[model]\n").unwrap();
@@ -437,7 +454,8 @@ fn usage_modules_context_tokens_counts_defs_and_sentences() {
     // are no longer measured here.
     assert_eq!(k("statusline"), 0, "statusline");
     let text = |n: &str| zygo_hooks::session_text::SENTENCES.iter().find(|s| s.name == n).unwrap().text.len() as u64;
-    assert_eq!(k("base"), (text("redact") + text("attribution") + text("nav")).div_ceil(4));
+    let handoff = serde_json::to_string(&zygo_mcp::tools::handoff::defs(false)[0]).unwrap().len() as u64;
+    assert_eq!(k("base"), (text("redact") + text("attribution") + text("nav") + handoff).div_ceil(4));
 }
 
 #[test]

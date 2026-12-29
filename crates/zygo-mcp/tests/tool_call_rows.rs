@@ -217,15 +217,22 @@ fn row(module: &str, tool: &str, ok: i64) -> Row {
 fn tool_call_rows_each_declared_tool_writes_one_row() {
     let (_t, db) = db();
     let reg = registry();
-    assert_eq!(reg.len(), 11, "{reg:?}");
-    let tools: Vec<Box<dyn Tool>> = reg.iter().map(|(t, _)| Box::new(Named(t)) as Box<dyn Tool>).collect();
+    assert_eq!(reg.len(), 12, "{reg:?}");
+    let dir = zygo_core::session_dir::SessionDir::new(_t.path().join("session"));
+    dir.create().unwrap();
+    std::fs::write(dir.root.join("handoff.md"), "isolated dummy handoff").unwrap();
+    let ctx = zygo_mcp::McpCtx { agent: agent(), features: Default::default(), session_dir: Some(dir) };
+    let mut handoff = zygo_mcp::tools::handoff::tools(&ctx);
+    let tools: Vec<Box<dyn Tool>> =
+        reg.iter().map(|(t, _)| if *t == "handoff" { handoff.remove(0) } else { Box::new(Named(t)) as Box<dyn Tool> }).collect();
     let mut input = init();
     for (i, (t, _)) in reg.iter().enumerate() {
-        input.push_str(&req(Some(i as i64 + 1), Some(t), json!({})));
+        input.push_str(&req(Some(i as i64 + 1), Some(t), if *t == "handoff" { json!({"session_id":"dummy", "nonce":"dummy"}) } else { json!({}) }));
     }
     let c = calls(&db, Some(SESSION));
     let out = replies(&both(&tools, &input, &c));
-    assert_eq!(out.len(), 12);
+    assert_eq!(out.len(), 13);
+    assert!(out[1]["result"]["content"][0]["text"].as_str().unwrap().contains("manual"));
     assert!(out[1..].iter().all(|r| r["result"]["isError"] == false), "{out:?}");
     let want: Vec<Row> = reg.iter().map(|(t, m)| row(m, t, 1)).collect();
     assert_eq!(rows(&db), want);

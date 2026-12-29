@@ -1470,6 +1470,7 @@ mod unix {
     /// (`zygo-workspace/src/mail/names.rs:41`), else `{}`.
     fn tool_args(fx: &Fx, tool: &str, id: &str) -> Value {
         match tool {
+            "handoff" => json!({"session_id": "dummy", "nonce": "dummy"}),
             "work_begin" => json!({"unit": "beads:bd-a1b2", "round": 1, "check": "cargo test -p demo", "files": ["src/"]}),
             "work_verdict" => json!({"unit": "beads:bd-a1b2", "round": 1, "verdict": "keep", "head": fx.head,
                 "base": fx.head, "dispositions": []}),
@@ -1504,6 +1505,7 @@ mod unix {
                         w.members.get_mut(KEY).unwrap().zygo_session = Some(name.into());
                     });
                 }
+                std::fs::write(sd.root.join("handoff.md"), "isolated dummy handoff").unwrap();
                 let stored = zygo_results::Store::put(&sd.results(), "Bash", None, RESULT.as_bytes()).unwrap();
                 let args = ["mcp", "--agent", agent];
                 let list = format!("{INIT}{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}}\n");
@@ -1532,6 +1534,7 @@ mod unix {
                 for (i, t) in tools.iter().enumerate() {
                     let (text, is_error) = reply_of(&replies, 3 + i, t);
                     match t.as_str() {
+                        "handoff" => assert!(!is_error && text.contains("manual") && text.contains("handoff.md"), "{t}: {text}"),
                         "result_view" => assert_eq!((text.as_str(), is_error), (RESULT.trim_end(), false), "{t}"),
                         "result_search" | "result_tree" => assert!(!is_error && !text.is_empty(), "{t}: {text}"),
                         "mail_send" => assert!(!is_error && text.contains("\"sent\":[{"), "{t}: {text}"),
@@ -1547,7 +1550,7 @@ mod unix {
             out
         });
         assert_eq!(ran.len(), 6);
-        assert_eq!(ran[0].1, "compact,result_view,result_search,result_tree,work_begin,work_verdict,plan_status");
+        assert_eq!(ran[0].1, "handoff,compact,result_view,result_search,result_tree,work_begin,work_verdict,plan_status");
         for i in [2, 4] {
             for t in ["mail_send", "mail_read", "mail_list", "workspace_down"] {
                 assert!(ran[i].1.split(',').any(|n| n == t), "{}: {}", ran[i].0, ran[i].1);
