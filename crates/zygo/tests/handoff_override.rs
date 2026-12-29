@@ -10,7 +10,7 @@ use zygo_core::{handoff, session_dir::SessionDir};
 #[test]
 fn manual_skill_is_not_shadowed() {
     let files = zygo_plugins::embedded::files();
-    assert!(files.iter().any(|(name, _)| name == "skills/handoff/SKILL.md"));
+    assert!(!files.iter().any(|(name, _)| name == "skills/handoff/SKILL.md"));
     assert!(!files.iter().any(|(name, _)| name == "commands/handoff.md"));
 }
 
@@ -19,7 +19,7 @@ fn manual_skill_passes_through_prompt_hook() {
     use std::io::Write;
     use std::process::Stdio;
 
-    for prompt in ["/zygo:handoff", "/zygo:handoff now", "/zygo:handoff\nmore"] {
+    for prompt in ["/act101-skills:handoff", "/act101-skills:handoff now", "/act101-skills:handoff\nmore"] {
         let mut child =
             Command::new(env!("CARGO_BIN_EXE_zygo")).args(["hook", "prompt"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         write!(child.stdin.take().unwrap(), "{}", serde_json::json!({"hook_event_name":"UserPromptSubmit", "prompt":prompt})).unwrap();
@@ -173,6 +173,28 @@ fn plain_session_override_and_invalid_values() {
     other.create().unwrap();
     handoff::publish(&session, Some(11), false).unwrap();
     handoff::publish(&other, Some(13), false).unwrap();
+    {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_zygo"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("LOCALAPPDATA", home.path())
+            .env("APPDATA", home.path())
+            .env("ZYGO_CONFIG", home.path().join("config.toml"))
+            .env("ZYGO_SESSION_DIR", &session.root)
+            .current_dir(home.path())
+            .args(["hook", "prompt"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(child.stdin.take().unwrap(), "{}", serde_json::json!({"hook_event_name":"UserPromptSubmit", "prompt":"/zygo:handoff 27"})).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert!(!output.stdout.is_empty());
+        assert_eq!(handoff::threshold(&session).unwrap(), Some(27));
+    }
     let run = |value: &str| {
         Command::new(env!("CARGO_BIN_EXE_zygo"))
             .env_clear()

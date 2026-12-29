@@ -71,11 +71,7 @@ fn sections(graph: bool) -> Value {
 }
 
 #[test]
-fn installed_skill_writes_and_replaces_private_handoff() {
-    let files = zygo_plugins::embedded::files();
-    let skill = files.iter().find(|(path, _)| path == "skills/handoff/SKILL.md").expect("installed namespaced handoff skill");
-    let instructions = std::str::from_utf8(&skill.1).unwrap();
-    assert!(instructions.contains("zygo handoff-file"));
+fn writer_writes_and_replaces_private_handoff() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("config.toml"), "").unwrap();
     let sd = SessionDir::new(home.path().join("session"));
@@ -85,9 +81,6 @@ fn installed_skill_writes_and_replaces_private_handoff() {
     let mut previous_nonce = String::new();
     for graph in [true, false] {
         let input = sections(graph);
-        for key in input.as_object().unwrap().keys() {
-            assert!(instructions.contains(key), "skill omits {key}");
-        }
         let output = write_handoff(home.path(), &sd, &input);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
