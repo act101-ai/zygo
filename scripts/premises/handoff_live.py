@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import pty
+import secrets
 import shutil
 import subprocess
 import sys
@@ -13,24 +14,102 @@ import threading
 import time
 
 
+PROMPT = "Read the zygo handoff file named at session start. Check the current state and continue the operator's work."
+
+
+def record(root, event):
+    # Each observation is one append, so concurrent hooks cannot interleave JSON.
+    data = (json.dumps(event) + "\n").encode()
+    fd = os.open(root / "events", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
 def hook():
     event = json.load(sys.stdin)
     root = pathlib.Path(os.environ["HANDOFF_ROOT"])
     name = event.get("hook_event_name", "unknown")
-    with (root / "events").open("a") as out:
-        out.write(json.dumps({"event": name, "source": event.get("source"),
-                              "session_id": event.get("session_id")}) + "\n")
+    observation = {"event": name, "source": event.get("source"),
+                   "session_id": event.get("session_id"), "boundary": "enter"}
+    if name == "UserPromptSubmit":
+        observation["prompt_matches"] = event.get("prompt") == PROMPT
+    record(root, observation)
     if name == "SessionStart" and event.get("source") == "clear":
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
-                         "additionalContext": "Handoff file: " + str(root / "handoff.md")}}))
+                         "additionalContext": "Handoff file: " + str(root / "handoff.md")}}), flush=True)
+    # This is the last observation inside the hook, not proof its caller resumed.
+    record(root, {**observation, "boundary": "output_complete"})
+
+
+def text_blocks(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(text_blocks(block) for block in content)
+    if isinstance(content, dict):
+        return text_blocks(content.get("text", content.get("content", "")))
+    return ""
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        root = self.server.root
+        messages = request.get("messages", [])
+        prompt_found = any(m.get("role") == "user" and PROMPT == text_blocks(m.get("content")).strip()
+                           for m in messages)
+        events = []
+        if (root / "events").exists():
+            events = [json.loads(line) for line in (root / "events").read_text().splitlines()]
+        starts = [e for e in events if e["event"] == "SessionStart" and e["boundary"] == "enter"]
+        submissions = [e for e in events if e["event"] == "UserPromptSubmit"
+                       and e["boundary"] == "enter" and e.get("prompt_matches")]
+        successor = (len(starts) >= 2 and starts[-1].get("source") == "clear"
+                     and bool(starts[0].get("session_id")) and bool(starts[-1].get("session_id"))
+                     and starts[-1].get("session_id") != starts[0].get("session_id")
+                     and any(e.get("session_id") == starts[-1].get("session_id")
+                             for e in submissions) and prompt_found)
+        phase = "successor" if successor else "original"
+        request_class = self.headers.get("x-claude-code-request-class")
+        if request_class not in (None, "main", "subagent", "auxiliary", "compaction"):
+            request_class = "other"
+        record(root, {"event": "provider", "phase": phase,
+                      "mode": self.server.mode, "version": self.server.version,
+                      "route": "/v1/messages" if self.path.split("?", 1)[0] == "/v1/messages" else "other",
+                      "class": request_class,
+                      "worker_marker_present": bool(self.headers.get("x-claude-code-agent-id")
+                                                    or self.headers.get("x-claude-code-agent-type"))})
+        content = [{"type": "text", "text": "Ready."}]
+        stop_reason = "end_turn"
+        if successor:
+            blocks = [block for message in messages for block in
+                      (message.get("content") if isinstance(message.get("content"), list) else [])]
+            read_call = next((b for b in blocks if b.get("type") == "tool_use"
+                              and b.get("id") == "handoff_read"), None)
+            read_result = next((b for b in blocks if b.get("type") == "tool_result"
+                                and b.get("tool_use_id") == "handoff_read"
+                                and not b.get("is_error")), None)
+            write_call = any(b.get("type") == "tool_use" and b.get("id") == "handoff_write"
+                             for b in blocks)
+            if write_call:
+                content = [{"type": "text", "text": "Done."}]
+            elif read_call and read_result and self.server.challenge in text_blocks(read_result):
+                content = [{"type": "tool_use", "id": "handoff_write", "name": "Write",
+                            "input": {"file_path": str(root / "work" / "handoff-proof"),
+                                      "content": text_blocks(read_result)}}]
+                stop_reason = "tool_use"
+            elif not read_call:
+                content = [{"type": "tool_use", "id": "handoff_read", "name": "Read",
+                            "input": {"file_path": str(root / "handoff.md")}}]
+                stop_reason = "tool_use"
+            else:
+                self.send_error(400, "handoff read did not return the challenge")
+                return
         body = json.dumps({"id": "msg_local", "type": "message", "role": "assistant",
-                           "model": "local", "content": [{"type": "text", "text": "Ready."}],
-                           "stop_reason": "end_turn", "stop_sequence": None,
+                           "model": request.get("model", "local"), "content": content,
+                           "stop_reason": stop_reason, "stop_sequence": None,
                            "usage": {"input_tokens": 10, "output_tokens": 2}}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -55,7 +134,14 @@ def main(mode):
         work = root / "work"
         (home / ".claude").mkdir(parents=True)
         work.mkdir()
-        (root / "handoff.md").write_text("Private handoff; proof is not yet configured.\n")
+        challenge = secrets.token_hex(32)
+        handoff = root / "handoff.md"
+        handoff.write_text("Private handoff challenge: " + challenge + "\n")
+        handoff.chmod(0o600)
+        server.root = root
+        server.mode = mode
+        server.version = "unrecorded"
+        server.challenge = challenge
         (home / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True}))
         driver = pathlib.Path(__file__).resolve()
         command = f"{sys.executable} -I {driver} --hook"
