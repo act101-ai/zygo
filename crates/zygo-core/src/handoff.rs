@@ -115,6 +115,8 @@ mod transfer {
         writer_nonce: String,
         one_use_nonce: String,
         phase: String,
+        #[serde(default)]
+        successor_id: String,
     }
 
     fn private(metadata: &std::fs::Metadata) -> bool {
@@ -234,7 +236,14 @@ mod transfer {
         let file_identity = file_identity(dir, id, nonce)?.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid handoff file"))?;
         save(
             dir,
-            &Transfer { file_identity, session_id: id.into(), writer_nonce: nonce.into(), one_use_nonce: String::new(), phase: "published".into() },
+            &Transfer {
+                file_identity,
+                session_id: id.into(),
+                writer_nonce: nonce.into(),
+                one_use_nonce: String::new(),
+                phase: "published".into(),
+                successor_id: String::new(),
+            },
         )
     }
 
@@ -266,6 +275,7 @@ mod transfer {
                 writer_nonce: writer_nonce.to_owned(),
                 one_use_nonce: code.clone(),
                 phase: "authorized".into(),
+                successor_id: String::new(),
             },
         )?;
         Ok(Some(code))
@@ -305,6 +315,45 @@ mod transfer {
             && file_identity(dir, id, &state.writer_nonce)?.as_ref() == Some(&state.file_identity))
     }
 
+    /// Confirm the successor while the caller holds the workspace attempt lock.
+    pub fn confirm(dir: &SessionDir, old_id: &str, nonce: &str, new_id: &str) -> io::Result<Option<String>> {
+        let _lock = lock(dir)?;
+        if old_id.is_empty() || nonce.is_empty() || new_id.is_empty() || old_id == new_id || new_id.contains('\n') || !consent(dir)? {
+            return Ok(None);
+        }
+        let Some(mut state) = load(dir)? else { return Ok(None) };
+        if current(dir)?.as_deref() != Some(old_id) {
+            return Ok(None);
+        }
+        if state.phase != "stopped"
+            || state.session_id != old_id
+            || state.writer_nonce != nonce
+            || file_identity(dir, old_id, nonce)?.as_ref() != Some(&state.file_identity)
+        {
+            return Ok(None);
+        }
+        state.phase = "confirmed".into();
+        state.successor_id = new_id.into();
+        save(dir, &state)?;
+        Ok(Some(state.writer_nonce))
+    }
+
+    /// Read the confirmed successor without consuming it.
+    pub fn confirmed(dir: &SessionDir, id: &str) -> io::Result<Option<String>> {
+        let _lock = lock(dir)?;
+        let Some(state) = load(dir)? else { return Ok(None) };
+        if !id.is_empty()
+            && state.phase == "confirmed"
+            && state.successor_id == id
+            && current(dir)?.as_deref() == Some(id)
+            && consent(dir)?
+            && file_identity(dir, &state.session_id, &state.writer_nonce)?.as_ref() == Some(&state.file_identity)
+        {
+            return Ok(Some(state.writer_nonce));
+        }
+        Ok(None)
+    }
+
     pub fn stopped(dir: &SessionDir, id: &str) -> io::Result<Option<String>> {
         let _lock = lock(dir)?;
         if current(dir)?.as_deref() != Some(id) || !consent(dir)? {
@@ -322,7 +371,16 @@ mod transfer {
 
 /// Authorize one tool call for a verified main conversation.
 #[cfg(unix)]
-pub use transfer::{authorize, claimed, prepared, publish_file, request, stopped};
+pub use transfer::{authorize, claimed, confirm, confirmed, prepared, publish_file, request, stopped};
+
+#[cfg(not(unix))]
+pub fn confirm(_: &SessionDir, _: &str, _: &str, _: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+#[cfg(not(unix))]
+pub fn confirmed(_: &SessionDir, _: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
 
 #[cfg(not(unix))]
 pub fn publish_file(dir: &SessionDir, _: &str, _: &str, tmp: tempfile::NamedTempFile) -> io::Result<()> {

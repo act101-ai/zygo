@@ -35,9 +35,12 @@ pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput>
         return subagent_text(dir);
     }
     let v = SessionView::load(dir)?;
+    let paths = Paths::from_env();
+    let handoff = if input.event.as_deref() == Some("SessionStart") { workspace::handoff_context(&input.raw, dir, &v, &paths) } else { None };
     record_handoff_main(input, dir);
     end_run_at_clear(input, dir);
-    Ok(output(v.agent, text_of(dir, &Paths::from_env(), &v, checkout_of(input).as_ref())))
+    let text = text_of(dir, &paths, &v, checkout_of(input).as_ref());
+    Ok(output(v.agent, [Some(text), handoff].into_iter().flatten().collect::<Vec<_>>().join("\n\n")))
 }
 
 /// Keep the main Claude conversation identity from the startup hook, never from a worker.
@@ -612,7 +615,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         Err(e) => return Err(e),
     };
-    record_handoff_main(input, dir);
+    let handoff = if input.event.as_deref() == Some("SessionStart") { workspace::handoff_context(&input.raw, dir, &v, paths) } else { None };
     let cleared =
         input.raw.pointer("/source").and_then(Value::as_str) == Some("clear") && matches!(v.agent.spec().session_text, SessionText::StartHook);
     if let Some(id) = agent_session_id(&input.raw) {
@@ -628,8 +631,9 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         let cleared = log && input.raw.pointer("/source").and_then(Value::as_str) == Some("clear");
         workspace::record_agent_session(paths, &v.session, agent_session_id(&input.raw), cleared, log.then_some(dir));
     }
-    let text = text_of(dir, paths, &v, checkout_of(input).as_ref());
+    let text = [Some(text_of(dir, paths, &v, checkout_of(input).as_ref())), handoff].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
     if v.workspace.is_none() || workspace::check_folder(dir).is_err() {
+        record_handoff_main(input, dir);
         return Ok(output(v.agent, text));
     }
     if member {
@@ -639,14 +643,20 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
             Ok(m) if !m.is_file() => Some("is not a regular file"),
             Ok(_) => None,
             // Gone since the load: nothing to change in it.
-            Err(_) => return Ok(output(v.agent, text)),
+            Err(_) => {
+                record_handoff_main(input, dir);
+                return Ok(output(v.agent, text));
+            }
         };
         if let Some(why) = refused {
             dir.append_log(&format!("workspace hook session-start: {}: {why}; not read", view.display()));
+            record_handoff_main(input, dir);
             return Ok(output(v.agent, text));
         }
     }
-    Ok(match workspace::session_start(&input.raw, dir, &v, paths, zygo, out, &text)? {
+    let result = workspace::session_start(&input.raw, dir, &v, paths, zygo, out, &text);
+    record_handoff_main(input, dir);
+    Ok(match result? {
         None => HookOutput::None,
         Some(t) => output(v.agent, t),
     })

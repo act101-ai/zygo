@@ -279,6 +279,26 @@ fn payload_id<'a>(p: &'a Value, key: &str) -> Option<&'a str> {
     p.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
+/// Confirm a clear only for the live workspace member that owns this session.
+pub(crate) fn handoff_context(payload: &Value, dir: &SessionDir, view: &SessionView, paths: &Paths) -> Option<String> {
+    if view.agent != zygo_core::Agent::DEFAULT || !main_loop(payload) || payload.get("source").and_then(Value::as_str) != Some("clear") {
+        return None;
+    }
+    let id = payload_id(payload, "session_id")?;
+    let member = &view.workspace.as_ref()?.member;
+    if member.direct || check_folder(dir).is_err() {
+        return None;
+    }
+    let c = ctx_of("session-start", dir, view.clone(), paths, false)?;
+    let ws = c.store.read().ok()??;
+    let record = ws.members.get(&c.pane)?;
+    if record.direct || c.store.live_session(record)?.canonicalize().ok()? != dir.root.canonicalize().ok()? {
+        return None;
+    }
+    zygo_workspace::handoff::confirm(dir, id).ok().flatten()?;
+    Some(format!("Session handoff file: {}", dir.root.join("handoff.md").display()))
+}
+
 /// The closure of `Store::update` found nothing to change: no write, no log line, no pending check (D8).
 #[derive(Debug)]
 struct Unchanged;
@@ -668,8 +688,13 @@ pub fn session_start_with_sync(
             Some(owner) => payload.pointer("/input/sessionID").and_then(Value::as_str) == Some(owner),
         },
     });
-    let output =
-        [Some(text.to_string()), item, shown.and_then(note), line].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let handoff = handoff_context(payload, dir, view, paths);
+    let output = [Some(text.to_string()), item, shown.and_then(note), line, handoff]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     match view.agent.spec().session_text {
         SessionText::StartHook => {
             let rendered =

@@ -70,6 +70,192 @@ fn main_handoff_rewrite_and_single_stop_claim() {
     assert!(!zygo_core::handoff::claimed(&dir, "main", "writer").unwrap());
 }
 
+#[test]
+fn confirm_without_transfer_returns_none() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    assert_eq!(zygo_core::handoff::confirmed(&dir, "new").unwrap(), None);
+}
+
+#[cfg(unix)]
+struct ConfirmFixture {
+    _temp: tempfile::TempDir,
+    paths: zygo_core::paths::Paths,
+    dir: SessionDir,
+    view: SessionView,
+    _live: zygo_core::file_lock::FileLock,
+}
+
+#[cfg(unix)]
+impl ConfirmFixture {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        use zygo_core::session_view::{Member, ViewWorkspace};
+        use zygo_workspace::state::{MemberRecord, Phase, Store};
+        let temp = tempfile::tempdir().unwrap();
+        let mut paths = zygo_core::paths::Paths::from_env();
+        paths.sessions_dir = temp.path().join("sessions");
+        paths.data_dir = temp.path().join("data");
+        paths.cache_dir = temp.path().join("cache");
+        let dir = SessionDir::new(paths.sessions_dir.join("01SESSION"));
+        dir.create().unwrap();
+        std::fs::write(dir.root.join("token"), "token").unwrap();
+        let pid = std::fs::File::create(dir.root.join("pid")).unwrap();
+        let live = zygo_core::file_lock::FileLock::lock(pid, zygo_core::file_lock::Mode::Exclusive).unwrap();
+        let view = SessionView {
+            session: "01SESSION".into(),
+            agent: Agent::DEFAULT,
+            main_role: "lead".into(),
+            workspace: Some(ViewWorkspace {
+                member: Member { ws_id: "0123456789abcdef".into(), pane: "kaaaaaaaa".into(), ..Default::default() },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        view.save(&dir).unwrap();
+        let store = Store::open(&paths, "0123456789abcdef");
+        store
+            .update(Duration::from_secs(1), &mut |ws| {
+                ws.name = "app".into();
+                ws.tmux_session = "zygo-app".into();
+                ws.common_dir = temp.path().join("app/.git");
+                ws.main_root = temp.path().join("app");
+                ws.loadout = "solo".into();
+                ws.phase = Phase::Up;
+                let mut member = MemberRecord::new(Agent::DEFAULT);
+                member.zygo_session = Some("01SESSION".into());
+                member.agent_session = Some("old".into());
+                ws.members.insert("kaaaaaaaa".into(), member);
+                Ok(())
+            })
+            .unwrap();
+        dir.set_handoff_main("old").unwrap();
+        zygo_core::handoff::publish(&dir, Some(1), true).unwrap();
+        let mut file = tempfile::NamedTempFile::new_in(&dir.root).unwrap();
+        write!(file, "# Session handoff\n\nsession_id: old\n\nnonce: writer\n\n").unwrap();
+        for key in [
+            "goal",
+            "done",
+            "constraints",
+            "permissions",
+            "decisions",
+            "assumptions",
+            "repository",
+            "branch",
+            "changes",
+            "checks",
+            "duties",
+            "blockers",
+            "questions",
+            "next_action",
+            "graph_reentry",
+        ] {
+            write!(file, "## {key}\n\nprivate-content\n\n").unwrap();
+        }
+        zygo_core::handoff::publish_file(&dir, "old", "writer", file).unwrap();
+        let code = zygo_core::handoff::authorize(&dir, "old", "writer").unwrap().unwrap();
+        assert_eq!(zygo_core::handoff::request(&dir, "old", &code).unwrap(), "pending");
+        assert_eq!(zygo_core::handoff::stopped(&dir, "old").unwrap().as_deref(), Some("writer"));
+        assert!(zygo_workspace::handoff::reserve(&dir, "old", "writer").unwrap());
+        let attempt = dir.root.join("handoff-attempt.json");
+        std::fs::write(&attempt, r#"{"old_id":"old","nonce":"writer","last_confirmed_step":"clear_enter"}"#).unwrap();
+        std::fs::set_permissions(&attempt, std::fs::Permissions::from_mode(0o600)).unwrap();
+        Self { _temp: temp, paths, dir, view, _live: live }
+    }
+
+    fn workspace_start(&self, payload: &Value) -> String {
+        let mut out = Vec::new();
+        zygo_hooks::workspace::session_start_with_sync(
+            payload,
+            &self.dir,
+            &self.view,
+            &self.paths,
+            std::path::Path::new("/missing"),
+            &mut out,
+            "base",
+            None,
+            None,
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn main_start(&self, payload: &Value) -> String {
+        let mut out = Vec::new();
+        let result =
+            zygo_hooks::session_start::run_member(&input(payload.clone()), &self.dir, &self.paths, std::path::Path::new("/missing"), &mut out)
+                .unwrap();
+        format!("{}{}", String::from_utf8(out).unwrap(), result.to_stdout())
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn confirm_clear_once_in_both_callback_orders() {
+    for workspace_first in [true, false] {
+        let f = ConfirmFixture::new();
+        let payload = json!({"hook_event_name":"SessionStart", "source":"clear", "session_id":"new"});
+        let (first, second) = if workspace_first {
+            (f.workspace_start(&payload), f.main_start(&payload))
+        } else {
+            (f.main_start(&payload), f.workspace_start(&payload))
+        };
+        assert!(first.contains("handoff.md"), "{first}");
+        assert!(!first.contains("private-content"));
+        assert!(!second.contains("handoff.md"), "{second}");
+        assert_eq!(zygo_core::handoff::confirmed(&f.dir, "new").unwrap().as_deref(), Some("writer"));
+        assert_eq!(zygo_core::handoff::confirmed(&f.dir, "old").unwrap(), None);
+        let state = zygo_workspace::state::Store::open(&f.paths, "0123456789abcdef").read().unwrap().unwrap();
+        assert_eq!(state.members["kaaaaaaaa"].agent_session.as_deref(), Some("new"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn confirm_rejects_wrong_events_stale_owner_and_swapped_file() {
+    let f = ConfirmFixture::new();
+    for payload in [
+        json!({"source":"startup","session_id":"new"}),
+        json!({"source":"compact","session_id":"new"}),
+        json!({"source":"clear","session_id":"old"}),
+        json!({"source":"clear","session_id":"new","agent_id":"worker"}),
+    ] {
+        assert!(!f.workspace_start(&payload).contains("handoff.md"));
+    }
+    zygo_workspace::handoff::release(&f.dir, "old", "writer");
+    assert!(!f.workspace_start(&json!({"source":"clear","session_id":"new"})).contains("handoff.md"));
+    assert!(zygo_workspace::handoff::reserve(&f.dir, "old", "writer").unwrap());
+    std::fs::write(f.dir.root.join("handoff.md"), "swapped").unwrap();
+    assert!(!f.workspace_start(&json!({"source":"clear","session_id":"new"})).contains("handoff.md"));
+    assert_eq!(zygo_core::handoff::confirmed(&f.dir, "new").unwrap(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn confirm_rejects_expiry_stale_conversation_and_revoked_consent() {
+    for reason in ["expiry", "stale", "already-current", "wrong-member", "consent"] {
+        let f = ConfirmFixture::new();
+        match reason {
+            "expiry" => std::fs::write(f.dir.root.join("handoff-owner"), r#"{"old_id":"old","nonce":"writer","expiry":1}"#).unwrap(),
+            "stale" => f.dir.set_handoff_main("unrelated").unwrap(),
+            "already-current" => f.dir.set_handoff_main("new").unwrap(),
+            "wrong-member" => {
+                zygo_workspace::state::Store::open(&f.paths, "0123456789abcdef")
+                    .update(Duration::from_secs(1), &mut |ws| {
+                        ws.members.get_mut("kaaaaaaaa").unwrap().zygo_session = Some("01OTHER".into());
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            _ => zygo_core::handoff::publish(&f.dir, Some(1), false).unwrap(),
+        }
+        let payload = json!({"hook_event_name":"SessionStart", "source":"clear", "session_id":"new"});
+        assert!(!f.main_start(&payload).contains("handoff.md"), "{reason}");
+        assert_eq!(zygo_core::handoff::confirmed(&f.dir, "new").unwrap(), None);
+    }
+}
+
 fn input(value: Value) -> HookInput {
     HookInput::parse(Agent::DEFAULT, value.to_string().as_bytes()).unwrap()
 }

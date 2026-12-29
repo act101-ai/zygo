@@ -195,6 +195,22 @@ pub fn reserved(_root: &std::path::Path) -> bool {
 #[cfg(not(unix))]
 pub fn release(_dir: &SessionDir, _id: &str, _nonce: &str) {}
 
+/// Confirm a successor only while the matching clear attempt still owns the session.
+#[cfg(unix)]
+pub fn confirm(dir: &SessionDir, new_id: &str) -> io::Result<Option<String>> {
+    let _lock = lock(dir)?;
+    let Some(state) = load(dir)? else { return Ok(None) };
+    if state.nonce.is_empty() || state.last_confirmed_step != "clear_enter" || !matches_owner(dir, &state.old_id, &state.nonce)? {
+        return Ok(None);
+    }
+    zygo_core::handoff::confirm(dir, &state.old_id, &state.nonce, new_id)
+}
+
+#[cfg(not(unix))]
+pub fn confirm(_: &SessionDir, _: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+
 /// Return whether both clear key operations have been confirmed.
 #[cfg(unix)]
 pub fn sent_clear(dir: &SessionDir, old_id: &str, nonce: &str) -> io::Result<bool> {
