@@ -53,14 +53,20 @@ fn tooltable_declared_tool_with_no_row_is_a_fault() {
 
 #[test]
 fn tooltable_rows_are_in_the_contract_order() {
-    // PH-16: `compact`, first in `order::TOOLS`, is the tool of the plugin `zygo-compact`; it has no row. The mail
+    // PH-16: `compact`, in `order::TOOLS`, is the tool of the plugin `zygo-compact`; it has no row. The mail
     // tools are the plugin `zygo-mail`'s only (PH-21); they have no row either.
     let ordered: Vec<&str> = order::TOOLS.iter().copied().filter(|n| *n != "compact" && !n.starts_with("mail_")).collect();
     assert_eq!(rows(), ordered);
     let groups: Vec<&[&str]> = TOOLS.iter().map(|g| g.names).collect();
     assert_eq!(
         groups,
-        [&["result_view", "result_search", "result_tree"][..], &["work_begin", "work_verdict"][..], &["plan_status"][..], &["workspace_down"][..],]
+        [
+            &["handoff"][..],
+            &["result_view", "result_search", "result_tree"][..],
+            &["work_begin", "work_verdict"][..],
+            &["plan_status"][..],
+            &["workspace_down"][..],
+        ]
     );
 }
 

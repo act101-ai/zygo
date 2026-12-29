@@ -37,6 +37,9 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
         ),
     ];
     for v in VERB_SPECS {
+        if !v.slash_command {
+            continue;
+        }
         let mut t = format!("---\ndescription: {}\n", quoted(v.summary));
         // The hint shows the slash arguments when they differ from the shell form's (FM§6.7: `slash_args`).
         let hint = v.slash_args.unwrap_or(v.args);

@@ -7,6 +7,7 @@ pub mod down;
 pub mod drain;
 pub mod enlist;
 pub mod env;
+pub mod handoff;
 pub mod identity;
 pub mod loadout;
 pub mod mail;

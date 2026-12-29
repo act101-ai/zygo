@@ -347,6 +347,7 @@ pub(crate) fn hide_secrets(l: &mut Loadout, base: &PaneBase) {
             p.kind = shown_field(&p.kind);
             scrub(&mut p.profile);
             scrub(&mut p.compact);
+            scrub(&mut p.handoff);
             scrub(&mut p.statusline_program);
             if let Some(toml::Value::String(s)) = p.work_size.as_mut() {
                 *s = shown_field(s);

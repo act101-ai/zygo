@@ -83,7 +83,7 @@ fn decl_before_of_each_tool_matches_fm_6_2() {
     let hooks = declared(Contribution::Hook);
     let tools = declared(Contribution::Tool);
     // PH-21: the three mail tools are of the plugin `zygo-mail`. PH-23: `workspace_down` is of the plugin `zygo-workspace`.
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 7);
     for name in tools {
         let want = match name {
             "work_begin" => Some(HookCall { hook: "work", event: "begin" }),
@@ -298,6 +298,7 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
 fn decl_tool_listed_matches_fm_6_14() {
     // PH-16: `compact` (A-17.1) is the tool of the plugin `zygo-compact`; no module declares it.
     let table = [
+        ("handoff", "A-24.1"),
         ("result_view", "A-7.8"),
         ("result_search", "A-7.8"),
         ("result_tree", "A-7.8"),

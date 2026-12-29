@@ -93,6 +93,10 @@ capability = "A-23"
 url = "https://antigravity.google/docs/hooks/"
 
 [[cell]]
+capability = "A-24"
+url = "https://antigravity.google/docs/mcp/"
+
+[[cell]]
 capability = "WA-1"
 url = "https://antigravity.google/docs/cli/reference/"
 
@@ -512,6 +516,11 @@ criterion = "A-23.1"
 status = "not-met"
 reason = "Mechanism: none. No prompt-submit hook; /zygo:<verb> would be parsed as an agy slash or skill; PreInvocation terminate before the model call is unverified."
 source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-24.1"
+status = "not-met"
+reason = "The handoff tool is gated to Claude Code sessions with a session directory."
 
 [[grade]]
 criterion = "WA-1.1"

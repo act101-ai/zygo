@@ -44,6 +44,9 @@ pub(crate) struct Launch {
     /// The work graph program that line 2 of the status line shows (SL§6.6)
     #[arg(long)]
     pub(crate) statusline_program: Option<String>,
+    /// Handoff threshold in turns, or off.
+    #[arg(long)]
+    pub(crate) handoff: Option<String>,
     /// Live friction capture: on or off
     #[arg(long, value_name = "on|off")]
     pub(crate) learn_capture: Option<String>,
@@ -189,6 +192,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     o.compact = compact;
     o.statusline_program = l.statusline_program.clone();
     o.learn_capture = learn_capture;
+    o.handoff = l.handoff.clone();
     o.compact_cleared = l.compact_cleared;
     o.yolo = l.yolo;
     o.definition = l.definition.clone();
@@ -205,6 +209,7 @@ fn saved_launch(l: &Launch) -> zygo_workspace::state::Launch {
         work_size: l.work_size.clone(),
         role_effort: parse_role_effort_flags(this_client().spec().verb, &l.role_effort).unwrap_or_default(),
         compact: l.compact.clone(),
+        handoff: l.handoff.clone(),
         statusline_program: l.statusline_program.clone(),
         learn_capture: parse_learn_capture_flag(this_client().spec().verb, l.learn_capture.as_deref()).ok().flatten(),
         yolo: l.yolo,
@@ -227,6 +232,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         work_size: l.work_size.clone(),
         role_effort: l.role_effort.iter().map(|(r, e)| format!("{r}={e}")).collect(),
         compact: super::super::ws::effective_compact(rec),
+        handoff: l.handoff.clone(),
         statusline_program: l.statusline_program.clone(),
         learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
         compact_cleared: super::super::ws::compact_cleared(rec),
@@ -246,10 +252,12 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
 fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
     let mut opts = launch_opts(&launch_of(rec, resumed), env, cwd, paths)?;
     opts.pane_transport = rec.launch.pane_transport;
+    opts.pane_handoff = rec.launch.pane_handoff.clone();
     opts.pane_output_style = rec.launch.pane_output_style.clone();
     opts.pane_work_size = rec.launch.pane_work_size.clone().map(toml::Value::String);
     opts.pane_role_effort = rec.launch.pane_role_effort.clone();
     if resumed {
+        opts.session_handoff = rec.handoff.clone();
         opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
         opts.session_work_size = rec.overrides.as_ref().and_then(|v| v.get("work_size")).and_then(|v| v.as_str()).map(str::to_owned);
         opts.session_role_effort = member_role_effort_override(rec);
@@ -285,6 +293,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
+    }
+    if let Some(value) = l.handoff {
+        named.push(("handoff", Some(value)));
     }
     if let Some(p) = l.statusline_program {
         named.push(("statusline-program", Some(p)));
@@ -373,6 +384,7 @@ mod tests {
             compact: compact.map(String::from),
             compact_cleared: false,
             statusline_program: None,
+            handoff: None,
             learn_capture: None,
             yolo: true,
             config_dir: None,

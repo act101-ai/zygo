@@ -128,6 +128,7 @@ pub struct ResumeInput<'a> {
     pub work_size: Option<&'a str>,
     pub role_effort: &'a BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<WindowArg>,
+    pub handoff: Option<&'a str>,
     pub statusline_program: Option<&'a str>,
     pub learn_capture: Option<bool>,
     pub yolo: bool,
@@ -195,6 +196,10 @@ pub fn build_resume_command(agent: Agent, agent_session: &str, input: &ResumeInp
             parts.push("off".to_string());
         }
         None => {}
+    }
+    if let Some(value) = input.handoff {
+        parts.push("--handoff".to_string());
+        parts.push(word(value));
     }
     if let Some(p) = input.statusline_program {
         parts.push("--statusline-program".to_string());
@@ -579,6 +584,7 @@ mod tests {
             role_effort: &BTreeMap::new(),
             compact: None,
             statusline_program: None,
+            handoff: None,
             learn_capture: None,
             yolo: false,
             config_dir: None,
@@ -610,6 +616,7 @@ mod tests {
             role_effort: &role_effort,
             compact: Some(WindowArg::Tokens(600_000)),
             statusline_program: Some("hub"),
+            handoff: None,
             learn_capture: Some(false),
             yolo: true,
             config_dir: Some(Path::new("/tmp/my acct")),
@@ -647,6 +654,7 @@ mod tests {
             role_effort: &role_effort,
             compact: Some(WindowArg::Off),
             statusline_program: None,
+            handoff: None,
             learn_capture: Some(true),
             yolo: false,
             config_dir: None,
@@ -943,6 +951,7 @@ mod tests {
             role_effort: &BTreeMap::new(),
             compact: None,
             statusline_program: None,
+            handoff: None,
             learn_capture: None,
             yolo: false,
             config_dir: None,
@@ -1014,6 +1023,7 @@ mod tests {
             role_effort: &BTreeMap::new(),
             compact: None,
             statusline_program: None,
+            handoff: None,
             learn_capture: None,
             yolo: false,
             config_dir: None,

@@ -3,6 +3,7 @@ pub mod client;
 pub mod console;
 pub mod exit;
 pub mod file_lock;
+pub mod handoff;
 pub mod hook;
 pub mod ids;
 pub mod module;

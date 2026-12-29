@@ -593,6 +593,21 @@ pub fn load_with_builtin(ctx: &LoadContext, builtin: Table) -> Result<Merged, Co
     load_with_repo_reader(ctx, builtin, read_default_branch)
 }
 
+// Profiles replace whole lower profiles, but an invalid handoff must fall through independently.
+fn inherit_bad_profile_handoffs(base: &Table, top: &mut Table, layer: &str, faults: &[String]) {
+    let Some(profiles) = top.get_mut("profile").and_then(Value::as_table_mut) else { return };
+    for (name, profile) in profiles {
+        let prefix = format!("{layer}.profile.{name}.handoff: ");
+        if !faults.iter().any(|fault| fault.starts_with(&prefix)) {
+            continue;
+        }
+        let lower = base.get("profile").and_then(|v| v.get(name)).and_then(|v| v.get(zygo_core::handoff::KEY)).cloned();
+        if let (Some(profile), Some(value)) = (profile.as_table_mut(), lower) {
+            profile.insert(zygo_core::handoff::KEY.into(), value);
+        }
+    }
+}
+
 /// [`load_with_builtin`] with `read` in place of the `.zygo.toml` read from the default branch. A test seam only.
 #[doc(hidden)]
 pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl FnOnce(&Path) -> RepoFile) -> Result<Merged, ConfigError> {
@@ -612,10 +627,16 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         None => Table::new(),
     };
     // The team layer never carries a user-only table: dropped before the layer is parsed, so its value is not read.
-    let (team, team_dropped) = match ctx.team.clone().map(drop_user_only) {
+    let (mut team, mut team_dropped) = match ctx.team.clone().map(drop_user_only) {
         Some((t, w)) => (Some(t), w),
         None => (None, Vec::new()),
     };
+    let mut handoff_faults = crate::handoff::sanitize(&mut builtin, "builtin");
+    if let Some(team) = &mut team {
+        handoff_faults.extend(crate::handoff::sanitize(team, "team"));
+    }
+    handoff_faults.extend(crate::handoff::sanitize(&mut user, "user"));
+    team_dropped.extend(handoff_faults.iter().cloned());
     parse_layer(&builtin, "builtin", "(built-in)", None)?;
     if let Some(team) = &team {
         parse_layer(team, "team", "(team)", None)?;
@@ -661,9 +682,11 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         }
     }
     m.merge(builtin, Layer::Builtin);
-    if let Some(team) = team {
+    if let Some(mut team) = team {
+        inherit_bad_profile_handoffs(&m.table, &mut team, "team", &handoff_faults);
         m.merge(team, Layer::Team);
     }
+    inherit_bad_profile_handoffs(&m.table, &mut user, "user", &handoff_faults);
     m.merge(user, Layer::User);
 
     if let Some(repo) = &ctx.repo {
@@ -680,6 +703,9 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
                     ));
                 }
                 let mut t = table.clone();
+                let faults = crate::handoff::sanitize(&mut t, "repository");
+                m.warnings.extend(faults.iter().cloned());
+                handoff_faults.extend(faults);
                 t.remove("version");
                 if let Some(g) = t.get_mut("guards").and_then(Value::as_table_mut)
                     && g.remove("min_level").is_some()
@@ -696,6 +722,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         }
     }
     m.config = m.build().map_err(|e| ConfigError::Parse { layer: "merged", path: "(merged)".into(), message: e.describe(None) })?;
+    m.config.handoff_faults = handoff_faults;
     // Every pattern compiles, or the config is refused (§16.1).
     for (i, p) in m.config.redaction.pattern.iter().enumerate() {
         if let Err(e) = regex::Regex::new(&p.pattern) {

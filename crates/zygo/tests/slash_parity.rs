@@ -42,7 +42,7 @@ fn a_home_inside_an_outer_repository_finds_no_work_item() {
     assert!(NO_WORK.contains(&slash.as_str()), "/zygo:work: {slash:?}");
 }
 
-const NOT_IN_SAME: &[&str] = &["down", "decision"];
+const NOT_IN_SAME: &[&str] = &["down", "decision", "handoff"];
 
 /// The `Paths` that `Paths::from_env` gives for `HOME=LOCALAPPDATA=APPDATA=home`, `ZYGO_CONFIG=home/config.toml`.
 fn paths(home: &Path) -> Paths {
@@ -638,11 +638,13 @@ fn limits_are_refused_with_the_limit_named_by_both_forms() {
 /// builds no tree, so the tree compare is skipped there.
 #[test]
 fn client_plugin_has_one_command_for_each_slash_verb() {
-    let verbs: BTreeSet<String> = VERBS.iter().map(|v| v.spec.name.to_owned()).collect();
+    let verbs: BTreeSet<String> = VERBS.iter().filter(|v| v.spec.slash_command).map(|v| v.spec.name.to_owned()).collect();
     let commands = |files: Vec<String>| -> BTreeSet<String> {
         files.iter().filter_map(|p| p.strip_prefix("commands/").and_then(|p| p.strip_suffix(".md")).map(str::to_owned)).collect()
     };
     let made = commands(zygo_plugins::embedded::files().into_iter().map(|(p, _)| p).collect());
+    assert!(VERBS.iter().any(|v| v.spec.name == "handoff" && !v.spec.slash_command));
+    assert!(!made.contains("handoff"), "handoff is shell-only");
     assert_eq!(made, verbs);
     let tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/marketplace/plugins/zygo");
     let Ok(dir) = std::fs::read_dir(tree.join("commands")) else { return };
@@ -664,7 +666,7 @@ fn help_lists_every_embedded_command_and_each_works() {
     let listed: BTreeSet<String> = help.lines().skip(1).filter_map(|l| l.split(' ').next()).map(str::to_owned).collect();
     assert_eq!(listed, embedded, "help lists the verbs that have a commands/<verb>.md");
     assert_eq!(help.lines().count(), 1 + embedded.len(), "one help line per verb");
-    let verbs: BTreeSet<String> = VERBS.iter().map(|v| v.spec.name.to_owned()).collect();
+    let verbs: BTreeSet<String> = VERBS.iter().filter(|v| v.spec.slash_command).map(|v| v.spec.name.to_owned()).collect();
     assert_eq!(embedded, verbs);
     for line in ["frob", "frob x y", "nonesuch"] {
         assert_eq!(a.slash(line), help, "{line}");

@@ -196,6 +196,10 @@ pub struct LaunchOpts {
     pub pane_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub session_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<WindowArg>,
+    /// Original launch, pane and runtime handoff choices, in precedence order.
+    pub handoff: Option<String>,
+    pub pane_handoff: Option<String>,
+    pub session_handoff: Option<String>,
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
     pub compact_cleared: bool,
@@ -302,6 +306,9 @@ impl LaunchOpts {
             pane_role_effort: BTreeMap::new(),
             session_role_effort: BTreeMap::new(),
             compact: None,
+            handoff: None,
+            pane_handoff: None,
+            session_handoff: None,
             compact_cleared: false,
             statusline_program: None,
             learn_capture: None,
@@ -1052,12 +1059,49 @@ impl Launcher {
             out.line(&format!("zygo: cannot write the session view: {e}"));
             return signals::or_stopped(1);
         }
+        if adapter.agent().spec().id == crate::client::claude_code::ID {
+            let mut values = Vec::new();
+            if let Some(value) = cfg.config.user.handoff.as_deref() {
+                values.push(("user", value));
+            }
+            if let Some(value) =
+                profile.as_ref().filter(|_| grant.as_ref().is_none_or(|g| g.profile_warning.is_none())).and_then(|p| p.handoff.as_deref())
+            {
+                values.push(("profile", value));
+            }
+            if let Some(value) = opts.pane_handoff.as_deref() {
+                values.push(("pane", value));
+            }
+            if let Some(value) = opts.handoff.as_deref() {
+                values.push(("launch", value));
+            }
+            if let Some(value) = opts.session_handoff.as_deref() {
+                values.push(("session", value));
+            }
+            let (count, source, warnings) = zygo_config::handoff::resolve_handoff_with_source(&values);
+            for warning in warnings {
+                out.line(&format!("zygo: {warning}"));
+            }
+            let explicit = matches!(source, Some("pane" | "launch" | "session"));
+            let consent = opts.member.as_ref().is_some_and(|member| !member.direct) && explicit && count.is_some();
+            if let Err(e) = zygo_core::handoff::publish(&sd, count, consent) {
+                out.line(&format!("zygo: cannot write handoff state: {e}"));
+                return signals::or_stopped(1);
+            }
+        }
         // AU34: the session directory exists and the agent is not started; an error does not stop the launch (C6),
         // except `StopLaunch` (W-C9, FIX-32 B3).
         if let Some(call) = on_session
             && let Err(e) = call(&sd, &session, &program, opts.member.as_ref(), &probe_env)
         {
             sd.append_log(&format!("session callback: {}", zygo_plugins::check::esc(&format!("{e:#}"))));
+            if adapter.agent().spec().id == crate::client::claude_code::ID {
+                let revoked = zygo_core::handoff::threshold(&sd).and_then(|count| zygo_core::handoff::set_threshold(&sd, count));
+                if let Err(e) = revoked {
+                    out.line(&format!("zygo: cannot revoke handoff consent: {e}"));
+                    return signals::or_stopped(1);
+                }
+            }
             if e.downcast_ref::<StopLaunch>().is_some() {
                 return signals::or_stopped(1);
             }
@@ -1358,6 +1402,7 @@ impl Launcher {
                 work_size: opts.work_size.as_deref(),
                 role_effort: &opts.role_effort,
                 compact: opts.compact,
+                handoff: opts.handoff.as_deref(),
                 statusline_program: opts.statusline_program.as_deref(),
                 learn_capture: opts.learn_capture,
                 yolo: opts.yolo,
@@ -2016,6 +2061,9 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
         Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),
         Some(WindowArg::Off) => v.extend(["--compact".to_string(), "off".to_string()]),
         None => {}
+    }
+    if let Some(value) = &opts.handoff {
+        v.extend(["--handoff".to_string(), value.clone()]);
     }
     if let Some(p) = &opts.statusline_program {
         v.extend(["--statusline-program".to_string(), p.clone()]);

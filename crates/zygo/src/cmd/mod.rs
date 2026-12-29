@@ -23,6 +23,8 @@ pub mod doctor;
 pub mod down;
 pub mod gc;
 pub mod guards;
+mod handoff;
+pub mod handoff_file;
 pub mod help;
 pub mod hook;
 pub mod init;
@@ -349,6 +351,11 @@ pub(crate) fn bad_compact(agent: &str, v: &str) -> String {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Write a private handoff document
+    #[command(hide = true)]
+    HandoffFile,
+    /// Set the session handoff threshold
+    Handoff(VerbArgs),
     /// Launch Claude Code
     Claude(Launch),
     /// Launch OpenCode
@@ -537,6 +544,9 @@ enum Cmd {
         #[arg(long)]
         event: Option<String>,
     },
+    /// Internal: a previously scheduled handoff sender.
+    #[command(hide = true, name = "handoff-send")]
+    HandoffSend { dir: std::path::PathBuf, id: String, nonce: String },
     /// Internal: the mark line of a subagent's background command records its process group (D70)
     #[command(hide = true, name = "bg-mark")]
     BgMark { file: std::path::PathBuf },
@@ -870,6 +880,12 @@ pub fn run() -> i32 {
             e.exit()
         }
     };
+    if matches!(cli.command, Cmd::HandoffFile) {
+        return handoff_file::run();
+    }
+    if let Cmd::HandoffSend { dir, id, nonce } = &cli.command {
+        return handoff::run_scheduled(dir, id, nonce);
+    }
     // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
     if let Some(code) = verb_gate(&cli.command) {
         return code;

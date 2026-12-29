@@ -1009,6 +1009,7 @@ fn fresh_member(agent: zygo_core::Agent, pp: &PlanPane) -> MemberRecord {
     m.launch.pane_work_size = pp.work_size.clone();
     m.launch.pane_role_effort = pp.pane_role_effort.clone();
     m.launch.compact = pp.compact.clone();
+    m.launch.pane_handoff = pp.handoff.clone();
     m.launch.statusline_program = pp.statusline_program.clone();
     m.launch.learn_capture = pp.learn_capture;
     m.launch.config_dir = pp.config_dir.clone();

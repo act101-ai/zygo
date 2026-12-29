@@ -5,6 +5,7 @@ use super::{repeats, Line, SegDecl};
 /// The order of `tools/list`, read from `build_with` (`crates/zygo-mcp/src/tools/mod.rs`). HC-7 proves it against
 /// the goldens.
 pub const TOOLS: &[&str] = &[
+    "handoff",
     "compact",
     "result_view",
     "result_search",
@@ -24,6 +25,7 @@ pub const VERBS: &[&str] = &[
     "status",
     "usage",
     "compact",
+    "handoff",
     "results",
     "redaction",
     "guards",

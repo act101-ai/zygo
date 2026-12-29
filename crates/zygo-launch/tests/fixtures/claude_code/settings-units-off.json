@@ -13,6 +13,16 @@
     "refreshInterval": 30
   },
   "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook session-start --event handoff"
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [
@@ -39,6 +49,15 @@
           {
             "type": "command",
             "command": "<ZYGO> hook guard"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook session-start --event handoff"
           }
         ]
       }

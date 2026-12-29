@@ -24,8 +24,8 @@ fn file(name: &str) -> String {
 
 #[test]
 fn embedded_has_one_command_per_verb() {
-    assert_eq!(VERB_SPECS.len(), 22);
-    for v in VERB_SPECS {
+    assert_eq!(VERB_SPECS.iter().filter(|v| v.slash_command).count(), 22);
+    for v in VERB_SPECS.iter().filter(|v| v.slash_command) {
         let t = file(&format!("commands/{}.md", v.name));
         assert!(t.contains("disable-model-invocation: true"), "{}", v.name);
         assert!(t.contains("description: \""), "{}", v.name);
@@ -1352,8 +1352,8 @@ fn mk_client_plugin_is_delivered_from_the_marketplace_zygo_with_no_approval() {
     assert_eq!((p.marketplace.as_str(), p.name.as_str()), ("zygo", "zygo"));
     assert_eq!(p.dir, Some(session.join("plugins/zygo")));
     // the client names stay: /zygo:<verb> (one command file for each verb) and the skill zygo:zygo-cli
-    assert_eq!(p.commands.len(), VERB_SPECS.len());
-    for v in VERB_SPECS {
+    assert_eq!(p.commands.len(), VERB_SPECS.iter().filter(|v| v.slash_command).count());
+    for v in VERB_SPECS.iter().filter(|v| v.slash_command) {
         assert!(session.join(format!("plugins/zygo/commands/{}.md", v.name)).is_file(), "{}", v.name);
         assert!(p.commands.iter().any(|c| c == v.name), "{}", v.name);
     }

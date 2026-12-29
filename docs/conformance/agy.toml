@@ -91,6 +91,10 @@ capability = "A-23"
 url = "https://antigravity.google/docs/hooks/"
 
 [[cell]]
+capability = "A-24"
+url = "https://antigravity.google/docs/mcp/"
+
+[[cell]]
 capability = "WA-1"
 url = "https://antigravity.google/docs/cli/reference/"
 
@@ -193,6 +197,11 @@ criterion = "A-6.1"
 status = "met"
 evidence = ["fixture:fixtures/agy/callbacks.json", "fixture:fixtures/agy/mail.json", "premise:docs/premises.md#AGY2", "test:crates/zygo-launch/tests/agy.rs::agy_callbacks_repository_registration_schema"]
 reason = "Verified on AGY 1.6.1 via repository-owned .agents/mcp_config.json (D27): live tool calls/replies and mail_send/mail_read run against per-session stdio servers bound to ZYGO_SESSION_DIR; wrong identity is rejected."
+
+[[grade]]
+criterion = "A-24.1"
+status = "not-met"
+reason = "The handoff tool is gated to Claude Code sessions with a session directory."
 
 [[grade]]
 criterion = "A-7.1"

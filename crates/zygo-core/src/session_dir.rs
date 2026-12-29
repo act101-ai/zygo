@@ -86,6 +86,70 @@ impl SessionDir {
         Ok(())
     }
 
+    /// Check that the session directory is private and its path contains no symbolic links.
+    pub fn check_handoff_dir(&self) -> std::io::Result<()> {
+        use std::io::{Error, ErrorKind};
+        if !self.root.is_absolute() {
+            return Err(Error::new(ErrorKind::InvalidInput, "session directory must be absolute"));
+        }
+        for path in self.root.ancestors() {
+            let metadata = fs::symlink_metadata(path)?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err(Error::new(ErrorKind::PermissionDenied, "unsafe session directory path"));
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = fs::symlink_metadata(&self.root)?;
+            if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+                return Err(Error::new(ErrorKind::PermissionDenied, "session directory is not private"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Record the identifier from a main session startup.
+    pub fn set_handoff_main(&self, id: &str) -> std::io::Result<()> {
+        if id.trim().is_empty() || id.contains(['\n', '\r']) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid session identifier"));
+        }
+        self.check_handoff_dir()?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
+        file.write_all(id.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(self.root.join("handoff-main")).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    /// Read the current main session identifier, if startup has recorded one.
+    pub fn handoff_main(&self) -> std::io::Result<Option<String>> {
+        self.check_handoff_dir()?;
+        let path = self.root.join("handoff-main");
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+        }
+        let file = match options.open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid main session state"));
+        }
+        use std::io::Read;
+        let mut id = String::new();
+        file.take(4097).read_to_string(&mut id)?;
+        if id.trim().is_empty() || id.len() > 4096 || id.contains(['\n', '\r']) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid main session identifier"));
+        }
+        Ok(Some(id))
+    }
+
     /// Bind an agy callback to the first valid native conversation identifier.
     pub fn bind_agy_identity(&self, session: &str, conversation: &str) -> anyhow::Result<bool> {
         fn valid(id: &str) -> bool {

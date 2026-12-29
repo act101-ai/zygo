@@ -15,6 +15,9 @@ pub use crate::provider_kind::{Fixed, ProviderKind};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Invalid handoff values found in original layers before merge.
+    #[serde(skip)]
+    pub handoff_faults: Vec<String>,
     pub main_role: String,
     /// The `[provider.<name>]` entries (auth providers design A§5.2); a route names one.
     pub provider: BTreeMap<String, ProviderDef>,
@@ -59,6 +62,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            handoff_faults: Vec::new(),
             main_role: "lead".into(),
             provider: BTreeMap::new(),
             catalog: Catalog::default(),
@@ -539,6 +543,8 @@ pub struct Role {
 #[serde(default)]
 pub struct ProfileConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<toml::Value>,
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
@@ -599,6 +605,8 @@ impl Default for CustomRole {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1187,6 +1195,8 @@ pub struct LoadoutWindow {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutPane {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -11,6 +11,14 @@ tmux: 3.2
 git: 2.50.1
 zygo: 0.5.3
 
+## Session handoff live check, 2026-12-28
+
+The isolated handoff check passed both outside and inside cases on Linux with Claude Code 2.1.358 and tmux 3.8. The test completed in 2.08 seconds with a private terminal server, disposable home and loopback mock provider. Both processes exited successfully after cleanup.
+
+In each case the observed order was client attachment, original startup hook return, ready pane, original Stop hook return, ready pane, literal `/clear` and separate Enter, clear startup hook return, ready pane, literal resume prompt and separate Enter, matching submission hook return, and verified successor action. The startup hook supplied the handoff path. The original and successor session identifiers were distinct; the submission matched the successor. The server, session, window, pane, pane process, working directory and attached client matched before and after the action. The successor read a fresh private value and wrote it to the proof file.
+
+The sanitized lead classifications from this run are in `fixtures/claude-code/requests/handoff-lead.json`. Both modes emitted main requests in the original and successor phases, with no worker marker. Auxiliary requests were also observed but were not classified as lead requests.
+
 ## Method
 
 - Harness: `scripts/premises/` (`run-all.sh` runs every experiment in order and rewrites `fixtures/`). Each agent runs under `env -i` with a temporary `HOME` (`CLAUDE_CONFIG_DIR` and `XDG_*` under it), a dummy API key built at run time, and `ANTHROPIC_BASE_URL` = `scripts/premises/mock_upstream.py`. The mock answers only the dummy key; a request with any other credential gets HTTP 401 and aborts the run. A request with no credential at all (Claude Code's `HEAD /api/hello` connectivity check) is recorded and answered 401 without aborting. No run read the operator's own agent config, login or memory files.

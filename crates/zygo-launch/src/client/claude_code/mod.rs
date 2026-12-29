@@ -941,6 +941,7 @@ const fn row(event: &'static str, matcher: Option<&'static str>, hook: &'static 
 const WIRING: &[Wire] = &[
     // W§9.1 and the tool count (W10 round 2, H1): a member registers every tool call at its start (`*`, the `Agent`
     // deny of W§9.2 included) and at its end, also a failed one, and the end of the agent session.
+    row("Stop", None, "session-start", "--event handoff"),
     row("Stop", None, "workspace", "--event stop"),
     row("StopFailure", None, "workspace", "--event stop"),
     row("SessionEnd", None, "workspace", "--event session-end"),
@@ -954,6 +955,7 @@ const WIRING: &[Wire] = &[
     row("PreToolUse", Some("Skill"), "execute-run", ""),
     row("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash"), "guard", ""),
     row("PreToolUse", Some("*"), "workspace", "--event pre-tool"),
+    row("PreToolUse", Some("*"), "session-start", "--event handoff"),
     row("PostToolUse", Some("Bash|Read|Grep|Glob|WebFetch"), "trim", ""),
     // D6 of backlog remediation 7: a subagent's `Bash` call end records the live members of its group.
     row("PostToolUse", Some("Bash"), "guard", ""),
@@ -1222,6 +1224,16 @@ mod tests {
         assert_eq!(entries(&lead, "SessionStart"), [(None, "Z hook session-start".to_string())]);
         for h in [&member, &lead] {
             assert_eq!(entries(h, "SubagentStart")[0], (None, "Z hook session-start".to_string()));
+        }
+    }
+
+    #[test]
+    fn wiring_handoff_in_plain_and_member_sessions() {
+        for kind in ["lead", "member"] {
+            let h = wired(&view(kind), &registry_tools());
+            for event in ["PreToolUse", "Stop"] {
+                assert!(entries(&h, event).iter().any(|(_, c)| c == "Z hook session-start --event handoff"));
+            }
         }
     }
 

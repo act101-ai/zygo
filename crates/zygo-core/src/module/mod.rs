@@ -600,6 +600,8 @@ pub mod tools {
     /// The tool of the plugin `zygo-compact` (plugin host design PH§6.1): the proxy sees its calls (§10.2.3 trigger 2),
     /// and zygo lists it only to a client whose descriptor has `lists_compact_tool`.
     pub const COMPACT: &str = "compact";
+    /// The session handoff tool of the base module.
+    pub const HANDOFF: &str = "handoff";
     /// The first tool of the `work_units` module.
     pub const WORK_BEGIN: &str = "work_begin";
     /// The second tool of the `work_units` module.

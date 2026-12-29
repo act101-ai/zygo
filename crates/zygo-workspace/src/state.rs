@@ -280,6 +280,9 @@ pub struct MemberRecord {
     pub overrides: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<CompactOverride>,
+    /// The runtime handoff override, distinct from the original launch choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     #[serde(default)]
     pub interrupted: Vec<Subagent>,
     #[serde(default)]
@@ -350,6 +353,12 @@ pub struct Launch {
     pub pane_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
+    /// The original handoff choice, before resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
+    /// The original loadout pane choice, before resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_handoff: Option<String>,
     /// The `--statusline-program` of the start (status line design SL§6.6); absent when not set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statusline_program: Option<String>,
@@ -585,6 +594,8 @@ impl Launch {
             role_effort: BTreeMap::new(),
             pane_role_effort: BTreeMap::new(),
             compact: None,
+            handoff: None,
+            pane_handoff: None,
             statusline_program: None,
             learn_capture: None,
             yolo: false,
@@ -613,6 +624,7 @@ impl MemberRecord {
             program: None,
             overrides: None,
             compact: None,
+            handoff: None,
             interrupted: Vec::new(),
             closed_units: Vec::new(),
             dropped_flags: Vec::new(),
@@ -1261,6 +1273,24 @@ pub fn list_all(paths: &Paths) -> Vec<(String, Result<Workspace, StateError>)> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handoff_state_keeps_launch_and_override_distinct_and_reads_old_state() {
+        let mut member = MemberRecord::new(zygo_core::Agent::DEFAULT);
+        let old = serde_json::to_value(&member).unwrap();
+        let restored: MemberRecord = serde_json::from_value(old).unwrap();
+        assert_eq!(restored.launch.handoff, None);
+        assert_eq!(restored.launch.pane_handoff, None);
+        assert_eq!(restored.handoff, None);
+
+        member.launch.pane_handoff = Some("200k".into());
+        member.launch.handoff = Some("100k".into());
+        member.handoff = Some("off".into());
+        let restored: MemberRecord = serde_json::from_value(serde_json::to_value(&member).unwrap()).unwrap();
+        assert_eq!(restored.launch.pane_handoff.as_deref(), Some("200k"));
+        assert_eq!(restored.launch.handoff.as_deref(), Some("100k"));
+        assert_eq!(restored.handoff.as_deref(), Some("off"));
+    }
 
     /// A child process held before its exec: from its fork it holds a copy of each descriptor of this process. No sleep.
     struct ExecWindow {

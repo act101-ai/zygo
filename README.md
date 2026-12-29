@@ -128,6 +128,13 @@ On Windows, including Git Bash, set `ZYGO_NERD_FONT=1` after you install the fon
 * Solution: At a soft context window set per model, zygo makes the agent compact at the end of a turn, not in the middle of a tool loop. The model also gets a `compact` tool to call between tasks in a long-running plan
 * This works in full on Claude Code. On OpenCode, zygo sets the context limit at launch only (`zygo opencode --compact <tokens|off>`).
 
+**Manual recovery for repeated compaction:** Synthetic usage of one million tokens can remain in the saved session and trigger compaction again when you resume. Disabling or raising the threshold does not rewrite saved history. Do not edit the transcript.
+
+- If the session responds, save a recovery prompt in a private file. Include the work context, workspace, outstanding duties and current state. Verify the file before you use `/clear`, then provide its contents to the fresh conversation.
+- If the session is blocked, preserve the original session. Start a fresh session with `zygo claude` without a resume flag. Provide the work context manually from sources you can verify; do not rely on another successful call in the blocked session.
+
+Before you continue in either case, verify the workspace, outstanding duties and current state against the saved work.
+
 ### Skills for Autonomous Delivery
 - Anti-pattern: Coding agent fails to deliver software in cohesive, testable units.
 - Anti-pattern: Coding agent drifts from plan/design across long-running sessions.

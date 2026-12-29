@@ -1976,6 +1976,7 @@ fn workspace_and_loadout_defaults() {
             cwd: None,
             learn_capture: None,
             role_effort: None,
+            handoff: None,
         }
     );
     assert_eq!(LoadoutWindow::default(), LoadoutWindow { name: None, layout: None, pane: vec![] });
@@ -2011,6 +2012,7 @@ fn loadout_parses_as_w11_writes_it() {
         cwd: None,
         learn_capture: None,
         role_effort: None,
+        handoff: None,
     };
     let shell = LoadoutPane { kind: "shell".into(), cwd: Some("branch:feature-x".into()), ..LoadoutPane::default() };
     let window = LoadoutWindow { name: Some("agents".into()), layout: Some("main-vertical".into()), pane: vec![agent, shell] };

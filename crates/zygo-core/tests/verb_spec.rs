@@ -100,6 +100,7 @@ fn verbspec_rows_keep_the_names_and_the_order_of_today() {
             "status",
             "usage",
             "compact",
+            "handoff",
             "results",
             "redaction",
             "guards",
@@ -184,4 +185,10 @@ fn verbspec_embedded_files_compares_no_verb_name() {
 fn verbspec_run_verb_compares_no_verb_name() {
     let names = verb_names_in(fn_tokens("zygo/src/cmd/mod.rs", "run_verb"));
     assert!(names.is_empty(), "verb names in `run_verb`: {names:?}");
+}
+
+#[test]
+fn handoff_is_shell_only() {
+    assert!(!row("handoff").slash_command);
+    assert!(VERB_SPECS.iter().filter(|v| v.name != "handoff").all(|v| v.slash_command));
 }

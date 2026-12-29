@@ -91,6 +91,10 @@ capability = "A-23"
 url = "https://code.claude.com/docs/en/hooks"
 
 [[cell]]
+capability = "A-24"
+url = "https://code.claude.com/docs/en/mcp"
+
+[[cell]]
 capability = "WA-1"
 url = "https://code.claude.com/docs/en/cli-reference"
 
@@ -191,6 +195,11 @@ evidence = ["test:crates/zygo-launch/tests/claude_code.rs::preflight_names_the_f
 criterion = "A-6.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo-launch/tests/stub_launch.rs::every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell", "test:crates/zygo/tests/mcp_stdio.rs::claude_code_binary_serves_compact_and_exits_zero_on_eof"]
+
+[[grade]]
+criterion = "A-24.1"
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
 criterion = "A-7.1"
