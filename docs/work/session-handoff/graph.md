@@ -42,7 +42,7 @@
 | H8 | Arm one fresh prompt and finish the prepared turn | H7 | DONE | judgment | b903c06b3; acceptance pass |
 | H9 | Send clear safely after Stop | H8 | DONE | judgment | a4d5bd7db; acceptance pass |
 | H10 | Confirm the new conversation and update restore | H9 | DONE | judgment | 6f1c562eb; acceptance pass |
-| H11 | Submit once and match the successor prompt | H10 | TODO | judgment | size=13 |
+| H11 | Submit once and match the successor prompt | H10 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H11; attempts=0 |
 
 ## Log
 
