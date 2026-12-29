@@ -214,14 +214,23 @@ pub fn run_scheduled(dir: &SessionDir, id: &str, nonce: &str) -> anyhow::Result<
     }
     let step = if job.resume { zygo_workspace::handoff::Step::Resume } else { zygo_workspace::handoff::Step::Clear };
     let outcome = zygo_workspace::handoff::send(dir, id, nonce, step);
-    if job.resume && outcome == zygo_workspace::handoff::Outcome::Sent {
+    if outcome == zygo_workspace::handoff::Outcome::Sent {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            if !zygo_workspace::handoff::submission_pending(dir, id, nonce).unwrap_or(true) {
+            let pending = if job.resume {
+                zygo_workspace::handoff::submission_pending(dir, id, nonce)
+            } else {
+                zygo_workspace::handoff::clear_pending(dir, id, nonce)
+            };
+            if !pending.unwrap_or(true) {
                 break;
             }
             if Instant::now() >= deadline {
-                let _ = zygo_workspace::handoff::submission_timeout(dir, id, nonce);
+                if job.resume {
+                    let _ = zygo_workspace::handoff::submission_timeout(dir, id, nonce);
+                } else {
+                    let _ = zygo_workspace::handoff::clear_timeout(dir, id, nonce);
+                }
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));

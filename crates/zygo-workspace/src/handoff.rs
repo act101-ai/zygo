@@ -264,6 +264,61 @@ pub fn manual(_dir: &SessionDir, _id: &str, _nonce: &str, _step: Step) -> io::Re
     Ok(())
 }
 
+/// Check whether clear still awaits a verified successor.
+#[cfg(unix)]
+pub fn clear_pending(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<bool> {
+    let _lock = lock(dir)?;
+    let Some(state) = load(dir)? else { return Ok(false) };
+    if state.old_id != id || state.nonce != nonce || state.phase != "clear_enter" || !matches_owner(dir, id, nonce)? {
+        return Ok(false);
+    }
+    if let Some(current) = zygo_core::handoff::current(dir)? {
+        if current != id && zygo_core::handoff::confirmed(dir, &current)?.as_deref() == Some(nonce) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+pub fn clear_pending(_dir: &SessionDir, _id: &str, _nonce: &str) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// Record a missing startup without racing a confirmed successor.
+#[cfg(unix)]
+pub fn clear_timeout(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<()> {
+    let _lock = lock(dir)?;
+    let Some(mut state) = load(dir)? else { return Ok(()) };
+    if state.old_id != id || state.nonce != nonce || state.phase != "clear_enter" || !matches_owner(dir, id, nonce)? {
+        return Ok(());
+    }
+    let current = zygo_core::handoff::current(dir)?;
+    if let Some(current) = current.as_deref() {
+        if current != id && zygo_core::handoff::confirmed(dir, current)?.as_deref() == Some(nonce) {
+            return Ok(());
+        }
+    }
+    // A confirmation can precede publication of the successor as current.
+    if current.as_deref() == Some(id) && zygo_core::handoff::consent(dir)? && !zygo_core::handoff::claimed(dir, id, nonce)? {
+        return Ok(());
+    }
+    state.phase = "manual".into();
+    state.manual_action = format!(
+        "Last confirmed step: {}. Inspect the prompt for unsent text and {} before continuing manually; do not retry keys.",
+        state.last_confirmed_step,
+        dir.root.join("handoff.md").display()
+    );
+    save(dir, &state)?;
+    std::fs::remove_file(dir.root.join("handoff-owner"))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn clear_timeout(_dir: &SessionDir, _id: &str, _nonce: &str) -> io::Result<()> {
+    Ok(())
+}
+
 /// Check whether a submitted successor prompt still awaits its callback.
 #[cfg(unix)]
 pub fn submission_pending(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<bool> {

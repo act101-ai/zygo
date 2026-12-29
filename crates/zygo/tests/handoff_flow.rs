@@ -34,7 +34,7 @@ impl Flow {
         Self { temp, dir, log, mux }
     }
 
-    fn clear(&self, old: &str, nonce: &str, new: &str) {
+    fn clear_unconfirmed(&self, old: &str, nonce: &str) {
         let mut file = tempfile::NamedTempFile::new_in(&self.dir.root).unwrap();
         write!(file, "# Session handoff\n\nsession_id: {old}\n\nnonce: {nonce}\n\n").unwrap();
         for key in [
@@ -62,6 +62,10 @@ impl Flow {
         assert_eq!(zygo_core::handoff::stopped(&self.dir, old).unwrap().as_deref(), Some(nonce));
         assert!(handoff::reserve(&self.dir, old, nonce).unwrap());
         assert_eq!(handoff::send_with(&self.dir, old, nonce, &self.mux, "%1", || true), Outcome::Sent);
+    }
+
+    fn clear(&self, old: &str, nonce: &str, new: &str) {
+        self.clear_unconfirmed(old, nonce);
         assert_eq!(handoff::confirm(&self.dir, new).unwrap().as_deref(), Some(nonce));
         self.dir.set_handoff_main(new).unwrap();
     }
@@ -75,6 +79,53 @@ impl Flow {
         let env = |key: &str| (key == "ZYGO_SESSION_DIR").then(|| self.dir.root.clone().into_os_string());
         zygo_hooks::prompt::run_in_env(&input, None, Duration::from_secs(1), &Paths::from_env(), &env).unwrap()
     }
+}
+
+#[test]
+fn missing_clear_startup_records_manual_without_more_keys() {
+    let f = Flow::new();
+    f.clear_unconfirmed("old", "writer");
+    assert!(handoff::clear_pending(&f.dir, "old", "writer").unwrap());
+    handoff::clear_timeout(&f.dir, "old", "writer").unwrap();
+    assert!(!handoff::reserved(&f.dir.root));
+    assert_eq!(handoff::confirm(&f.dir, "new").unwrap(), None);
+    let state = std::fs::read_to_string(f.dir.root.join("handoff-attempt.json")).unwrap();
+    assert!(state.contains("clear_enter"));
+    assert!(state.contains("unsent text"));
+    assert!(state.contains("handoff.md"));
+    assert!(!std::fs::read_to_string(&f.log).unwrap().contains(RESUME_PROMPT));
+}
+
+#[test]
+fn confirmed_startup_schedules_real_worker_that_fails_closed() {
+    let f = Flow::new();
+    f.clear_unconfirmed("old", "writer");
+    assert_eq!(handoff::confirm(&f.dir, "new").unwrap().as_deref(), Some("writer"));
+    let payload = json!({"hook_event_name":"SessionStart", "source":"clear", "session_id":"new"});
+    let input = HookInput::parse(Agent::DEFAULT, payload.to_string().as_bytes()).unwrap();
+    zygo_hooks::handoff::on_start(&input, &f.dir).unwrap();
+    assert!(!handoff::clear_pending(&f.dir, "old", "writer").unwrap());
+    handoff::clear_timeout(&f.dir, "old", "writer").unwrap();
+    assert!(handoff::reserved(&f.dir.root));
+    let job = std::fs::read_dir(&f.dir.root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("handoff-job-"))
+        .unwrap();
+    std::fs::write(&job, json!({"id":"new", "nonce":"writer", "hook_pid":2147483647, "resume":true}).to_string()).unwrap();
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_zygo"))
+        .env_clear()
+        .arg("handoff-send")
+        .arg(&f.dir.root)
+        .arg("new")
+        .arg("writer")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!handoff::reserved(&f.dir.root));
+    let state = std::fs::read_to_string(f.dir.root.join("handoff-attempt.json")).unwrap();
+    assert!(state.contains("manual"));
+    assert!(!std::fs::read_to_string(&f.log).unwrap().contains(RESUME_PROMPT));
 }
 
 #[test]
