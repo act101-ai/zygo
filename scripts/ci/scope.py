@@ -221,6 +221,8 @@ ALONE_READS = (
     ("fixtures/tmux", ("zygo-launch",)),
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
+    # crates/zygo-launch/tests/handoff_live.rs runs the isolated handoff proof.
+    ("scripts/premises/handoff_live.py", ("zygo-launch",)),
     # MK-1 (D15, D16): the marketplace source (the README and the head of the manifest)
     # and the two scripts that write the tree and the copy; the tests of zygo-plugins read them. MK-5: the publish script
     # calls the pin tool example of zygo-plugins.
