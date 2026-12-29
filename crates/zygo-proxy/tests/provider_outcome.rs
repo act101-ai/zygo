@@ -199,7 +199,7 @@ fn encoded_codex_success_keeps_upstream_status_and_local_cause() {
     assert_eq!(requests[0].status, 200);
     let errors = Store::open(&t.d.path().join("data/usage.db")).unwrap().upstream_errors(&g.session).unwrap();
     assert_eq!(errors[0].status, 200);
-    assert_ne!(errors[0].error_type, "transport_failure");
+    assert_eq!(errors[0].error_type, "local_refusal");
     assert!(!format!("{errors:?}").contains("private_marker"));
 }
 
