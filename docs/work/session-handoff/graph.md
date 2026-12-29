@@ -37,7 +37,7 @@
 | H3 | Count successful main requests per conversation | H1, C4 | DONE | judgment | b6d962d7d; acceptance pass |
 | H4 | Resolve and validate the threshold at every layer | H1 | DONE | judgment | 27e480934; acceptance pass |
 | H5 | Launch and resume with the winning setting | H4 | DONE | judgment | 121947e69; acceptance pass |
-| H6 | Override the live setting without masking the skill | H2, H5 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H6; attempts=0 |
+| H6 | Override the live setting without masking the skill | H2, H5 | DONE | judgment | 171a0b963; acceptance pass |
 | H7 | Notify the lead and remind once at Stop | H3, H6 | TODO | judgment | size=8 |
 | H8 | Arm one fresh prompt and finish the prepared turn | H7 | TODO | judgment | size=13 |
 | H9 | Send clear safely after Stop | H8 | TODO | judgment | size=20 · Requires evidence of autonomous consent and pane control. |
