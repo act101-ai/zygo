@@ -1,10 +1,117 @@
 use zygo_core::session_dir::SessionDir;
 use zygo_workspace::handoff::sent_clear;
 
+#[cfg(unix)]
+fn claimed(dir: &SessionDir) {
+    use std::io::Write;
+    dir.set_handoff_main("main").unwrap();
+    zygo_core::handoff::publish(dir, Some(1), true).unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(&dir.root).unwrap();
+    write!(file, "# Session handoff\n\nsession_id: main\n\nnonce: writer\n\n").unwrap();
+    for key in [
+        "goal",
+        "done",
+        "constraints",
+        "permissions",
+        "decisions",
+        "assumptions",
+        "repository",
+        "branch",
+        "changes",
+        "checks",
+        "duties",
+        "blockers",
+        "questions",
+        "next_action",
+        "graph_reentry",
+    ] {
+        write!(file, "## {key}\n\nvalue\n\n").unwrap();
+    }
+    zygo_core::handoff::publish_file(dir, "main", "writer", file).unwrap();
+    let code = zygo_core::handoff::authorize(dir, "main", "writer").unwrap().unwrap();
+    assert_eq!(zygo_core::handoff::request(dir, "main", &code).unwrap(), "pending");
+    assert_eq!(zygo_core::handoff::stopped(dir, "main").unwrap().as_deref(), Some("writer"));
+}
+
+#[cfg(unix)]
+#[test]
+fn sender_records_exact_keys_and_refuses_duplicate() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::{
+        handoff::{send_with, Outcome},
+        mux,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    claimed(&dir);
+    let script = temp.path().join("tmux");
+    let log = temp.path().join("calls");
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mux = mux::open(script, None);
+    assert_eq!(send_with(&dir, "main", "writer", &mux, "%1", || true), Outcome::Sent);
+    assert!(sent_clear(&dir, "main", "writer").unwrap());
+    assert_eq!(send_with(&dir, "main", "writer", &mux, "%1", || true), Outcome::Manual);
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "-u send-keys -t %1 -l -- /clear\n-u send-keys -t %1 Enter\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn sender_stops_after_consent_is_revoked() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::{
+        handoff::{send_with, Outcome},
+        mux,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    claimed(&dir);
+    let script = temp.path().join("tmux");
+    let log = temp.path().join("calls");
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mux = mux::open(script, None);
+    let mut calls = 0;
+    assert_eq!(
+        send_with(&dir, "main", "writer", &mux, "%1", || {
+            calls += 1;
+            if calls == 2 {
+                zygo_core::handoff::publish(&dir, Some(1), false).unwrap();
+                false
+            } else {
+                true
+            }
+        }),
+        Outcome::Manual
+    );
+    assert!(!sent_clear(&dir, "main", "writer").unwrap());
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "-u send-keys -t %1 -l -- /clear\n");
+}
+
 #[test]
 fn no_transfer_has_not_sent_clear() {
     let temp = tempfile::tempdir().unwrap();
     let dir = SessionDir::new(temp.path().join("session"));
     dir.create().unwrap();
     assert!(!sent_clear(&dir, "conversation", "nonce").unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn confirmation_requires_private_matching_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    let path = dir.root.join("handoff-attempt.json");
+    std::fs::write(&path, r#"{"old_id":"conversation","nonce":"nonce","last_confirmed_step":"clear_enter"}"#).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(sent_clear(&dir, "conversation", "nonce").unwrap());
+    assert!(!sent_clear(&dir, "other", "nonce").unwrap());
+    assert!(!sent_clear(&dir, "conversation", "other").unwrap());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(sent_clear(&dir, "conversation", "nonce").is_err());
 }
