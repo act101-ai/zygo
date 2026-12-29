@@ -34,9 +34,9 @@
 | C5 | Document manual recovery without editing history | — | DONE | judgment | 6fc310aac; acceptance pass |
 | H1 | Prove clear and successor action outside and inside tmux | — | DONE | judgment | 5aff51bb9; acceptance pass |
 | H2 | Install and use a private manual prompt | H1 | DONE | judgment | 8301ce5e9; acceptance pass |
-| H3 | Count successful main requests per conversation | H1, C4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H3; attempts=0 |
+| H3 | Count successful main requests per conversation | H1, C4 | DONE | judgment | b6d962d7d; acceptance pass |
 | H4 | Resolve and validate the threshold at every layer | H1 | DONE | judgment | 27e480934; acceptance pass |
-| H5 | Launch and resume with the winning setting | H4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H5; attempts=0 |
+| H5 | Launch and resume with the winning setting | H4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H5; attempts=1 |
 | H6 | Override the live setting without masking the skill | H2, H5 | TODO | judgment | size=8 |
 | H7 | Notify the lead and remind once at Stop | H3, H6 | TODO | judgment | size=8 |
 | H8 | Arm one fresh prompt and finish the prepared turn | H7 | TODO | judgment | size=13 |
@@ -56,3 +56,5 @@
 | 2026-12-28 | H1 attempt 4: both reached resume submission return but no classified successor (9.68s). Mock joined reminder blocks with prompt and always sent JSON. Match exact user block, verify path in request, honor streaming and restrict tool access to scratch files. |
 | 2026-12-28 | H1 attempt 5: outside passed, inside verified successor action then exited 1 after pass (1.13s). Success printed before cleanup; possible scratch teardown race. Wait for pane exit, report sanitized errors, print success only after cleanup. |
 | 2026-12-28 | H4 attempt 1: repository input was removed before resolution. Triage confirmed the user-key filter must retain handoff; added repo_file.rs to the file list. Keep inherited values non-authorizing. |
+| 2026-12-28 | H5 attempt 1: keep failed: acceptance exit 101 |
+| 2026-12-28 | H5 attempt 1: shared build output replaced zygo_core with a module from another checkout; no handoff export. Triage confirmed unconditional export. Use an isolated build and retain winning source during a single resolution. |

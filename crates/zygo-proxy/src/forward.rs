@@ -250,6 +250,7 @@ struct Pending {
     in_flight: Option<InFlight>,
     /// A `claude` route, an upstream status that is not 2xx: the capture for the `upstream_errors` row (§14, FIX-10).
     upstream_error: Option<ErrorCapture>,
+    handoff_generation: Option<u64>,
 }
 
 impl Drop for Pending {
@@ -360,6 +361,12 @@ async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, re
         plugin_set: s.plugin_set(),
         ..Default::default()
     };
+    let handoff_generation = (row.route == "/anthropic/v1/messages"
+        && row.request_class.as_deref() == Some("main")
+        && row.agent_id.is_none()
+        && row.agent_type.is_none()
+        && !row.compaction)
+        .then(|| s.handoff_generation());
     let ticket = Some(app.usage.begin(&s.id));
     let mut slot = Some(Pending {
         row,
@@ -373,6 +380,7 @@ async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, re
         windows: None,
         in_flight: None,
         upstream_error: None,
+        handoff_generation,
     });
     match run(&app, &s, route, req, genai_info, &mut slot, start).await {
         Ok(r) => r,
@@ -1009,14 +1017,14 @@ async fn run(
     // A `claude` route, not 2xx: the copy stays after `finish` for the upstream_errors capture (§14, FIX-10).
     let login_error = (c.provider.kind == ProviderKind::Claude && !status.is_success())
         .then(|| c.credential.secret().map(|k| Secret::new(k.expose().trim())).filter(|k| !k.expose().is_empty()));
-    if login_error.is_some() {
+    if login_error.is_some() || pending(slot).handoff_generation.is_some() {
         tee.keep_body();
     }
     // Only an SSE upstream body is rewritten (§10.2.6): not a whole body sent to the client as SSE.
     // A Responses stream is read in lines too: its upstream `error` lines are rewritten before the encoder (K§6.4.4).
     let line_stages = ctx.line_mode || ctx.plugin_line_mode;
     let lines = line_stages || matches!(encode, Some(Encode::Stream(_)));
-    if lines && status.is_success() && sse_upstream && !matches!(encode, Some(Encode::Whole(_))) {
+    if (lines || pending(slot).handoff_generation.is_some()) && status.is_success() && sse_upstream && !matches!(encode, Some(Encode::Whole(_))) {
         tee.arm_line_mode();
     }
     if tee.line_mode() {
@@ -1064,6 +1072,7 @@ async fn run(
         tee,
         encode,
         window: line_stages,
+        handoff_only_lines: !lines,
         rctx,
         pipeline: app.pipeline.clone(),
         pending: p,
@@ -1073,6 +1082,9 @@ async fn run(
         login_error,
         terminal: (c.provider.kind == ProviderKind::Codex && sse_upstream && !collect && upstream_status.is_success()).then(codex::Collector::new),
         stream_failure: false,
+        handoff_streamed: streamed,
+        handoff_stop: false,
+        handoff_error: false,
         keepalive,
     };
     let mut out = Response::new(Body::from_stream(futures_util::stream::unfold(flow, next_chunk)));
@@ -2103,6 +2115,7 @@ struct Flow {
     encode: Option<Encode>,
     /// The window stage armed line mode at request time (§10.2.6): a Responses stream's lines also reach the line stages (K§6.4.5).
     window: bool,
+    handoff_only_lines: bool,
     rctx: ResponseCtx,
     pipeline: Arc<Pipeline>,
     pending: Pending,
@@ -2115,6 +2128,9 @@ struct Flow {
     login_error: Option<Option<Secret>>,
     terminal: Option<codex::Collector>,
     stream_failure: bool,
+    handoff_streamed: bool,
+    handoff_stop: bool,
+    handoff_error: bool,
     keepalive: Option<Keepalive>,
 }
 
@@ -2130,6 +2146,22 @@ impl Drop for Flow {
     fn drop(&mut self) {
         if !self.done {
             self.tee.finish(&mut |_| {});
+        }
+        let completed = if self.pending.handoff_generation.is_none() {
+            false
+        } else if self.handoff_streamed {
+            self.handoff_stop && !self.handoff_error
+        } else {
+            self.tee.body().and_then(|b| serde_json::from_slice::<Value>(b).ok()).is_some_and(|v| v["type"] == "message")
+        };
+        if let Some(generation) = self.pending.handoff_generation
+            && self.rctx.status.is_success()
+            && self.finished()
+            && completed
+            && !self.stream_failure
+            && !self.mapper.as_ref().is_some_and(StreamMapper::failed)
+        {
+            self.pending.session.complete_handoff_turn(generation);
         }
         self.pending.usage = self.tee.usage();
         self.pending.split = self.tee.cache_split();
@@ -2228,9 +2260,24 @@ impl Flow {
                 }
             }
         }
-        let Flow { tee, rctx, pipeline, mapper, restore, encode, window, done, failed, .. } = f;
+        let Flow {
+            tee, rctx, pipeline, mapper, restore, encode, window, done, failed, handoff_stop, handoff_error, handoff_only_lines, pending, ..
+        } = f;
+        let observe_handoff = pending.handoff_generation.is_some();
         // The stages see the upstream numbers up to and including this line.
         let mut on_line = |l: &mut SseLine| {
+            if !observe_handoff {
+                // Other routes do not parse handoff events.
+            } else if l.0 == b"event: message_stop" {
+                *handoff_stop = true;
+            } else if l.0 == b"event: error" {
+                *handoff_error = true;
+            } else if let Some(data) = l.0.strip_prefix(b"data:")
+                && let Ok(value) = serde_json::from_slice::<Value>(data)
+            {
+                *handoff_stop |= value["type"] == "message_stop";
+                *handoff_error |= value["type"] == "error";
+            }
             rctx.usage.observe(rctx.lines, &l.0);
             match encode {
                 // A Responses stream: its error lines (K§6.4.4), then the line stages when the window stage armed them
@@ -2241,7 +2288,8 @@ impl Flow {
                         pipeline.on_response_line(rctx, l)
                     }
                 }
-                _ => pipeline.on_response_line(rctx, l),
+                _ if !*handoff_only_lines => pipeline.on_response_line(rctx, l),
+                _ => {}
             }
         };
         let out = match next {

@@ -285,6 +285,9 @@ struct Live {
     genai_model_reads: u64,
     /// Conversation IDs admitted on the genai routes for this session (AP§9.3).
     admitted_conversations: HashSet<String>,
+    handoff_conversation: Option<String>,
+    handoff_generation: u64,
+    handoff_turns: u64,
 }
 
 pub struct SessionState {
@@ -363,6 +366,30 @@ fn rfc3339(t: OffsetDateTime) -> String {
 }
 
 impl SessionState {
+    pub(crate) fn start_conversation(&self, id: &str) {
+        let mut live = lock(&self.live);
+        if live.handoff_conversation.as_deref() != Some(id) {
+            live.handoff_conversation = Some(id.to_owned());
+            live.handoff_generation = live.handoff_generation.wrapping_add(1);
+            live.handoff_turns = 0;
+        }
+    }
+
+    pub(crate) fn handoff_generation(&self) -> u64 {
+        lock(&self.live).handoff_generation
+    }
+
+    pub(crate) fn handoff_turns(&self) -> u64 {
+        lock(&self.live).handoff_turns
+    }
+
+    pub(crate) fn complete_handoff_turn(&self, generation: u64) {
+        let mut live = lock(&self.live);
+        if live.handoff_generation == generation {
+            live.handoff_turns = live.handoff_turns.saturating_add(1);
+        }
+    }
+
     /// The id of the session's plugin set: the column `plugin_set` of each request row (PH§6.8).
     pub fn plugin_set(&self) -> Option<String> {
         lock(&self.plugins).set_id.clone()
@@ -804,6 +831,9 @@ impl Sessions {
                 active_episode: false,
                 genai_model_reads: 0,
                 admitted_conversations: HashSet::new(),
+                handoff_conversation: None,
+                handoff_generation: 0,
+                handoff_turns: 0,
             }),
             plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
             clock: self.clock.clone(),

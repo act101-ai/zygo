@@ -224,6 +224,22 @@ impl SessionClient {
         self.call(reqwest::Method::GET, "status", None)
     }
 
+    /// Read the optional handoff counter from session status.
+    pub fn handoff_turns(&self) -> Result<Option<u64>, ClientError> {
+        #[derive(Deserialize)]
+        struct Reply {
+            handoff_turns: Option<u64>,
+        }
+        let reply: Reply = self.call(reqwest::Method::GET, "status", None)?;
+        Ok(reply.handoff_turns)
+    }
+
+    /// Mark the current conversation, preserving the counter when the id is unchanged.
+    pub fn start_conversation(&self, id: &str) -> Result<(), ClientError> {
+        let _: Value = self.call(reqwest::Method::POST, "conversation", Some(json!({ "id": id })))?;
+        Ok(())
+    }
+
     /// `PATCH …/settings`
     pub fn set_settings(&self, s: &SessionSettings) -> Result<SessionSettings, ClientError> {
         let body = serde_json::to_value(s).map_err(|e| ClientError::Session(e.to_string()))?;

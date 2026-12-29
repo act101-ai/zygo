@@ -39,6 +39,7 @@ pub(crate) fn router(app: Arc<App>) -> Router {
         .route("/v1/zygo/sessions/{id}/heartbeat", post(heartbeat))
         .route("/v1/zygo/sessions/{id}/compact", post(set_compact).delete(clear_compact))
         .route("/v1/zygo/sessions/{id}/status", get(status))
+        .route("/v1/zygo/sessions/{id}/conversation", post(start_conversation))
         .route("/v1/zygo/sessions/{id}/settings", patch(settings))
         .route("/v1/zygo/sessions/{id}/requests", get(requests))
         .route("/v1/zygo/config", get(team_config))
@@ -296,7 +297,21 @@ async fn clear_compact(State(app): State<Arc<App>>, id: Result<Path<String>, Pat
 async fn status(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, h: HeaderMap) -> Reply {
     let s = session(&app, &h, &path_id(id)?)?;
     app.sessions.accept(&s)?;
-    Ok(Json(s.reply(&app.served().cfg, &*app.keys)).into_response())
+    let mut reply = serde_json::to_value(s.reply(&app.served().cfg, &*app.keys)).expect("status serializes");
+    reply["handoff_turns"] = json!(s.handoff_turns());
+    Ok(Json(reply).into_response())
+}
+
+async fn start_conversation(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, req: Request) -> Reply {
+    let s = session(&app, req.headers(), &path_id(id)?)?;
+    let body = read_body(&app, req).await?;
+    let value: Value = serde_json::from_slice(&body).map_err(|_| ZygoError::bad_request("invalid conversation"))?;
+    known_fields(&value, &["id"])?;
+    let conversation =
+        value.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).ok_or_else(|| ZygoError::bad_request("invalid conversation id"))?;
+    app.sessions.accept(&s)?;
+    s.start_conversation(conversation);
+    Ok(Json(json!({})).into_response())
 }
 
 async fn settings(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, req: Request) -> Reply {
