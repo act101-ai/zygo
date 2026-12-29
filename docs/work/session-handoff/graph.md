@@ -36,7 +36,7 @@
 | H2 | Install and use a private manual prompt | H1 | DONE | judgment | 8301ce5e9; acceptance pass |
 | H3 | Count successful main requests per conversation | H1, C4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H3; attempts=0 |
 | H4 | Resolve and validate the threshold at every layer | H1 | DONE | judgment | 27e480934; acceptance pass |
-| H5 | Launch and resume with the winning setting | H4 | TODO | judgment | size=13 |
+| H5 | Launch and resume with the winning setting | H4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H5; attempts=0 |
 | H6 | Override the live setting without masking the skill | H2, H5 | TODO | judgment | size=8 |
 | H7 | Notify the lead and remind once at Stop | H3, H6 | TODO | judgment | size=8 |
 | H8 | Arm one fresh prompt and finish the prepared turn | H7 | TODO | judgment | size=13 |
