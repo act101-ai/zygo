@@ -616,11 +616,12 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         Some((t, w)) => (Some(t), w),
         None => (None, Vec::new()),
     };
-    team_dropped.extend(crate::handoff::sanitize(&mut builtin, "builtin"));
+    let mut handoff_faults = crate::handoff::sanitize(&mut builtin, "builtin");
     if let Some(team) = &mut team {
-        team_dropped.extend(crate::handoff::sanitize(team, "team"));
+        handoff_faults.extend(crate::handoff::sanitize(team, "team"));
     }
-    team_dropped.extend(crate::handoff::sanitize(&mut user, "user"));
+    handoff_faults.extend(crate::handoff::sanitize(&mut user, "user"));
+    team_dropped.extend(handoff_faults.iter().cloned());
     parse_layer(&builtin, "builtin", "(built-in)", None)?;
     if let Some(team) = &team {
         parse_layer(team, "team", "(team)", None)?;
@@ -685,7 +686,9 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
                     ));
                 }
                 let mut t = table.clone();
-                m.warnings.extend(crate::handoff::sanitize(&mut t, "repository"));
+                let faults = crate::handoff::sanitize(&mut t, "repository");
+                m.warnings.extend(faults.iter().cloned());
+                handoff_faults.extend(faults);
                 t.remove("version");
                 if let Some(g) = t.get_mut("guards").and_then(Value::as_table_mut)
                     && g.remove("min_level").is_some()
@@ -702,6 +705,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         }
     }
     m.config = m.build().map_err(|e| ConfigError::Parse { layer: "merged", path: "(merged)".into(), message: e.describe(None) })?;
+    m.config.handoff_faults = handoff_faults;
     // Every pattern compiles, or the config is refused (§16.1).
     for (i, p) in m.config.redaction.pattern.iter().enumerate() {
         if let Err(e) = regex::Regex::new(&p.pattern) {

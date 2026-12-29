@@ -15,6 +15,9 @@ pub use crate::provider_kind::{Fixed, ProviderKind};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Invalid handoff values found in original layers before merge.
+    #[serde(skip)]
+    pub handoff_faults: Vec<String>,
     pub main_role: String,
     /// The `[provider.<name>]` entries (auth providers design A§5.2); a route names one.
     pub provider: BTreeMap<String, ProviderDef>,
@@ -59,6 +62,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            handoff_faults: Vec::new(),
             main_role: "lead".into(),
             provider: BTreeMap::new(),
             catalog: Catalog::default(),
