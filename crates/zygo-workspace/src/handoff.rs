@@ -224,6 +224,37 @@ pub fn sent_clear(_dir: &SessionDir, _old_id: &str, _nonce: &str) -> io::Result<
     Ok(false)
 }
 
+/// Complete only the confirmed successor's submitted prompt.
+#[cfg(unix)]
+pub fn complete(dir: &SessionDir, id: &str, text: &str) -> io::Result<bool> {
+    let owner_id = {
+        let _lock = lock(dir)?;
+        let Some(mut state) = load(dir)? else { return Ok(false) };
+        if text != RESUME_PROMPT
+            || id.is_empty()
+            || id == state.old_id
+            || state.phase != "resume_enter"
+            || state.last_confirmed_step != "resume_enter"
+            || !matches_owner(dir, &state.old_id, &state.nonce)?
+            || zygo_core::handoff::confirmed(dir, id)?.as_deref() != Some(state.nonce.as_str())
+        {
+            return Ok(false);
+        }
+        state.phase = "complete".into();
+        state.last_confirmed_step = "complete".into();
+        state.manual_action.clear();
+        save(dir, &state)?;
+        (state.old_id, state.nonce)
+    };
+    release(dir, &owner_id.0, &owner_id.1);
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+pub fn complete(_dir: &SessionDir, _id: &str, _text: &str) -> io::Result<bool> {
+    Ok(false)
+}
+
 /// Send a clear only to the live, opted-in workspace pane.
 #[cfg(unix)]
 pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
@@ -425,7 +456,9 @@ pub fn send_with<M: crate::mux::Multiplexer>(
         ready: &mut impl FnMut() -> bool,
     ) -> io::Result<Outcome> {
         let _lock = lock(dir)?;
-        if load(dir)?.is_some() || !zygo_core::handoff::claimed(dir, id, nonce)? {
+        if load(dir)?.is_some_and(|state| state.phase != "complete" || state.old_id == id || state.nonce == nonce)
+            || !zygo_core::handoff::claimed(dir, id, nonce)?
+        {
             return Ok(Outcome::Manual);
         }
         let mut state = Attempt {

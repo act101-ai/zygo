@@ -45,6 +45,20 @@ pub fn run_in_env(
 ) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
     let prompt = input.raw.get("prompt").and_then(Value::as_str);
+    if input.agent == zygo_core::Agent::DEFAULT
+        && !input.has_agent_id
+        && input.cli_event.as_deref() != Some("subagent")
+        && input.event.as_deref() == Some("UserPromptSubmit")
+        && prompt == Some(zygo_workspace::handoff::RESUME_PROMPT)
+    {
+        if let (Some(id), Some(dir)) = (
+            input.raw.get("session_id").and_then(Value::as_str),
+            env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()),
+        ) {
+            let dir = zygo_core::session_dir::SessionDir::new(PathBuf::from(dir));
+            let _ = zygo_workspace::handoff::complete(&dir, id, prompt.unwrap_or_default());
+        }
+    }
     let skill = prompt.and_then(execute_work_skill).filter(|_| !input.has_agent_id);
     // Only an execute-work prompt reads `ZYGO_SESSION_DIR`: any other prompt reads no session view (H1 D4).
     if let Some(skill) = skill {
