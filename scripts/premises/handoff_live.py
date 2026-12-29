@@ -157,7 +157,7 @@ def main(mode):
                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
                "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "TERM": "xterm-256color"}
-        socket = str(root / "tmux.sock")
+        socket = str(pathlib.Path(os.environ.get("HANDOFF_SOCKET_DIR", str(root))) / "tmux.sock")
         tmux = ["tmux", "-S", socket]
         client = None
         master = None
@@ -198,7 +198,11 @@ def main(mode):
         def identity():
             pane = tm("display-message", "-p", "-t", "probe", "#{socket_path}|#{session_id}|#{window_id}|#{pane_id}|#{pane_pid}|#{pane_current_path}")
             clients = tm("list-clients", "-F", "#{client_pid}|#{client_tty}|#{session_id}")
-            return pane, clients
+            pid = pane.split("|")[4]
+            process = subprocess.check_output(["ps", "-p", pid, "-o", "args="], env=env, text=True).strip()
+            if not process or "claude" not in pathlib.Path(process.split()[0]).name:
+                raise RuntimeError("pane process is not the agent")
+            return pane, clients, process
 
         def send(text):
             tm("send-keys", "-t", "probe", "-l", "--", text)
@@ -207,7 +211,7 @@ def main(mode):
         try:
             server.version = subprocess.check_output(["claude", "--version"], env=env, text=True, timeout=1, stderr=subprocess.DEVNULL).strip()
             subprocess.run(tmux + ["new-session", "-d", "-s", "probe", "-c", str(work),
-                                   "claude --dangerously-skip-permissions"], env=env,
+                                   "claude", "--verbose"], env=env,
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if mode == "inside":
                 tm("new-session", "-d", "-s", "staging", "-c", str(work))
@@ -218,11 +222,11 @@ def main(mode):
             wait_for(lambda: tm("list-clients", "-F", "#{client_tty}") or None, "client attached")
             if mode == "inside":
                 tm("switch-client", "-t", "probe")
+            start = wait_for(lambda: hook_done("SessionStart"), "original hook returned")
+            wait_for(lambda: "❯" in tm("capture-pane", "-p", "-t", "probe"), "original pane ready")
             before = identity()
             if len(before[1].splitlines()) != 1:
                 raise RuntimeError("expected one attached client")
-            start = wait_for(lambda: hook_done("SessionStart"), "original hook returned")
-            wait_for(lambda: "❯" in tm("capture-pane", "-p", "-t", "probe"), "original pane ready")
             send("Reply ready.")
             stop = wait_for(lambda: hook_done("Stop"), "original Stop hook returned")
             if stop.get("session_id") != start.get("session_id") or not start.get("session_id"):
