@@ -59,3 +59,4 @@
 | 2026-12-28 | H5 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-28 | H5 attempt 1: shared build output replaced zygo_core with a module from another checkout; no handoff export. Triage confirmed unconditional export. Use an isolated build and retain winning source during a single resolution. |
 | 2026-12-28 | H5 attempt 2: keep failed: acceptance exit 101 |
+| 2026-12-29 | H5 attempt 2: isolated launch found plain CLI tests wrongly expected managed-pane consent and external sync delayed fixtures. Isolate launch like transport_resume, test consent only in managed cases, revoke on membership failure and report the missing workspace assertion. |
