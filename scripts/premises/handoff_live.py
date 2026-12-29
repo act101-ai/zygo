@@ -58,8 +58,15 @@ class Provider(http.server.BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
         root = self.server.root
         messages = request.get("messages", [])
-        prompt_found = any(m.get("role") == "user" and PROMPT == text_blocks(m.get("content")).strip()
-                           for m in messages)
+        user_blocks = [block for m in messages if m.get("role") == "user"
+                       for block in (m.get("content") if isinstance(m.get("content"), list)
+                                     else [m.get("content")])]
+        texts = [b if isinstance(b, str) else b.get("text", "")
+                 for b in user_blocks if isinstance(b, (str, dict))]
+        prompt_found = PROMPT in texts
+        path_found = str(root / "handoff.md") in text_blocks(request.get("system")) or any(
+            str(root / "handoff.md") in text_blocks(m.get("content")) for m in messages)
+        original_found = "Reply ready." in texts
         events = []
         if (root / "events").exists():
             events = [json.loads(line) for line in (root / "events").read_text().splitlines()]
@@ -70,15 +77,17 @@ class Provider(http.server.BaseHTTPRequestHandler):
                      and bool(starts[0].get("session_id")) and bool(starts[-1].get("session_id"))
                      and starts[-1].get("session_id") != starts[0].get("session_id")
                      and any(e.get("session_id") == starts[-1].get("session_id")
-                             for e in submissions) and prompt_found)
-        phase = "successor" if successor else "original"
+                             for e in submissions) and prompt_found and path_found)
+        phase = "successor" if successor else "original" if original_found else "unrecognized"
         request_class = self.headers.get("x-claude-code-request-class")
         if request_class not in (None, "main", "subagent", "auxiliary", "compaction"):
             request_class = "other"
         record(root, {"event": "provider", "phase": phase,
                       "mode": self.server.mode, "version": self.server.version,
                       "route": "/v1/messages" if self.path.split("?", 1)[0] == "/v1/messages" else "other",
-                      "class": request_class,
+                      "class": request_class, "after_submission": bool(submissions),
+                      "prompt_match": prompt_found, "path_present": path_found,
+                      "stream": bool(request.get("stream")),
                       "worker_marker_present": bool(self.headers.get("x-claude-code-agent-id")
                                                     or self.headers.get("x-claude-code-agent-type"))})
         content = [{"type": "text", "text": "Ready."}]
@@ -107,12 +116,29 @@ class Provider(http.server.BaseHTTPRequestHandler):
             else:
                 self.send_error(400, "handoff read did not return the challenge")
                 return
-        body = json.dumps({"id": "msg_local", "type": "message", "role": "assistant",
-                           "model": request.get("model", "local"), "content": content,
-                           "stop_reason": stop_reason, "stop_sequence": None,
-                           "usage": {"input_tokens": 10, "output_tokens": 2}}).encode()
+        message = {"id": "msg_local", "type": "message", "role": "assistant",
+                   "model": request.get("model", "local"), "content": content,
+                   "stop_reason": stop_reason, "stop_sequence": None,
+                   "usage": {"input_tokens": 10, "output_tokens": 2}}
+        stage = content[0].get("name", "text")
+        record(root, {"event": "tool_stage", "stage": stage})
+        if request.get("stream"):
+            block = content[0]
+            initial = ({"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}
+                       if block["type"] == "tool_use" else {"type": "text", "text": ""})
+            delta = ({"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+                     if block["type"] == "tool_use" else {"type": "text_delta", "text": block["text"]})
+            events_out = [("message_start", {"type": "message_start", "message": {**message, "content": [], "stop_reason": None}}),
+                          ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": initial}),
+                          ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta}),
+                          ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+                          ("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None}, "usage": {"output_tokens": 2}}),
+                          ("message_stop", {"type": "message_stop"})]
+            body = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events_out).encode()
+        else:
+            body = json.dumps(message).encode()
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "text/event-stream" if request.get("stream") else "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -151,7 +177,9 @@ def main(mode):
         command = f"{sys.executable} -I {driver} --hook"
         hooks = {name: [{"hooks": [{"type": "command", "command": command}]}]
                  for name in ("SessionStart", "Stop", "UserPromptSubmit")}
-        (home / ".claude" / "settings.json").write_text(json.dumps({"hooks": hooks}))
+        (home / ".claude" / "settings.json").write_text(json.dumps({
+            "hooks": hooks, "permissions": {"allow": [
+                f"Read({handoff})", f"Write({work / 'handoff-proof'})"]}}))
         env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                "CLAUDE_CONFIG_DIR": str(home / ".claude"),
                "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
@@ -300,7 +328,7 @@ def main(mode):
                               "observations": observations, "startup_labels": startup_labels, "lead_shape": leads}))
             return 0
         except (OSError, subprocess.SubprocessError, RuntimeError, TimeoutError) as error:
-            print(json.dumps({"mode": mode, "outcome": "unavailable", "last_observation": last, "observations": observations, "startup_labels": startup_labels, "version": server.version, "needed": str(error) if isinstance(error, (RuntimeError, TimeoutError)) else type(error).__name__, "lead_shape": [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present")} for e in events() if e["event"] == "provider"]}))
+            print(json.dumps({"mode": mode, "outcome": "unavailable", "last_observation": last, "observations": observations, "startup_labels": startup_labels, "version": server.version, "needed": str(error) if isinstance(error, (RuntimeError, TimeoutError)) else type(error).__name__, "lead_shape": [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present", "after_submission", "prompt_match", "path_present", "stream")} for e in events() if e["event"] == "provider"], "tool_stages": [e["stage"] for e in events() if e["event"] == "tool_stage"]}))
             return 1
         finally:
             subprocess.run(tmux + ["kill-server"], env=env, stdout=subprocess.DEVNULL,

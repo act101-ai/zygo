@@ -15,7 +15,9 @@ zygo: 0.5.3
 
 The isolated handoff check ran on Linux with Claude Code 2.1.358 and tmux 3.8. Both the outside and inside cases were **unavailable**: each reached the matching resume submission hook return, but neither verified the successor action before the deadline. Both observed client attachment, original startup and Stop hook returns, `/clear`, a distinct successor startup, a ready pane, and the resume submission. Startup labels in both cases were `other`, `ready`, `hook entry`, and `hook output`. The terminal identity matched before the resume submission; it was not checked after an action.
 
-The local mock recorded requests classified as original, including main and auxiliary classes, with no worker markers. It did not classify a successor request. This does not establish whether a successor request was absent or failed the mock's classification conditions. No lead fixture was written from the incomplete traces. The missing resource is a diagnosis of the successor request and action within the 10-second test bound; no longer time budget or credentials have been established as necessary.
+The prior mock did not classify a successor request. The corrected mock matches individual user text blocks and the handoff path, and streams tool calls when requested.
+
+A second run of the live acceptance completed in 1.13 seconds. Outside passed and exited successfully. Inside reported a verified successor action and matching terminal identity, but its process exited with status 1 after that report. The test therefore failed. The test did not print the process error output, so the cause of that exit is not established. Both cases observed main original and successor requests without worker markers; auxiliary requests were unrecognized. No lead fixture was written because both processes did not exit successfully. The missing resource is the error output for the inside process, followed by a successful real acceptance run.
 
 ## Method
 
