@@ -106,7 +106,104 @@ pub fn sent_clear(_dir: &SessionDir, _old_id: &str, _nonce: &str) -> io::Result<
     Ok(false)
 }
 
-/// The public entry point remains fail-closed until production target verification is wired.
+/// Send a clear only to the live, opted-in workspace pane.
+#[cfg(unix)]
+pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
+    use crate::mux::Multiplexer;
+    use crate::state::{Phase, Store};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, SystemTime};
+    use zygo_core::{paths::Paths, session_view::SessionView};
+
+    fn run(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Option<Outcome> {
+        if step != Step::Clear {
+            return None;
+        }
+        let view = SessionView::load(dir).ok()?;
+        if view.agent.as_str() != "claude-code" {
+            return None;
+        }
+        let member = view.workspace?.member;
+        if member.direct {
+            return None;
+        }
+        let store = Store::open(&Paths::from_env(), &member.ws_id);
+        let _op = store.op_lock().ok()?;
+        let ws = store.read().ok()??;
+        if ws.phase != Phase::Up {
+            return None;
+        }
+        let record = ws.members.get(&member.pane)?;
+        if record.direct || store.live_session(record)?.canonicalize().ok()? != dir.root.canonicalize().ok()? {
+            return None;
+        }
+        let socket = ws.tmux_socket.as_ref()?;
+        let mux = crate::mux::open("tmux".into(), Some(socket.clone()));
+        if mux.socket_path(&ws.tmux_session).ok()? != *socket {
+            return None;
+        }
+        if mux.show_session_option(&ws.tmux_session, "@zygo-ws").ok()?? != member.ws_id {
+            return None;
+        }
+        let panes = mux.list_panes(&ws.tmux_session).ok()?;
+        let parsed = panes.iter().map(|p| crate::mux::parse_pane_line(p)).collect::<Result<Vec<_>, _>>().ok()?;
+        let mut found = parsed.into_iter().map(|(_, pane)| pane).filter(|p| p.key == member.pane);
+        let target = found.next()?.id;
+        if found.next().is_some() {
+            return None;
+        }
+        let wake_path = store.dir().join("mail").join(&member.pane).join("wake.lock");
+        let wake = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(wake_path)
+            .ok()?;
+        private(&wake).ok()?;
+        wake.try_lock().ok()?;
+        if std::env::var_os("TMUX").is_some() {
+            mux.switch_client(&ws.tmux_session).ok()?;
+        }
+        let mut entered = false;
+        let outcome = send_with(dir, id, nonce, &mux, &target, || {
+            let expected = if entered { "❯ /clear" } else { "❯" };
+            entered = true;
+            let Ok(root) = dir.root.canonicalize() else { return false };
+            if store.live_session(record).and_then(|p| p.canonicalize().ok()).as_ref() != Some(&root) {
+                return false;
+            }
+            if mux.socket_path(&ws.tmux_session).ok().as_ref() != Some(socket) {
+                return false;
+            }
+            if mux.show_session_option(&ws.tmux_session, "@zygo-ws").ok().flatten().as_deref() != Some(member.ws_id.as_str()) {
+                return false;
+            }
+            if mux.show_pane_option(&target, "@zygo-pane").ok().flatten().as_deref() != Some(member.pane.as_str()) {
+                return false;
+            }
+            if mux.display(&target, "#{pane_dead}|#{pane_current_command}").ok().as_deref() != Some("0|claude") {
+                return false;
+            }
+            if crate::mail::wake::ready_at(&dir.root, SystemTime::now(), Duration::from_secs(2)) != crate::mail::wake::Ready::Idle {
+                return false;
+            }
+            let mut command = std::process::Command::new("tmux");
+            command.arg("-S").arg(socket).args(["capture-pane", "-p", "-t", &target]);
+            let Ok(output) = crate::mux::tmux::run_bounded(command, Duration::from_secs(2)) else { return false };
+            if !output.status.is_some_and(|s| s.success()) {
+                return false;
+            }
+            let prompts: Vec<_> = output.stdout.lines().map(str::trim).filter(|line| line.starts_with('❯')).collect();
+            prompts.as_slice() == [expected]
+        });
+        Some(outcome)
+    }
+    run(dir, id, nonce, step).unwrap_or(Outcome::Manual)
+}
+
+#[cfg(not(unix))]
 pub fn send(_dir: &SessionDir, _id: &str, _nonce: &str, _step: Step) -> Outcome {
     Outcome::Manual
 }
