@@ -264,6 +264,52 @@ pub fn manual(_dir: &SessionDir, _id: &str, _nonce: &str, _step: Step) -> io::Re
     Ok(())
 }
 
+/// Check whether a submitted successor prompt still awaits its callback.
+#[cfg(unix)]
+pub fn submission_pending(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<bool> {
+    let _lock = lock(dir)?;
+    let Some(state) = load(dir)? else { return Ok(false) };
+    Ok(state.phase == "resume_enter"
+        && state.nonce == nonce
+        && state.old_id != id
+        && matches_owner(dir, &state.old_id, nonce)?
+        && zygo_core::handoff::current(dir)?.as_deref() == Some(id))
+}
+
+#[cfg(not(unix))]
+pub fn submission_pending(_dir: &SessionDir, _id: &str, _nonce: &str) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// Record a missing callback without racing a successful completion.
+#[cfg(unix)]
+pub fn submission_timeout(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<()> {
+    let _lock = lock(dir)?;
+    let Some(mut state) = load(dir)? else { return Ok(()) };
+    if state.phase != "resume_enter"
+        || state.nonce != nonce
+        || state.old_id == id
+        || !matches_owner(dir, &state.old_id, nonce)?
+        || zygo_core::handoff::current(dir)?.as_deref() != Some(id)
+    {
+        return Ok(());
+    }
+    state.phase = "manual".into();
+    state.manual_action = format!(
+        "Last confirmed step: {}. Inspect the prompt for unsent text and {} before continuing manually; do not retry keys.",
+        state.last_confirmed_step,
+        dir.root.join("handoff.md").display()
+    );
+    save(dir, &state)?;
+    std::fs::remove_file(dir.root.join("handoff-owner"))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn submission_timeout(_dir: &SessionDir, _id: &str, _nonce: &str) -> io::Result<()> {
+    Ok(())
+}
+
 /// Find the active owner of a confirmed successor.
 #[cfg(unix)]
 pub fn successor_owner(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<Option<String>> {
@@ -390,38 +436,58 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
         };
         let typed_prompt = format!("❯ {expected_text}");
         let mut ready = || {
-            if !matches_owner(dir, &old_id, nonce).unwrap_or(false) {
-                return false;
-            }
             let expected = if entered { typed_prompt.as_str() } else { "❯" };
-            entered = true;
-            let Ok(root) = dir.root.canonicalize() else { return false };
-            if store.live_session(record).and_then(|p| p.canonicalize().ok()).as_ref() != Some(&root) {
-                return false;
+            let poll = !entered;
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            loop {
+                let check = || {
+                    if !matches_owner(dir, &old_id, nonce).unwrap_or(false) {
+                        return false;
+                    }
+                    let authorized = match step {
+                        Step::Clear => zygo_core::handoff::claimed(dir, id, nonce).unwrap_or(false),
+                        Step::Resume => zygo_core::handoff::confirmed(dir, id).ok().flatten().as_deref() == Some(nonce),
+                    };
+                    if !authorized {
+                        return false;
+                    }
+                    let Ok(root) = dir.root.canonicalize() else { return false };
+                    if store.live_session(record).and_then(|p| p.canonicalize().ok()).as_ref() != Some(&root) {
+                        return false;
+                    }
+                    if mux.socket_path(&ws.tmux_session).ok().as_ref() != Some(socket) {
+                        return false;
+                    }
+                    if mux.show_session_option(&ws.tmux_session, "@zygo-ws").ok().flatten().as_deref() != Some(member.ws_id.as_str()) {
+                        return false;
+                    }
+                    if mux.show_pane_option(&target, "@zygo-pane").ok().flatten().as_deref() != Some(member.pane.as_str()) {
+                        return false;
+                    }
+                    if mux.display(&target, "#{pane_dead}|#{pane_current_command}").ok().as_deref() != Some("0|claude") {
+                        return false;
+                    }
+                    if crate::mail::wake::ready_at(&dir.root, SystemTime::now(), Duration::from_secs(2)) != crate::mail::wake::Ready::Idle {
+                        return false;
+                    }
+                    let mut command = std::process::Command::new("tmux");
+                    command.arg("-S").arg(socket).args(["capture-pane", "-p", "-t", &target]);
+                    let Ok(output) = crate::mux::tmux::run_bounded(command, Duration::from_secs(2)) else { return false };
+                    if !output.status.is_some_and(|s| s.success()) {
+                        return false;
+                    }
+                    let prompts: Vec<_> = output.stdout.lines().map(str::trim).filter(|line| line.starts_with('❯')).collect();
+                    prompts.as_slice() == [expected]
+                };
+                if check() {
+                    entered = true;
+                    return true;
+                }
+                if !poll || std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
-            if mux.socket_path(&ws.tmux_session).ok().as_ref() != Some(socket) {
-                return false;
-            }
-            if mux.show_session_option(&ws.tmux_session, "@zygo-ws").ok().flatten().as_deref() != Some(member.ws_id.as_str()) {
-                return false;
-            }
-            if mux.show_pane_option(&target, "@zygo-pane").ok().flatten().as_deref() != Some(member.pane.as_str()) {
-                return false;
-            }
-            if mux.display(&target, "#{pane_dead}|#{pane_current_command}").ok().as_deref() != Some("0|claude") {
-                return false;
-            }
-            if crate::mail::wake::ready_at(&dir.root, SystemTime::now(), Duration::from_secs(2)) != crate::mail::wake::Ready::Idle {
-                return false;
-            }
-            let mut command = std::process::Command::new("tmux");
-            command.arg("-S").arg(socket).args(["capture-pane", "-p", "-t", &target]);
-            let Ok(output) = crate::mux::tmux::run_bounded(command, Duration::from_secs(2)) else { return false };
-            if !output.status.is_some_and(|s| s.success()) {
-                return false;
-            }
-            let prompts: Vec<_> = output.stdout.lines().map(str::trim).filter(|line| line.starts_with('❯')).collect();
-            prompts.as_slice() == [expected]
         };
         Some(match step {
             Step::Clear => send_with(dir, id, nonce, &mux, &target, &mut ready),

@@ -101,6 +101,36 @@ fn successor_submission_completes_and_allows_a_second_cycle() {
 }
 
 #[test]
+fn missing_submission_times_out_without_replay() {
+    let f = Flow::new();
+    f.clear("old", "writer", "new");
+    assert_eq!(handoff::send_resume_with(&f.dir, "old", "new", "writer", &f.mux, "%1", || true), Outcome::Sent);
+    assert!(handoff::submission_pending(&f.dir, "new", "writer").unwrap());
+    assert_eq!(f.prompt("old", RESUME_PROMPT, false), HookOutput::None);
+    assert!(handoff::submission_pending(&f.dir, "new", "writer").unwrap());
+    handoff::submission_timeout(&f.dir, "new", "writer").unwrap();
+    assert!(!handoff::reserved(&f.dir.root));
+    let state = std::fs::read_to_string(f.dir.root.join("handoff-attempt.json")).unwrap();
+    assert!(state.contains("resume_enter"));
+    assert!(state.contains("unsent text"));
+    assert!(state.contains("handoff.md"));
+    assert_eq!(f.prompt("new", RESUME_PROMPT, false), HookOutput::None);
+    assert_eq!(handoff::send_resume_with(&f.dir, "old", "new", "writer", &f.mux, "%1", || true), Outcome::Manual);
+    assert_eq!(std::fs::read_to_string(&f.log).unwrap().matches(RESUME_PROMPT).count(), 1);
+}
+
+#[test]
+fn completed_submission_wins_over_timeout() {
+    let f = Flow::new();
+    f.clear("old", "writer", "new");
+    assert_eq!(handoff::send_resume_with(&f.dir, "old", "new", "writer", &f.mux, "%1", || true), Outcome::Sent);
+    assert_eq!(f.prompt("new", RESUME_PROMPT, false), HookOutput::None);
+    handoff::submission_timeout(&f.dir, "new", "writer").unwrap();
+    let state = std::fs::read_to_string(f.dir.root.join("handoff-attempt.json")).unwrap();
+    assert!(state.contains("complete"));
+}
+
+#[test]
 fn revoked_consent_prevents_successor_input() {
     let f = Flow::new();
     f.clear("old", "writer", "new");
