@@ -97,6 +97,24 @@ fn missing_clear_startup_records_manual_without_more_keys() {
 }
 
 #[test]
+fn confirmed_but_unpublished_successor_times_out_without_input() {
+    let f = Flow::new();
+    f.clear_unconfirmed("old", "writer");
+    assert_eq!(handoff::confirm(&f.dir, "new").unwrap().as_deref(), Some("writer"));
+    assert!(handoff::clear_pending(&f.dir, "old", "writer").unwrap());
+    handoff::clear_timeout(&f.dir, "old", "writer").unwrap();
+    assert!(!handoff::reserved(&f.dir.root));
+    let state = std::fs::read_to_string(f.dir.root.join("handoff-attempt.json")).unwrap();
+    assert!(state.contains("manual"));
+    assert!(state.contains("clear_enter"));
+    assert!(state.contains("handoff.md"));
+    assert!(state.contains("unsent text"));
+    f.dir.set_handoff_main("new").unwrap();
+    assert_eq!(handoff::send_resume_with(&f.dir, "old", "new", "writer", &f.mux, "%1", || true), Outcome::Manual);
+    assert!(!std::fs::read_to_string(&f.log).unwrap().contains(RESUME_PROMPT));
+}
+
+#[test]
 fn confirmed_startup_schedules_real_worker_that_fails_closed() {
     let f = Flow::new();
     f.clear_unconfirmed("old", "writer");

@@ -299,10 +299,6 @@ pub fn clear_timeout(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<()> 
             return Ok(());
         }
     }
-    // A confirmation can precede publication of the successor as current.
-    if current.as_deref() == Some(id) && zygo_core::handoff::consent(dir)? && !zygo_core::handoff::claimed(dir, id, nonce)? {
-        return Ok(());
-    }
     state.phase = "manual".into();
     state.manual_action = format!(
         "Last confirmed step: {}. Inspect the prompt for unsent text and {} before continuing manually; do not retry keys.",
