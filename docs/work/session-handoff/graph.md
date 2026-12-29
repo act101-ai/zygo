@@ -36,7 +36,7 @@
 | H2 | Install and use a private manual prompt | H1 | DONE | judgment | 8301ce5e9; acceptance pass |
 | H3 | Count successful main requests per conversation | H1, C4 | DONE | judgment | b6d962d7d; acceptance pass |
 | H4 | Resolve and validate the threshold at every layer | H1 | DONE | judgment | 27e480934; acceptance pass |
-| H5 | Launch and resume with the winning setting | H4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H5; attempts=1 |
+| H5 | Launch and resume with the winning setting | H4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H5; attempts=2 |
 | H6 | Override the live setting without masking the skill | H2, H5 | TODO | judgment | size=8 |
 | H7 | Notify the lead and remind once at Stop | H3, H6 | TODO | judgment | size=8 |
 | H8 | Arm one fresh prompt and finish the prepared turn | H7 | TODO | judgment | size=13 |
@@ -58,3 +58,5 @@
 | 2026-12-28 | H4 attempt 1: repository input was removed before resolution. Triage confirmed the user-key filter must retain handoff; added repo_file.rs to the file list. Keep inherited values non-authorizing. |
 | 2026-12-28 | H5 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-28 | H5 attempt 1: shared build output replaced zygo_core with a module from another checkout; no handoff export. Triage confirmed unconditional export. Use an isolated build and retain winning source during a single resolution. |
+| 2026-12-28 | H5 attempt 2: keep failed: acceptance exit 101 |
+| 2026-12-29 | H5 attempt 2: isolated launch found plain CLI tests wrongly expected managed-pane consent and external sync delayed fixtures. Isolate launch like transport_resume, test consent only in managed cases, revoke on membership failure and report the missing workspace assertion. |
