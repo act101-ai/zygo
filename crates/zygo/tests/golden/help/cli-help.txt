@@ -3,6 +3,7 @@ Wraps Claude Code and OpenCode
 Usage: zygo <COMMAND>
 
 Commands:
+  handoff       Set the session handoff threshold
   claude        Launch Claude Code
   opencode      Launch OpenCode
   agy           Launch Antigravity
