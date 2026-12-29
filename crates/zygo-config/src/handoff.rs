@@ -2,21 +2,31 @@
 
 /// Resolve raw values from lowest to highest precedence. Invalid values are skipped.
 pub fn resolve_handoff(values: &[(&str, &str)]) -> (Option<u64>, Vec<String>) {
+    let (count, _, warnings) = resolve_handoff_with_source(values);
+    (count, warnings)
+}
+
+/// Resolve the threshold and the source of the last valid value, including explicit off.
+pub fn resolve_handoff_with_source<'a>(values: &[(&'a str, &str)]) -> (Option<u64>, Option<&'a str>, Vec<String>) {
     let mut result = None;
+    let mut source = None;
     let mut warnings = Vec::new();
     for (layer, value) in values {
-        if *value == "off" {
-            result = None;
+        let parsed = if *value == "off" {
+            Some(None)
         } else if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
-            match value.parse::<u64>() {
-                Ok(n) if n > 0 => result = Some(n),
-                _ => warnings.push(format!("{layer}: invalid handoff threshold; skipped")),
-            }
+            value.parse::<u64>().ok().filter(|n| *n > 0).map(Some)
+        } else {
+            None
+        };
+        if let Some(count) = parsed {
+            result = count;
+            source = Some(*layer);
         } else {
             warnings.push(format!("{layer}: invalid handoff threshold; skipped"));
         }
     }
-    (result, warnings)
+    (result, source, warnings)
 }
 
 /// Drop invalid raw settings before layers merge, so a bad higher value cannot hide a lower value.

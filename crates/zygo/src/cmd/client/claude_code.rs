@@ -294,9 +294,8 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
     }
-    let handoff = rec.handoff.as_ref().filter(|v| zygo_config::handoff::resolve_handoff(&[("session", v)]).1.is_empty()).or(l.handoff.as_ref());
-    if let Some(value) = handoff {
-        named.push(("handoff", Some(value.clone())));
+    if let Some(value) = l.handoff {
+        named.push(("handoff", Some(value)));
     }
     if let Some(p) = l.statusline_program {
         named.push(("statusline-program", Some(p)));

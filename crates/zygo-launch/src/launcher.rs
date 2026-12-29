@@ -1064,7 +1064,9 @@ impl Launcher {
             if let Some(value) = cfg.config.user.handoff.as_deref() {
                 values.push(("user", value));
             }
-            if let Some(value) = profile.as_ref().filter(|_| grant.as_ref().is_none_or(|g| g.profile_warning.is_none())).and_then(|p| p.handoff.as_deref()) {
+            if let Some(value) =
+                profile.as_ref().filter(|_| grant.as_ref().is_none_or(|g| g.profile_warning.is_none())).and_then(|p| p.handoff.as_deref())
+            {
                 values.push(("profile", value));
             }
             if let Some(value) = opts.pane_handoff.as_deref() {
@@ -1076,14 +1078,11 @@ impl Launcher {
             if let Some(value) = opts.session_handoff.as_deref() {
                 values.push(("session", value));
             }
-            let (count, warnings) = zygo_config::handoff::resolve_handoff(&values);
+            let (count, source, warnings) = zygo_config::handoff::resolve_handoff_with_source(&values);
             for warning in warnings {
                 out.line(&format!("zygo: {warning}"));
             }
-            let explicit = values.iter().rev().find(|(source, value)| {
-                let _ = source;
-                zygo_config::handoff::resolve_handoff(&[("value", value)]).1.is_empty()
-            }).is_some_and(|(source, _)| matches!(*source, "pane" | "launch" | "session"));
+            let explicit = matches!(source, Some("pane" | "launch" | "session"));
             let consent = opts.member.is_some() && explicit && count.is_some();
             if let Err(e) = zygo_core::handoff::publish(&sd, count, consent) {
                 out.line(&format!("zygo: cannot write handoff state: {e}"));
@@ -1396,7 +1395,7 @@ impl Launcher {
                 work_size: opts.work_size.as_deref(),
                 role_effort: &opts.role_effort,
                 compact: opts.compact,
-                handoff: opts.session_handoff.as_deref().filter(|v| zygo_config::handoff::resolve_handoff(&[("session", v)]).1.is_empty()).or(opts.handoff.as_deref()),
+                handoff: opts.handoff.as_deref(),
                 statusline_program: opts.statusline_program.as_deref(),
                 learn_capture: opts.learn_capture,
                 yolo: opts.yolo,
