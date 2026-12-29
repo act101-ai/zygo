@@ -147,6 +147,22 @@ fn confirmed_startup_schedules_real_worker_that_fails_closed() {
 }
 
 #[test]
+fn frozen_successor_file_survives_completion_and_second_cycle() {
+    let f = Flow::new();
+    f.clear("old", "writer", "new");
+    let path = zygo_core::handoff::confirmed_snapshot(&f.dir, "new").unwrap().unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(handoff::send_resume_with(&f.dir, "old", "new", "writer", &f.mux, "%1", || true), Outcome::Sent);
+    assert_eq!(f.prompt("new", RESUME_PROMPT, false), HookOutput::None);
+    assert!(!handoff::reserved(&f.dir.root));
+    f.clear("new", "writer2", "newer");
+    let next = zygo_core::handoff::confirmed_snapshot(&f.dir, "newer").unwrap().unwrap();
+    assert_ne!(next, path);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert!(std::fs::read_to_string(next).unwrap().contains("nonce: writer2"));
+}
+
+#[test]
 fn successor_submission_completes_and_allows_a_second_cycle() {
     let f = Flow::new();
     for (old, nonce, new) in [("old", "writer", "new"), ("new", "writer2", "newer")] {

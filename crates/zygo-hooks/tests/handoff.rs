@@ -192,6 +192,53 @@ impl ConfirmFixture {
 
 #[cfg(unix)]
 #[test]
+fn successor_receives_frozen_generation_after_canonical_replacement() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = ConfirmFixture::new();
+    let original = std::fs::read(f.dir.root.join("handoff.md")).unwrap();
+    let payload = json!({"hook_event_name":"SessionStart", "source":"clear", "session_id":"new"});
+    let output = f.workspace_start(&payload);
+    let json: Value = serde_json::from_str(&output).unwrap();
+    let context = json.pointer("/hookSpecificOutput/additionalContext").unwrap().as_str().unwrap();
+    let path = context.lines().find_map(|line| line.strip_prefix("Session handoff file: ")).unwrap();
+    let path = std::path::PathBuf::from(path);
+    assert_ne!(path, f.dir.root.join("handoff.md"));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+    assert!(!context.contains("private-content"));
+    assert!(!f.workspace_start(&payload).contains("Session handoff file:"));
+    f.dir.set_handoff_main("new").unwrap();
+    let mut writer = tempfile::NamedTempFile::new_in(&f.dir.root).unwrap();
+    write!(writer, "# Session handoff\n\nsession_id: new\n\nnonce: worker\n\n").unwrap();
+    for key in [
+        "goal",
+        "done",
+        "constraints",
+        "permissions",
+        "decisions",
+        "assumptions",
+        "repository",
+        "branch",
+        "changes",
+        "checks",
+        "duties",
+        "blockers",
+        "questions",
+        "next_action",
+        "graph_reentry",
+    ] {
+        write!(writer, "## {key}\n\nsubstituted\n\n").unwrap();
+    }
+    zygo_core::handoff::publish_file(&f.dir, "new", "worker", writer).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_ne!(std::fs::read(f.dir.root.join("handoff.md")).unwrap(), original);
+    let expired = ConfirmFixture::new();
+    std::fs::write(expired.dir.root.join("handoff-owner"), r#"{"old_id":"old","nonce":"writer","expiry":1}"#).unwrap();
+    assert!(!expired.workspace_start(&payload).contains("Session handoff file:"));
+}
+
+#[cfg(unix)]
+#[test]
 fn confirm_clear_once_in_both_callback_orders() {
     for workspace_first in [true, false] {
         let f = ConfirmFixture::new();

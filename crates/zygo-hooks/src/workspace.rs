@@ -296,7 +296,8 @@ pub(crate) fn handoff_context(payload: &Value, dir: &SessionDir, view: &SessionV
         return None;
     }
     zygo_workspace::handoff::confirm(dir, id).ok().flatten()?;
-    Some(format!("Session handoff file: {}", dir.root.join("handoff.md").display()))
+    let path = zygo_core::handoff::confirmed_snapshot(dir, id).ok().flatten()?;
+    Some(format!("Session handoff file: {}", path.display()))
 }
 
 /// The closure of `Store::update` found nothing to change: no write, no log line, no pending check (D8).

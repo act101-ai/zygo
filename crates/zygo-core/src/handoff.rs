@@ -226,7 +226,7 @@ mod transfer {
         if current(dir)?.as_deref() != Some(id) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "conversation changed"));
         }
-        if load(dir)?.is_some_and(|s| s.session_id == id && (s.phase == "pending" || s.phase == "stopped")) {
+        if load(dir)?.is_some_and(|s| s.session_id == id && matches!(s.phase.as_str(), "pending" | "stopped" | "confirmed")) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "handoff already pending or claimed"));
         }
         if identity_at(tmp.path(), id, nonce)?.is_none() {
@@ -315,6 +315,33 @@ mod transfer {
             && file_identity(dir, id, &state.writer_nonce)?.as_ref() == Some(&state.file_identity))
     }
 
+    fn snapshot_path(dir: &SessionDir, state: &Transfer) -> io::Result<std::path::PathBuf> {
+        let generation =
+            ulid::Ulid::from_string(&state.one_use_nonce).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid handoff generation"))?;
+        Ok(dir.root.join(format!("handoff.md.{generation}")))
+    }
+
+    fn freeze(dir: &SessionDir, state: &Transfer) -> io::Result<Identity> {
+        let source =
+            OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(dir.root.join("handoff.md"))?;
+        if !private(&source.metadata()?) || identity(&source.metadata()?) != state.file_identity {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "handoff changed"));
+        }
+        let mut snapshot = tempfile::NamedTempFile::new_in(&dir.root)?;
+        io::copy(&mut (&source).take(1024 * 1024 + 1), &mut snapshot)?;
+        if identity(&source.metadata()?) != state.file_identity
+            || file_identity(dir, &state.session_id, &state.writer_nonce)?.as_ref() != Some(&state.file_identity)
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "handoff changed"));
+        }
+        snapshot.flush()?;
+        snapshot.as_file().sync_all()?;
+        let path = snapshot_path(dir, state)?;
+        snapshot.persist_noclobber(&path).map_err(|e| e.error)?;
+        identity_at(&path, &state.session_id, &state.writer_nonce)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid handoff snapshot"))
+    }
+
     /// Confirm the successor while the caller holds the workspace attempt lock.
     pub fn confirm(dir: &SessionDir, old_id: &str, nonce: &str, new_id: &str) -> io::Result<Option<String>> {
         let _lock = lock(dir)?;
@@ -332,10 +359,25 @@ mod transfer {
         {
             return Ok(None);
         }
+        state.file_identity = freeze(dir, &state)?;
         state.phase = "confirmed".into();
         state.successor_id = new_id.into();
         save(dir, &state)?;
         Ok(Some(state.writer_nonce))
+    }
+
+    /// Find the private snapshot for the just-confirmed successor.
+    pub fn confirmed_snapshot(dir: &SessionDir, id: &str) -> io::Result<Option<std::path::PathBuf>> {
+        let _lock = lock(dir)?;
+        let Some(state) = load(dir)? else { return Ok(None) };
+        if state.phase != "confirmed" || state.successor_id != id || !consent(dir)? {
+            return Ok(None);
+        }
+        let path = snapshot_path(dir, &state)?;
+        if identity_at(&path, &state.session_id, &state.writer_nonce)?.as_ref() != Some(&state.file_identity) {
+            return Ok(None);
+        }
+        Ok(Some(path))
     }
 
     /// Read the confirmed successor without consuming it.
@@ -347,7 +389,7 @@ mod transfer {
             && state.successor_id == id
             && current(dir)?.as_deref() == Some(id)
             && consent(dir)?
-            && file_identity(dir, &state.session_id, &state.writer_nonce)?.as_ref() == Some(&state.file_identity)
+            && identity_at(&snapshot_path(dir, &state)?, &state.session_id, &state.writer_nonce)?.as_ref() == Some(&state.file_identity)
         {
             return Ok(Some(state.writer_nonce));
         }
@@ -371,7 +413,7 @@ mod transfer {
 
 /// Authorize one tool call for a verified main conversation.
 #[cfg(unix)]
-pub use transfer::{authorize, claimed, confirm, confirmed, prepared, publish_file, request, stopped};
+pub use transfer::{authorize, claimed, confirm, confirmed, confirmed_snapshot, prepared, publish_file, request, stopped};
 
 #[cfg(not(unix))]
 pub fn confirm(_: &SessionDir, _: &str, _: &str, _: &str) -> io::Result<Option<String>> {
@@ -379,6 +421,10 @@ pub fn confirm(_: &SessionDir, _: &str, _: &str, _: &str) -> io::Result<Option<S
 }
 #[cfg(not(unix))]
 pub fn confirmed(_: &SessionDir, _: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+#[cfg(not(unix))]
+pub fn confirmed_snapshot(_: &SessionDir, _: &str) -> io::Result<Option<std::path::PathBuf>> {
     Ok(None)
 }
 
