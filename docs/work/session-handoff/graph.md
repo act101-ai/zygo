@@ -34,7 +34,7 @@
 | C5 | Document manual recovery without editing history | — | DONE | judgment | 6fc310aac; acceptance pass |
 | H1 | Prove clear and successor action outside and inside tmux | — | DONE | judgment | 5aff51bb9; acceptance pass |
 | H2 | Install and use a private manual prompt | H1 | DONE | judgment | 8301ce5e9; acceptance pass |
-| H3 | Count successful main requests per conversation | H1, C4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H3; attempts=0 |
+| H3 | Count successful main requests per conversation | H1, C4 | DONE | judgment | b6d962d7d; acceptance pass |
 | H4 | Resolve and validate the threshold at every layer | H1 | DONE | judgment | 27e480934; acceptance pass |
 | H5 | Launch and resume with the winning setting | H4 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/H5; attempts=1 |
 | H6 | Override the live setting without masking the skill | H2, H5 | TODO | judgment | size=8 |
