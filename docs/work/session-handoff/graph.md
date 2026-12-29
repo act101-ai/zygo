@@ -51,3 +51,4 @@
 | 2026-12-28 | Add compaction and recovery work: 44; revised total 164. D10–D12 approved. |
 | 2026-12-28 | Draft from design.md and D2–D8. Spec estimate above 20, split per docs/sizing.md. Planned: proof 13, manual 8, counting and settings 37, notices and readiness 21, transfer 41; total 120. No live result claimed. |
 | 2026-12-28 | H1 attempt 1: isolated probe in both modes stopped after attach before SessionStart. Probe omitted dummy-key approval and workspace trust and did not check attach. Reuse isolated startup from lib.sh, verify client and drive the complete sequence. |
+| 2026-12-28 | H1 attempt 2: both clients attached but failed pane identity before SessionStart (0.61s). Attach is not proof of agent readiness. Launch directly and compare stable process identity after startup hook return and prompt readiness. |
