@@ -128,11 +128,11 @@ pub fn is_slash(prompt: &str) -> bool {
 }
 
 /// `run_with` takes the prompt `line` as a verb and blocks it from the model: a `/zygo:<verb>` line (`is_slash`) with
-/// a registered `dispatch`. Every other line passes to the model. The member prompt hook uses this rule too, so a line
+/// a registered `dispatch`, except the `/zygo:handoff` skill. Every other line passes to the model. The member prompt hook uses this rule too, so a line
 /// that reaches the model starts a busy turn (W§9.1; H1 review round 2 R1). The one exception is a verb that panics:
 /// `run_with` then lets the consumed line pass (C6), and `run_in_env` marks a member busy (round 4 T2).
 pub fn consumes(line: &str, dispatch: Option<SlashDispatch>) -> bool {
-    dispatch.is_some() && is_slash(line)
+    dispatch.is_some() && is_slash(line) && line.split_whitespace().next() != Some("/zygo:handoff")
 }
 
 /// The error of `run_with` for a verb whose thread ended without a reply (a panic): an internal error, so the hook
