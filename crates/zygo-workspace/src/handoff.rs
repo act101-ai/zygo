@@ -239,6 +239,13 @@ pub fn manual(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> io::Result
     }
     let mut state = match load(dir)? {
         Some(state) if state.old_id == owner.old_id && state.nonce == nonce && state.phase != "complete" && state.phase != "resume_enter" => state,
+        Some(state) if step == Step::Clear && state.phase == "manual" && state.old_id != owner.old_id && state.nonce != nonce => Attempt {
+            old_id: owner.old_id.clone(),
+            nonce: nonce.into(),
+            last_confirmed_step: "none".into(),
+            phase: String::new(),
+            manual_action: String::new(),
+        },
         None if step == Step::Clear => Attempt {
             old_id: owner.old_id.clone(),
             nonce: nonce.into(),
@@ -647,7 +654,7 @@ pub fn send_with<M: crate::mux::Multiplexer>(
         ready: &mut impl FnMut() -> bool,
     ) -> io::Result<Outcome> {
         let _lock = lock(dir)?;
-        if load(dir)?.is_some_and(|state| state.phase != "complete" || state.old_id == id || state.nonce == nonce)
+        if load(dir)?.is_some_and(|state| !matches!(state.phase.as_str(), "complete" | "manual") || state.old_id == id || state.nonce == nonce)
             || !zygo_core::handoff::claimed(dir, id, nonce)?
         {
             return Ok(Outcome::Manual);

@@ -64,6 +64,47 @@ fn claimed(dir: &SessionDir) {
 
 #[cfg(unix)]
 #[test]
+fn distinct_manual_generation_records_its_own_recovery() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::handoff::{manual, reserve, Step};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    let path = dir.root.join("handoff-attempt.json");
+    std::fs::write(&path, r#"{"old_id":"previous","nonce":"previous-nonce","last_confirmed_step":"text","phase":"manual","manual_action":"old"}"#).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(reserve(&dir, "main", "writer").unwrap());
+    manual(&dir, "main", "writer", Step::Clear).unwrap();
+    let state: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(state["old_id"], "main");
+    assert_eq!(state["nonce"], "writer");
+    assert_eq!(state["last_confirmed_step"], "none");
+}
+
+#[cfg(unix)]
+#[test]
+fn distinct_generation_after_manual_can_send_and_cannot_replay() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_workspace::{handoff::{send_with, Outcome}, mux};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(temp.path().join("session"));
+    dir.create().unwrap();
+    claimed(&dir);
+    let state = dir.root.join("handoff-attempt.json");
+    std::fs::write(&state, r#"{"old_id":"previous","nonce":"previous-nonce","last_confirmed_step":"text","phase":"manual","manual_action":"inspect"}"#).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let script = temp.path().join("tmux");
+    let log = temp.path().join("calls");
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mux = mux::open(script, None);
+    assert_eq!(send_with(&dir, "main", "writer", &mux, "%1", || true), Outcome::Sent);
+    assert_eq!(send_with(&dir, "main", "writer", &mux, "%1", || true), Outcome::Manual);
+    assert_eq!(std::fs::read_to_string(log).unwrap().lines().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
 fn sender_records_exact_keys_and_refuses_duplicate() {
     use std::os::unix::fs::PermissionsExt;
     use zygo_workspace::{
