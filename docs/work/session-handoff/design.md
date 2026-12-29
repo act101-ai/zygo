@@ -4,7 +4,7 @@ Long conversations lose quality even when the lead delegates most work and compa
 
 ## What crosses the boundary
 
-The `handoff` skill in the `zygo:zygo` client plugin writes a prompt for the next lead. Use the plugin command `/zygo:handoff` (called `/handoff` here). The skill works without a turn threshold or tmux.
+The `handoff` skill in `act101-ai/skills` (D17) writes a prompt for the next lead. Use the plugin command `/act101-skills:handoff` (called `/handoff` here). The skill works without a turn threshold or tmux.
 
 Write `handoff.md` privately in the zygo session directory, not in the checkout or a shared temporary directory. Replace the file only when the new prompt is complete. Include:
 
@@ -46,7 +46,7 @@ These are proposed checks for implementation, not results. **First prove the ter
 | `cargo test -p zygo-launch --test handoff_live -- --exact live_clear_and_resume_same_pane` | With real Claude Code and a mock provider, record Stop, typed `/clear`, main `SessionStart` with `source: clear` and a new identifier, then one resume prompt and a successor action based on the file. Verify the pane and server stay the same. Start both outside and inside tmux; inside, use the attached client, not a nested one. |
 | `cargo test -p zygo-proxy --test handoff_turns` | Mixed lead, worker, helper, unknown and failed requests give the expected count across compaction and clear. |
 | `cargo test -p zygo-config --test handoff_config` | Check defaults, precedence, invalid values, runtime overrides, resume and delivery of the effective threshold to the lead. |
-| `cargo test -p zygo-plugins --test handoff_skill` | Check the installed skill name, manual instructions, file content and work graph reentry. |
+| `cargo test -p zygo-plugins --test handoff_skill` | Check that the installed Zygo plugin has no competing skill or command. Check the skill and its writer contract in act101-ai/skills. |
 | `cargo test -p zygo-mcp --test handoff` | An incomplete or stale file cannot arm the transfer. Duplicate calls for the same conversation produce a single pending request. |
 | `cargo test -p zygo-hooks --test handoff` | Simulate threshold crossings, a stop without tools, active workers, mail and shutdown, wrong panes, partial sends and duplicate events. Verify the order of both sends and manual recovery without a second clear. |
 
@@ -63,3 +63,7 @@ D11 adds a ping every 15 seconds without visible output on successful translated
 ## Manual recovery
 
 D12 documents recovery without editing history. Synthetic one-million-token usage can persist and cause compaction on resume; changing the threshold does not rewrite history. If responsive, save a private prompt and verify it before `/clear`. If blocked, preserve the original session, start a fresh session without resume and provide verified work context manually. Verify the workspace, outstanding duties and state before continuing. Do not require another successful call in the blocked session or depend on the handoff skill.
+
+## Changes
+
+D17 moves the handoff instructions to `act101-ai/skills` at `plugin/skills/handoff/SKILL.md`. The installed name is `/act101-skills:handoff`. Zygo keeps the private writer, runtime setting and transfer protocol. If the skill is absent, provide manual recovery steps.

@@ -10,7 +10,7 @@
 ## Global constraints
 
 - Prove the real Stop → /clear → successor action from outside and inside tmux before handoff implementation. Reuse the client. Neither a skipped case nor simulated terminal evidence proves this — design.md §Acceptance, D4, D5.
-- Use `/zygo:handoff` and the private session file only. Context grants no authority. Keep manual use independent of tmux and the threshold — design.md §What crosses the boundary, D2.
+- Use `/act101-skills:handoff` and the private session file only. Context grants no authority. Keep manual use independent of tmux and the threshold — design.md §What crosses the boundary, D2.
 - Default off. Count successful main calls once, retain across compaction, reset on a fresh conversation. One Stop reminder at most. No input on the count or file alone — design.md §When to hand off, D3, D6, D7.
 - Only a managed Claude Code pane with a positive count explicitly set on its loadout pane, `--handoff` launch flag or `zygo handoff` runtime command is opted in to autonomous input. Inherited positive counts allow reminders and a manual file only. Preserve provenance on resume; off revokes consent even during transfer. Uncertain state means preserve the file, explain the last confirmed step and remaining action, never resend blindly — design.md §How the transfer works, D8, D9.
 
