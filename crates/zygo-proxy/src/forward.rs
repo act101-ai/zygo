@@ -798,7 +798,7 @@ async fn run(
             // The upstream `retry-after` (a 429 or 5xx) is kept on the reply.
             let e = read_failed(slot, c, &adjustments, upstream_encoded(status));
             let p = pending(slot);
-            p.row.status = e.status.as_u16();
+            p.row.status = status.as_u16();
             p.row.latency_ms = ms(app, start);
             let mut out = error_response(&e, route);
             if let Some(v) = headers.get(RETRY_AFTER) {
@@ -1143,7 +1143,12 @@ fn read_failed(slot: &mut Option<Pending>, c: &Candidate, adjustments: &[Adjustm
     p.row.adjustments = names(adjustments);
     p.row.adjustments.extend(prior.into_iter().filter(|a| a.starts_with("provider_outcome:")));
     if c.provider.kind == ProviderKind::Codex && p.upstream_error.is_none() {
-        outcome(p, if e.code == "zygo_upstream_failed" || e.code == "zygo_upstream_bad_response" { "provider_failure" } else { "transport_failure" });
+        let cause = match e.code {
+            "zygo_upstream_failed" | "zygo_upstream_bad_response" => "provider_failure",
+            "zygo_upstream_encoded" => "local_refusal",
+            _ => "transport_failure",
+        };
+        outcome(p, cause);
     }
     e
 }
@@ -2252,7 +2257,8 @@ impl Flow {
                 Some(Ok(chunk)) => match terminal.push(chunk) {
                     codex::Collect::More => f.terminal = Some(terminal),
                     codex::Collect::Done(_) => {}
-                    codex::Collect::Failed(_) | codex::Collect::TooLarge => f.stream_failure = true,
+                    codex::Collect::Failed(_) => f.stream_failure = true,
+                    codex::Collect::TooLarge => f.stream_failure = f.mapper.is_none(),
                 },
                 Some(Err(_)) => {}
                 None => {

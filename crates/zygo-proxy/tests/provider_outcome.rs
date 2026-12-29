@@ -190,6 +190,20 @@ fn rows(t: &T, g: &SessionGrant, n: u64) -> Vec<RequestRow> {
 }
 
 #[test]
+fn encoded_codex_success_keeps_upstream_status_and_local_cause() {
+    let t = setup();
+    let g = grant(&t);
+    t.cx.answer(200, "text/event-stream", &[("content-encoding", "gzip")], "private_marker");
+    assert_eq!(post(&t, &g, &mb("code", true)).0, 502);
+    let requests = rows(&t, &g, 1);
+    assert_eq!(requests[0].status, 200);
+    let errors = Store::open(&t.d.path().join("data/usage.db")).unwrap().upstream_errors(&g.session).unwrap();
+    assert_eq!(errors[0].status, 200);
+    assert_ne!(errors[0].error_type, "transport_failure");
+    assert!(!format!("{errors:?}").contains("private_marker"));
+}
+
+#[test]
 fn final_codex_rejection_has_one_safe_diagnostic() {
     let t = setup();
     let g = grant(&t);

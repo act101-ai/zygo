@@ -194,6 +194,18 @@ fn rows(t: &T, g: &SessionGrant, n: u64) -> Vec<RequestRow> {
 }
 
 #[test]
+fn large_completed_terminal_is_not_provider_failure() {
+    let t = setup();
+    let g = grant(&t);
+    let done = json!({"type":"response.completed","response":{"id":"r","object":"response","status":"completed","output":[],"padding":"x".repeat(4 * 1024 * 1024 + 1024),"usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}}});
+    t.cx.answer(200, "text/event-stream", &[], format!("event: response.completed\ndata: {done}\n\n"));
+    assert_eq!(post(&t, &g, &mb("code", true)).0, 200);
+    check(&t, &g, false);
+    let requests = rows(&t, &g, 1);
+    assert_eq!((requests[0].input_tokens, requests[0].output_tokens), (12, 3));
+}
+
+#[test]
 fn failed_stream_has_a_separate_outcome() {
     let t = setup();
     let g = grant(&t);
