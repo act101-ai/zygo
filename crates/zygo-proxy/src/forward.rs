@@ -295,6 +295,12 @@ impl Drop for Pending {
     }
 }
 
+fn outcome(p: &mut Pending, kind: &str) {
+    p.row.adjustments.push(format!("provider_outcome:{kind}"));
+    let head = format!(r#"{{"error":{{"type":"{kind}","message":"upstream request failed"}}}}"#).into_bytes();
+    p.upstream_error = Some(ErrorCapture { head, credential: None, session: p.session.clone() });
+}
+
 fn names(a: &[Adjustment]) -> Vec<String> {
     a.iter().map(|a| a.0.clone()).collect()
 }
@@ -372,7 +378,12 @@ async fn handle_inner(app: Arc<App>, s: Arc<SessionState>, route: ModelRoute, re
         Ok(r) => r,
         Err(e) => {
             if let Some(p) = slot.as_mut() {
-                p.row.status = e.status.as_u16();
+                if p.row.status == 0 {
+                    p.row.status = e.status.as_u16();
+                }
+                if e.code == "zygo_provider_unavailable" && p.upstream_error.is_none() {
+                    p.row.adjustments.push("provider_outcome:provider_unavailable".into());
+                }
                 p.row.latency_ms = ms(&app, start);
             }
             error_response(&e, route)
@@ -611,6 +622,7 @@ async fn run(
     let test_hosts: &[String] = &app.test_hosts;
     #[cfg(not(feature = "test-hooks"))]
     let test_hosts: &[String] = &[];
+    let mut transport_failed = false;
     for i in 0..ctx.candidates.len() {
         let c = &ctx.candidates[i];
         // count_tokens is not translated (§7.3).
@@ -682,9 +694,12 @@ async fn run(
                 served = Some((r, i, extra, nulls));
                 break;
             }
-            Err(e) if e.is_connect() => {}
+            Err(e) if e.is_connect() => {
+                transport_failed = true;
+            }
             // Request bytes went out: no retry (§7.3 note). Keep any earlier 429/5xx response if present.
             Err(_) => {
+                transport_failed = true;
                 break;
             }
         }
@@ -708,12 +723,23 @@ async fn run(
             if attempted && unpinned {
                 pins().remove(&model);
             }
+            if transport_failed {
+                outcome(pending(slot), "transport_failure");
+            }
             return Err(refused.filter(|_| !attempted).unwrap_or_else(unavailable));
         }
     };
     let c = &ctx.candidates[i];
 
     let mut status = resp.status();
+    let upstream_status = status;
+    if c.provider.kind == ProviderKind::Codex {
+        let p = pending(slot);
+        p.row.status = status.as_u16();
+        if !status.is_success() {
+            outcome(p, "provider_rejection");
+        }
+    }
     // The upstream `content-length`: a body that reached it is finished although the server stops polling (FIX-10).
     let body_len = resp.content_length();
     // The Codex backend sends its 2xx stream with no content-type (PA1 `response_content_type` null; the live run of
@@ -998,13 +1024,15 @@ async fn run(
     }
     zygo_headers(&mut headers, &resolved, &adjustments, ctx.redacted);
     let mut p = slot.take().expect("the usage row is pending until the response");
-    p.row.status = status.as_u16();
+    p.row.status = upstream_status.as_u16();
     p.row.latency_ms = ms(app, start);
     p.row.provider = c.provider.name.clone();
     // A-D28: the column records a subscription route; such a route has no price, so the row costs 0 and the session
     // spend takes the notional price.
     p.row.passthrough = c.provider.kind.is_subscription();
+    let outcome_adjustments = std::mem::take(&mut p.row.adjustments);
     p.row.adjustments = names(&adjustments);
+    p.row.adjustments.extend(outcome_adjustments.into_iter().filter(|a| a.starts_with("provider_outcome:")));
     let subscription = c.provider.kind.is_subscription();
     p.prices = c.provider.price_usd_per_mtok.clone().filter(|_| !subscription);
     p.notional_prices = resolved.notional_prices.clone().filter(|_| subscription);
@@ -1091,7 +1119,12 @@ fn anthropic_limit_form(m: &str) -> bool {
 fn read_failed(slot: &mut Option<Pending>, c: &Candidate, adjustments: &[Adjustment], e: ZygoError) -> ZygoError {
     let p = pending(slot);
     p.row.provider = c.provider.name.clone();
+    let prior = std::mem::take(&mut p.row.adjustments);
     p.row.adjustments = names(adjustments);
+    p.row.adjustments.extend(prior.into_iter().filter(|a| a.starts_with("provider_outcome:")));
+    if c.provider.kind == ProviderKind::Codex && p.upstream_error.is_none() {
+        outcome(p, if e.code == "zygo_upstream_failed" || e.code == "zygo_upstream_bad_response" { "provider_failure" } else { "transport_failure" });
+    }
     e
 }
 
@@ -2035,7 +2068,12 @@ impl Drop for Flow {
             self.rctx.adjustments.push(Adjustment("usage_unread".into()));
         }
         // Codes a line stage added (§10.2.3) reach the row, not the headers.
+        let outcome_adjustments = std::mem::take(&mut self.pending.row.adjustments);
         self.pending.row.adjustments = names(&self.rctx.adjustments);
+        self.pending.row.adjustments.extend(outcome_adjustments.into_iter().filter(|a| a.starts_with("provider_outcome:")));
+        if self.failed && self.pending.upstream_error.is_none() {
+            outcome(&mut self.pending, "transport_failure");
+        }
     }
 }
 
