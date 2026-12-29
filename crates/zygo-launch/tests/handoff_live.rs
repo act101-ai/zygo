@@ -2,7 +2,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+// Explicit live proof: cargo test -p zygo-launch --test handoff_live -- --ignored --exact live_clear_and_resume_same_pane
 #[test]
+#[ignore = "live proof requires an installed and authenticated client"]
 fn live_clear_and_resume_same_pane() {
     let script = format!("{}/../../scripts/premises/handoff_live.py", env!("CARGO_MANIFEST_DIR"));
     let deadline = Instant::now() + Duration::from_secs(10);

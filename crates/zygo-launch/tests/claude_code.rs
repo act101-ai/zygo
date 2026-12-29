@@ -1720,7 +1720,7 @@ fn no_workspace_hook(s: &Value) {
     for event in s["hooks"].as_object().unwrap().keys() {
         assert!(!hook_commands(s, event).iter().any(|(_, cmd)| cmd.contains("hook workspace")), "{event}");
     }
-    for e in ["Stop", "StopFailure", "SessionEnd"] {
+    for e in ["StopFailure", "SessionEnd"] {
         assert!(s["hooks"].get(e).is_none(), "{e}");
     }
 }
@@ -1758,7 +1758,11 @@ fn member_settings_hold_every_workspace_hook() {
         // D4: the member part of `UserPromptSubmit` is its own entry; D3: a member's `SessionStart` carries the flag.
         assert_eq!(hook_commands(&s, "UserPromptSubmit"), [(None, format!("{z} hook prompt")), (None, ws("prompt"))], "{work_units}");
         assert_eq!(hook_commands(&s, "SessionStart"), [(None, format!("{z} hook session-start --event member"))], "{work_units}");
-        assert_eq!(hook_commands(&s, "Stop"), [(None, ws("stop"))], "{work_units}");
+        assert_eq!(hook_commands(&s, "Stop"), [(None, format!("{z} hook session-start --event handoff")), (None, ws("stop"))], "{work_units}");
+        let pre = hook_commands(&s, "PreToolUse");
+        let workspace = pre.iter().position(|entry| *entry == (Some("*".to_string()), ws("pre-tool"))).unwrap();
+        let handoff = pre.iter().position(|entry| *entry == (Some("*".to_string()), format!("{z} hook session-start --event handoff"))).unwrap();
+        assert!(workspace < handoff, "{work_units}");
         assert_eq!(hook_commands(&s, "StopFailure"), [(None, ws("stop"))], "{work_units}");
         assert_eq!(hook_commands(&s, "SubagentStart"), [(None, format!("{z} hook session-start")), (None, ws("subagent-start"))], "{work_units}");
         let sub: BTreeSet<(Option<String>, String)> = hook_commands(&s, "SubagentStop").into_iter().collect();

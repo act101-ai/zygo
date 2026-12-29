@@ -693,7 +693,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
         json!({
             "PreToolUse": [h(Some("Skill"), "execute-run"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
                            h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict"),
-                           h(Some("mcp__zygo__plan_status"), "work --event status")],
+                           h(Some("mcp__zygo__plan_status"), "work --event status"), h(Some("*"), "session-start --event handoff")],
+            "Stop": [h(None, "session-start --event handoff")],
             // D13 of backlog remediation 7: the Bash row of `guard` comes after `trim`.
             "PostToolUse": [h(Some("Bash|Read|Grep|Glob|WebFetch"), "trim"), h(Some("Bash"), "guard"), h(Some("*"), "work")],
             "PostToolUseFailure": [h(Some("*"), "work")],
@@ -751,6 +752,7 @@ fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
         "trim",
         "work",
         "session-start",
+        "session-start --event handoff",
         "prompt",
         "pre-compact",
     ]

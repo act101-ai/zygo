@@ -18,6 +18,14 @@
         "hooks": [
           {
             "type": "command",
+            "command": "<ZYGO> hook session-start --event handoff"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "<ZYGO> hook workspace --event stop"
           }
         ]
@@ -141,6 +149,15 @@
           {
             "type": "command",
             "command": "<ZYGO> hook workspace --event pre-tool"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook session-start --event handoff"
           }
         ]
       }

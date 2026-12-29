@@ -13,6 +13,16 @@
     "refreshInterval": 30
   },
   "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook session-start --event handoff"
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "matcher": "*",
@@ -76,6 +86,15 @@
           {
             "type": "command",
             "command": "<ZYGO> hook work --event status"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook session-start --event handoff"
           }
         ]
       }
