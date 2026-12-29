@@ -13,11 +13,11 @@ zygo: 0.5.3
 
 ## Session handoff live check, 2026-12-28
 
-The isolated handoff check ran on Linux with Claude Code 2.1.358 and tmux 3.8. Both the outside and inside cases were **unavailable**: each reached the matching resume submission hook return, but neither verified the successor action before the deadline. Both observed client attachment, original startup and Stop hook returns, `/clear`, a distinct successor startup, a ready pane, and the resume submission. Startup labels in both cases were `other`, `ready`, `hook entry`, and `hook output`. The terminal identity matched before the resume submission; it was not checked after an action.
+The isolated handoff check passed both outside and inside cases on Linux with Claude Code 2.1.358 and tmux 3.8. The test completed in 2.08 seconds with a private terminal server, disposable home and loopback mock provider. Both processes exited successfully after cleanup.
 
-The prior mock did not classify a successor request. The corrected mock matches individual user text blocks and the handoff path, and streams tool calls when requested.
+In each case the observed order was client attachment, original startup hook return, ready pane, original Stop hook return, ready pane, literal `/clear` and separate Enter, clear startup hook return, ready pane, literal resume prompt and separate Enter, matching submission hook return, and verified successor action. The startup hook supplied the handoff path. The original and successor session identifiers were distinct; the submission matched the successor. The server, session, window, pane, pane process, working directory and attached client matched before and after the action. The successor read a fresh private value and wrote it to the proof file.
 
-A second run of the live acceptance completed in 1.13 seconds. Outside passed and exited successfully. Inside reported a verified successor action and matching terminal identity, but its process exited with status 1 after that report. The test therefore failed. The test did not print the process error output, so the cause of that exit is not established. Both cases observed main original and successor requests without worker markers; auxiliary requests were unrecognized. No lead fixture was written because both processes did not exit successfully. The missing resource is the error output for the inside process, followed by a successful real acceptance run.
+The sanitized lead classifications from this run are in `fixtures/claude-code/requests/handoff-lead.json`. Both modes emitted main requests in the original and successor phases, with no worker marker. Auxiliary requests were also observed but were not classified as lead requests.
 
 ## Method
 

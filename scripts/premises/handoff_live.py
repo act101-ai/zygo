@@ -191,6 +191,8 @@ def main(mode):
         tmux = ["tmux", "-S", socket]
         client = None
         master = None
+        pane_pid = None
+        server_started = False
         last = "isolated provider started"
         deadline = time.monotonic() + 8.5
         observations = []
@@ -276,6 +278,8 @@ def main(mode):
             subprocess.run(tmux + ["new-session", "-d", "-s", "probe", "-c", str(work),
                                    "claude", "--verbose"], env=env,
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            server_started = True
+            pane_pid = int(tm("display-message", "-p", "-t", "probe", "#{pane_pid}"))
             if mode == "inside":
                 tm("new-session", "-d", "-s", "staging", "-c", str(work))
             master, slave = pty.openpty()
@@ -324,29 +328,47 @@ def main(mode):
                      for e in trace if e["event"] == "provider"]
             if not {"original", "successor"}.issubset({e["phase"] for e in leads}):
                 raise RuntimeError("missing lead request classification")
-            print(json.dumps({"mode": mode, "outcome": "pass", "version": server.version,
-                              "observations": observations, "startup_labels": startup_labels, "lead_shape": leads}))
-            return 0
+            result = {"mode": mode, "outcome": "pass", "version": server.version,
+                      "observations": observations, "startup_labels": startup_labels, "lead_shape": leads}
+            status = 0
         except (OSError, subprocess.SubprocessError, RuntimeError, TimeoutError) as error:
-            print(json.dumps({"mode": mode, "outcome": "unavailable", "last_observation": last, "observations": observations, "startup_labels": startup_labels, "version": server.version, "needed": str(error) if isinstance(error, (RuntimeError, TimeoutError)) else type(error).__name__, "lead_shape": [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present", "after_submission", "prompt_match", "path_present", "stream")} for e in events() if e["event"] == "provider"], "tool_stages": [e["stage"] for e in events() if e["event"] == "tool_stage"]}))
-            return 1
+            result = {"mode": mode, "outcome": "unavailable", "last_observation": last, "observations": observations, "startup_labels": startup_labels, "version": server.version, "needed": str(error) if isinstance(error, (RuntimeError, TimeoutError)) else type(error).__name__, "lead_shape": [{k: e[k] for k in ("mode", "phase", "version", "route", "class", "worker_marker_present", "after_submission", "prompt_match", "path_present", "stream")} for e in events() if e["event"] == "provider"], "tool_stages": [e["stage"] for e in events() if e["event"] == "tool_stage"]}
+            status = 1
         finally:
-            subprocess.run(tmux + ["kill-server"], env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, check=False)
+            if server_started:
+                subprocess.run(tmux + ["kill-server"], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, check=True)
             if client:
-                client.terminate()
                 client.wait(timeout=1)
+            if pane_pid is not None:
+                while time.monotonic() < deadline:
+                    state = subprocess.run(["ps", "-p", str(pane_pid), "-o", "stat="], env=env,
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                    if state.returncode == 1 or (state.returncode == 0 and state.stdout.strip().startswith("Z")):
+                        break
+                    if state.returncode != 0:
+                        raise RuntimeError("pane exit check failed")
+                    time.sleep(0.03)
+                else:
+                    raise TimeoutError("pane exit")
             if master is not None:
                 os.close(master)
             server.shutdown()
             server.server_close()
+    print(json.dumps(result))
+    return status
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--hook"]:
         hook()
     elif len(sys.argv) == 2 and sys.argv[1] in ("outside", "inside"):
-        sys.exit(main(sys.argv[1]))
+        try:
+            sys.exit(main(sys.argv[1]))
+        except (OSError, subprocess.SubprocessError, RuntimeError, TimeoutError) as error:
+            print(json.dumps({"mode": sys.argv[1], "outcome": "unavailable",
+                              "needed": "cleanup " + type(error).__name__}))
+            sys.exit(1)
     else:
         print("usage: handoff_live.py <outside|inside>", file=sys.stderr)
         sys.exit(2)
