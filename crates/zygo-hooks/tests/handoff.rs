@@ -159,7 +159,7 @@ impl ConfirmFixture {
         assert_eq!(zygo_core::handoff::stopped(&dir, "old").unwrap().as_deref(), Some("writer"));
         assert!(zygo_workspace::handoff::reserve(&dir, "old", "writer").unwrap());
         let attempt = dir.root.join("handoff-attempt.json");
-        std::fs::write(&attempt, r#"{"old_id":"old","nonce":"writer","last_confirmed_step":"clear_enter"}"#).unwrap();
+        std::fs::write(&attempt, r#"{"old_id":"old","nonce":"writer","last_confirmed_step":"clear_enter","phase":"clear_enter"}"#).unwrap();
         std::fs::set_permissions(&attempt, std::fs::Permissions::from_mode(0o600)).unwrap();
         Self { _temp: temp, paths, dir, view, _live: live }
     }
@@ -209,6 +209,25 @@ fn confirm_clear_once_in_both_callback_orders() {
         let state = zygo_workspace::state::Store::open(&f.paths, "0123456789abcdef").read().unwrap().unwrap();
         assert_eq!(state.members["kaaaaaaaa"].agent_session.as_deref(), Some("new"));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_sends_fixed_prompt_once_after_confirmation() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = ConfirmFixture::new();
+    let payload = json!({"hook_event_name":"SessionStart", "source":"clear", "session_id":"new"});
+    f.workspace_start(&payload);
+    f.main_start(&payload);
+    let script = f._temp.path().join("tmux");
+    let log = f._temp.path().join("calls");
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mux = zygo_workspace::mux::open(script, None);
+    use zygo_workspace::handoff::{send_resume_with, Outcome};
+    assert_eq!(send_resume_with(&f.dir, "old", "new", "writer", &mux, "%1", || true), Outcome::Sent);
+    assert_eq!(send_resume_with(&f.dir, "old", "new", "writer", &mux, "%1", || true), Outcome::Manual);
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "-u send-keys -t %1 -l -- Read the zygo handoff file named at session start. Check the current state and continue the operator's work.\n-u send-keys -t %1 Enter\n");
 }
 
 #[cfg(unix)]

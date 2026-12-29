@@ -339,6 +339,72 @@ pub fn send(_dir: &SessionDir, _id: &str, _nonce: &str, _step: Step) -> Outcome 
     Outcome::Manual
 }
 
+/// The only text sent to a confirmed successor.
+pub const RESUME_PROMPT: &str = "Read the zygo handoff file named at session start. Check the current state and continue the operator's work.";
+
+/// Send the successor prompt once while the caller holds the workspace and mail locks.
+#[cfg(unix)]
+pub fn send_resume_with<M: crate::mux::Multiplexer>(
+    dir: &SessionDir,
+    old_id: &str,
+    new_id: &str,
+    nonce: &str,
+    mux: &M,
+    target: &str,
+    mut ready: impl FnMut() -> bool,
+) -> Outcome {
+    fn run<M: crate::mux::Multiplexer>(
+        dir: &SessionDir,
+        old_id: &str,
+        new_id: &str,
+        nonce: &str,
+        mux: &M,
+        target: &str,
+        ready: &mut impl FnMut() -> bool,
+    ) -> io::Result<Outcome> {
+        let _lock = lock(dir)?;
+        let Some(mut state) = load(dir)? else { return Ok(Outcome::Manual) };
+        if state.old_id != old_id
+            || state.nonce != nonce
+            || state.phase != "clear_enter"
+            || !matches_owner(dir, old_id, nonce)?
+            || zygo_core::handoff::confirmed(dir, new_id)?.as_deref() != Some(nonce)
+        {
+            return Ok(Outcome::Manual);
+        }
+        state.manual_action = format!(
+            "Inspect the prompt for unsent text and {} before continuing manually; do not retry keys.",
+            dir.root.join("handoff.md").display()
+        );
+        state.phase = "resume_pending".into();
+        save(dir, &state)?;
+        if !ready() {
+            return Ok(Outcome::Manual);
+        }
+        state.phase = "attempting_resume_text".into();
+        save(dir, &state)?;
+        if mux.send_keys_literal(target, RESUME_PROMPT).is_err() {
+            return Ok(Outcome::Manual);
+        }
+        state.last_confirmed_step = "resume_text".into();
+        state.phase = "resume_text".into();
+        save(dir, &state)?;
+        if !matches_owner(dir, old_id, nonce)? || zygo_core::handoff::confirmed(dir, new_id)?.as_deref() != Some(nonce) || !ready() {
+            return Ok(Outcome::Manual);
+        }
+        state.phase = "attempting_resume_enter".into();
+        save(dir, &state)?;
+        if mux.send_enter(target).is_err() {
+            return Ok(Outcome::Manual);
+        }
+        state.last_confirmed_step = "resume_enter".into();
+        state.phase = "resume_enter".into();
+        save(dir, &state)?;
+        Ok(Outcome::Sent)
+    }
+    run(dir, old_id, new_id, nonce, mux, target, &mut ready).unwrap_or(Outcome::Manual)
+}
+
 /// Run the clear sequence with a caller-verified target and readiness check.
 /// The caller must hold the mail wake and workspace operation locks throughout.
 #[cfg(unix)]
