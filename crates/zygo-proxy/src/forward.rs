@@ -19,7 +19,7 @@ use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, Seq
 use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zygo_config::keys::Secret;
-use zygo_config::{Catalog, Dialect, Facts, Family, Prices, Provider, ProviderKind, SchemaRule, TokenUsage};
+use zygo_config::{Catalog, Dialect, Effort, Facts, Family, Prices, Provider, ProviderKind, SchemaRule, TokenUsage};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RedactionCount, RequestRow};
@@ -645,8 +645,10 @@ async fn run(
         // A translation error is this candidate's failure (§7.6); with no candidate attempted it is the reply (§7.3 note (d)).
         // The `codex` kind: the forced fields of PA1 on the body the candidate gets (A§5.6 item 4).
         let (body, extra, nulls) = match attempt_body(&mut ctx.body, &ctx.raw, ctx.changed, c, ctx.dialect, &rw).and_then(|(b, e, n)| {
-            if chatgpt {
-                codex::force_fields(&b).map(|b| (b, e, n))
+            let b = if chatgpt { codex::force_fields(&b)? } else { b };
+            let marked = s.agent.spec().compaction_header.is_some_and(|h| ctx.headers.contains_key(h));
+            if marked && ctx.dialect == Dialect::Anthropic && matches!(c.dialect, Dialect::Openai | Dialect::OpenaiChat) {
+                cap_compaction_effort(&b, &ctx.body, c.dialect, rw.facts).map(|b| (b, e, n))
             } else {
                 Ok((b, e, n))
             }
@@ -1267,6 +1269,42 @@ struct Rewrite<'a> {
     /// `[cache] insert_markers.<agent>` for the session's agent (§10.4); read only toward an `anthropic` candidate of a
     /// Responses client (K§6.4.2).
     markers: bool,
+}
+
+/// Limit only an existing translated effort, after all candidate-specific rewrites.
+fn cap_compaction_effort(body: &Bytes, source: &Value, dialect: Dialect, facts: Option<&Facts>) -> Result<Bytes, ZygoError> {
+    let mut v: Value = serde_json::from_slice(body).map_err(|_| ZygoError::bad_request("the body must be a JSON object"))?;
+    let effort = match dialect {
+        Dialect::Openai => v.get_mut("reasoning").and_then(Value::as_object_mut),
+        Dialect::OpenaiChat => v.as_object_mut(),
+        _ => None,
+    };
+    let Some(obj) = effort else { return Ok(body.clone()) };
+    let key = if dialect == Dialect::Openai { "effort" } else { "reasoning_effort" };
+    let Some(sent) = obj.get(key).and_then(|v| serde_json::from_value::<Effort>(v.clone()).ok()) else { return Ok(body.clone()) };
+    let requested = if source.get("thinking").and_then(|v| v.get("type")).and_then(Value::as_str) == Some("disabled") {
+        Some(Effort::None)
+    } else {
+        source.get("output_config").and_then(|v| v.get("effort")).and_then(|v| serde_json::from_value::<Effort>(v.clone()).ok())
+    };
+    let Some(requested) = requested else {
+        obj.shift_remove(key);
+        return serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"));
+    };
+    let limit = requested.min(Effort::Medium);
+    if sent > limit {
+        let replacement = match facts {
+            Some(f) => f.effort_levels.iter().copied().filter(|e| *e <= limit).max(),
+            None => Some(limit),
+        };
+        if let Some(e) = replacement {
+            obj.insert(key.into(), json!(e));
+        } else {
+            obj.shift_remove(key);
+        }
+        return serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"));
+    }
+    Ok(body.clone())
 }
 
 /// One attempt's body (§7.6): translated when the candidate's dialect is not the client's (facts, then the schema
