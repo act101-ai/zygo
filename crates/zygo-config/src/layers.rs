@@ -593,6 +593,21 @@ pub fn load_with_builtin(ctx: &LoadContext, builtin: Table) -> Result<Merged, Co
     load_with_repo_reader(ctx, builtin, read_default_branch)
 }
 
+// Profiles replace whole lower profiles, but an invalid handoff must fall through independently.
+fn inherit_bad_profile_handoffs(base: &Table, top: &mut Table, layer: &str, faults: &[String]) {
+    let Some(profiles) = top.get_mut("profile").and_then(Value::as_table_mut) else { return };
+    for (name, profile) in profiles {
+        let prefix = format!("{layer}.profile.{name}.handoff: ");
+        if !faults.iter().any(|fault| fault.starts_with(&prefix)) {
+            continue;
+        }
+        let lower = base.get("profile").and_then(|v| v.get(name)).and_then(|v| v.get("handoff")).cloned();
+        if let (Some(profile), Some(value)) = (profile.as_table_mut(), lower) {
+            profile.insert("handoff".into(), value);
+        }
+    }
+}
+
 /// [`load_with_builtin`] with `read` in place of the `.zygo.toml` read from the default branch. A test seam only.
 #[doc(hidden)]
 pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl FnOnce(&Path) -> RepoFile) -> Result<Merged, ConfigError> {
@@ -667,9 +682,11 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         }
     }
     m.merge(builtin, Layer::Builtin);
-    if let Some(team) = team {
+    if let Some(mut team) = team {
+        inherit_bad_profile_handoffs(&m.table, &mut team, "team", &handoff_faults);
         m.merge(team, Layer::Team);
     }
+    inherit_bad_profile_handoffs(&m.table, &mut user, "user", &handoff_faults);
     m.merge(user, Layer::User);
 
     if let Some(repo) = &ctx.repo {
