@@ -293,6 +293,18 @@ mod transfer {
         Ok("pending")
     }
 
+    pub fn claimed(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<bool> {
+        let _lock = lock(dir)?;
+        if current(dir)?.as_deref() != Some(id) || !consent(dir)? || nonce.is_empty() {
+            return Ok(false);
+        }
+        let Some(state) = load(dir)? else { return Ok(false) };
+        Ok(state.phase == "stopped"
+            && state.session_id == id
+            && state.writer_nonce == nonce
+            && file_identity(dir, id, &state.writer_nonce)?.as_ref() == Some(&state.file_identity))
+    }
+
     pub fn stopped(dir: &SessionDir, id: &str) -> io::Result<Option<String>> {
         let _lock = lock(dir)?;
         if current(dir)?.as_deref() != Some(id) || !consent(dir)? {
@@ -310,7 +322,7 @@ mod transfer {
 
 /// Authorize one tool call for a verified main conversation.
 #[cfg(unix)]
-pub use transfer::{authorize, prepared, publish_file, request, stopped};
+pub use transfer::{authorize, claimed, prepared, publish_file, request, stopped};
 
 #[cfg(not(unix))]
 pub fn publish_file(dir: &SessionDir, _: &str, _: &str, tmp: tempfile::NamedTempFile) -> io::Result<()> {
@@ -331,6 +343,11 @@ pub fn authorize(_: &SessionDir, _: &str, _: &str) -> io::Result<Option<String>>
 #[cfg(not(unix))]
 pub fn request(_: &SessionDir, _: &str, _: &str) -> io::Result<&'static str> {
     Ok("manual")
+}
+/// Platforms without verified private file identity cannot validate a claim.
+#[cfg(not(unix))]
+pub fn claimed(_: &SessionDir, _: &str, _: &str) -> io::Result<bool> {
+    Ok(false)
 }
 /// Platforms without verified private file identity cannot claim a transfer.
 #[cfg(not(unix))]
