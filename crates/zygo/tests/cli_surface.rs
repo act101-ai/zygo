@@ -36,6 +36,7 @@ fn help_lists_every_command() {
         "status",
         "doctor",
         "compact",
+        "handoff",
         "profile",
         "work",
         "plan",
@@ -71,11 +72,13 @@ fn help_lists_every_command() {
     ] {
         assert!(listed.contains(c), "--help Commands lacks {c}: {listed:?}");
     }
+    assert!(!listed.contains("handoff-file"), "{listed:?}");
+    assert!(!listed.contains("handoff-send"), "{listed:?}");
 }
 
 #[test]
 fn every_command_exists() {
-    let cmds = "claude|opencode|serve|serve token new|serve reload|status|doctor|compact|profile list|profile show|profile use|work|work report|usage|verify|marketplace add|marketplace list|marketplace update|marketplace remove|plugins list|plugins sync|plugins enable|plugins disable|plugins approve|plugin check|auth|config show|config check|update|help|results|redaction|guards|units|compact-tool|statusline|learn|learn clear|learn capture|mcp|hook|up|down|ls|attach|loadout list|workspace|ws forget|ws forget-pane|ws snapshot|decision";
+    let cmds = "claude|opencode|serve|serve token new|serve reload|status|doctor|compact|handoff|handoff-file|handoff-send|profile list|profile show|profile use|work|work report|usage|verify|marketplace add|marketplace list|marketplace update|marketplace remove|plugins list|plugins sync|plugins enable|plugins disable|plugins approve|plugin check|auth|config show|config check|update|help|results|redaction|guards|units|compact-tool|statusline|learn|learn clear|learn capture|mcp|hook|up|down|ls|attach|loadout list|workspace|ws forget|ws forget-pane|ws snapshot|decision";
     for c in cmds.split('|') {
         let mut argv: Vec<&str> = c.split(' ').collect();
         argv.push("--help");
@@ -159,7 +162,7 @@ fn marketplace_add_with_a_repeated_enable_prints_the_usage_error_that_names_the_
 
 #[test]
 fn verbs_match_spec() {
-    let want: [(&str, &str); 22] = [
+    let want: [(&str, &str); 23] = [
         ("help", "[<verb>]"),
         ("status", ""),
         ("usage", ""),
@@ -182,6 +185,7 @@ fn verbs_match_spec() {
         ("decision", "ls|show|deps|check …"),
         ("mail", "send|read|ls …"),
         ("work-size", "[<id>|none|--json]"),
+        ("handoff", "<count|off>"),
     ];
     let specs = zygo_core::verbs::VERB_SPECS;
     assert_eq!(specs.len(), want.len());
@@ -213,7 +217,8 @@ fn verbs_match_spec() {
             "workspace",
             "decision",
             "mail",
-            "work-size"
+            "work-size",
+            "handoff"
         ]
     );
     let verbs = zygo::cmd::verbs::VERBS;
