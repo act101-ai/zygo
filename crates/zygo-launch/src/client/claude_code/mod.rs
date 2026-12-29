@@ -1227,6 +1227,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn wiring_handoff_in_plain_and_member_sessions() {
+        for kind in ["lead", "member"] {
+            let h = wired(&view(kind), &registry_tools());
+            for event in ["PreToolUse", "Stop"] {
+                assert!(entries(&h, event).iter().any(|(_, c)| c == "Z hook session-start --event handoff"));
+            }
+        }
+    }
+
     /// The `workspace` rows are `When::Always` (FM§6.6): the gate of the hook decides them. A direct member gets each
     /// of them; a launch that is not a member gets none.
     #[test]
