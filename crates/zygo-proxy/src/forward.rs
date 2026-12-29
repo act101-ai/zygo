@@ -1066,6 +1066,8 @@ async fn run(
         failed: false,
         body_len,
         login_error,
+        terminal: (c.provider.kind == ProviderKind::Codex && sse_upstream && !collect && upstream_status.is_success()).then(codex::Collector::new),
+        stream_failure: false,
     };
     let mut out = Response::new(Body::from_stream(futures_util::stream::unfold(flow, next_chunk)));
     *out.status_mut() = status;
@@ -2027,6 +2029,8 @@ struct Flow {
     body_len: Option<u64>,
     /// A `claude` route that answered a status that is not 2xx: the login, for the scrub of the `upstream_errors` row.
     login_error: Option<Option<Secret>>,
+    terminal: Option<codex::Collector>,
+    stream_failure: bool,
 }
 
 impl Flow {
@@ -2071,8 +2075,12 @@ impl Drop for Flow {
         let outcome_adjustments = std::mem::take(&mut self.pending.row.adjustments);
         self.pending.row.adjustments = names(&self.rctx.adjustments);
         self.pending.row.adjustments.extend(outcome_adjustments.into_iter().filter(|a| a.starts_with("provider_outcome:")));
-        if self.failed && self.pending.upstream_error.is_none() {
-            outcome(&mut self.pending, "transport_failure");
+        if self.pending.upstream_error.is_none() {
+            if self.failed {
+                outcome(&mut self.pending, "transport_failure");
+            } else if self.stream_failure || self.mapper.as_ref().is_some_and(StreamMapper::failed) {
+                outcome(&mut self.pending, "provider_failure");
+            }
         }
     }
 }
@@ -2111,6 +2119,19 @@ impl Flow {
     async fn step(&mut self) -> Result<Bytes, std::io::Error> {
         let f = self;
         let next = f.upstream.next().await;
+        if let Some(mut terminal) = f.terminal.take() {
+            match &next {
+                Some(Ok(chunk)) => match terminal.push(chunk) {
+                    codex::Collect::More => f.terminal = Some(terminal),
+                    codex::Collect::Done(_) => {}
+                    codex::Collect::Failed(_) | codex::Collect::TooLarge => f.stream_failure = true,
+                },
+                Some(Err(_)) => {}
+                None => {
+                    f.stream_failure = !matches!(terminal.end(), codex::Collect::Done(_));
+                }
+            }
+        }
         let Flow { tee, rctx, pipeline, mapper, restore, encode, window, done, failed, .. } = f;
         // The stages see the upstream numbers up to and including this line.
         let mut on_line = |l: &mut SseLine| {
