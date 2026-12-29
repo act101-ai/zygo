@@ -1072,6 +1072,7 @@ async fn run(
         tee,
         encode,
         window: line_stages,
+        handoff_only_lines: !lines,
         rctx,
         pipeline: app.pipeline.clone(),
         pending: p,
@@ -2114,6 +2115,7 @@ struct Flow {
     encode: Option<Encode>,
     /// The window stage armed line mode at request time (§10.2.6): a Responses stream's lines also reach the line stages (K§6.4.5).
     window: bool,
+    handoff_only_lines: bool,
     rctx: ResponseCtx,
     pipeline: Arc<Pipeline>,
     pending: Pending,
@@ -2145,7 +2147,9 @@ impl Drop for Flow {
         if !self.done {
             self.tee.finish(&mut |_| {});
         }
-        let completed = if self.handoff_streamed {
+        let completed = if self.pending.handoff_generation.is_none() {
+            false
+        } else if self.handoff_streamed {
             self.handoff_stop && !self.handoff_error
         } else {
             self.tee.body().and_then(|b| serde_json::from_slice::<Value>(b).ok()).is_some_and(|v| v["type"] == "message")
@@ -2256,10 +2260,15 @@ impl Flow {
                 }
             }
         }
-        let Flow { tee, rctx, pipeline, mapper, restore, encode, window, done, failed, handoff_stop, handoff_error, .. } = f;
+        let Flow {
+            tee, rctx, pipeline, mapper, restore, encode, window, done, failed, handoff_stop, handoff_error, handoff_only_lines, pending, ..
+        } = f;
+        let observe_handoff = pending.handoff_generation.is_some();
         // The stages see the upstream numbers up to and including this line.
         let mut on_line = |l: &mut SseLine| {
-            if l.0 == b"event: message_stop" {
+            if !observe_handoff {
+                // Other routes do not parse handoff events.
+            } else if l.0 == b"event: message_stop" {
                 *handoff_stop = true;
             } else if l.0 == b"event: error" {
                 *handoff_error = true;
@@ -2279,7 +2288,7 @@ impl Flow {
                         pipeline.on_response_line(rctx, l)
                     }
                 }
-                _ if *window => pipeline.on_response_line(rctx, l),
+                _ if !*handoff_only_lines => pipeline.on_response_line(rctx, l),
                 _ => {}
             }
         };
