@@ -28,7 +28,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | C1 | Limit translated compaction effort | — | DONE | judgment | 636bb3421; acceptance pass |
-| C2 | Record final provider and transport failures | C1 | TODO | judgment | size=13 |
+| C2 | Record final provider and transport failures | C1 | IN-PROGRESS | judgment | wt .worktrees/session-handoff/C2; attempts=0 |
 | C3 | Classify failed live and collected streams once | C2 | TODO | judgment | size=13 |
 | C4 | Ping silent translated Messages streams | C3 | TODO | judgment | size=8 |
 | C5 | Document manual recovery without editing history | — | DONE | judgment | 6fc310aac; acceptance pass |
