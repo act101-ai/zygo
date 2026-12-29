@@ -196,6 +196,10 @@ pub struct LaunchOpts {
     pub pane_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub session_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<WindowArg>,
+    /// Original launch, pane and runtime handoff choices, in precedence order.
+    pub handoff: Option<String>,
+    pub pane_handoff: Option<String>,
+    pub session_handoff: Option<String>,
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
     pub compact_cleared: bool,
@@ -302,6 +306,9 @@ impl LaunchOpts {
             pane_role_effort: BTreeMap::new(),
             session_role_effort: BTreeMap::new(),
             compact: None,
+            handoff: None,
+            pane_handoff: None,
+            session_handoff: None,
             compact_cleared: false,
             statusline_program: None,
             learn_capture: None,
@@ -1052,6 +1059,37 @@ impl Launcher {
             out.line(&format!("zygo: cannot write the session view: {e}"));
             return signals::or_stopped(1);
         }
+        if adapter.agent().spec().id == crate::client::claude_code::ID {
+            let mut values = Vec::new();
+            if let Some(value) = cfg.config.user.handoff.as_deref() {
+                values.push(("user", value));
+            }
+            if let Some(value) = profile.as_ref().filter(|_| grant.as_ref().is_none_or(|g| g.profile_warning.is_none())).and_then(|p| p.handoff.as_deref()) {
+                values.push(("profile", value));
+            }
+            if let Some(value) = opts.pane_handoff.as_deref() {
+                values.push(("pane", value));
+            }
+            if let Some(value) = opts.handoff.as_deref() {
+                values.push(("launch", value));
+            }
+            if let Some(value) = opts.session_handoff.as_deref() {
+                values.push(("session", value));
+            }
+            let (count, warnings) = zygo_config::handoff::resolve_handoff(&values);
+            for warning in warnings {
+                out.line(&format!("zygo: {warning}"));
+            }
+            let explicit = values.iter().rev().find(|(source, value)| {
+                let _ = source;
+                zygo_config::handoff::resolve_handoff(&[("value", value)]).1.is_empty()
+            }).is_some_and(|(source, _)| matches!(*source, "pane" | "launch" | "session"));
+            let consent = opts.member.is_some() && explicit && count.is_some();
+            if let Err(e) = zygo_core::handoff::publish(&sd, count, consent) {
+                out.line(&format!("zygo: cannot write handoff state: {e}"));
+                return signals::or_stopped(1);
+            }
+        }
         // AU34: the session directory exists and the agent is not started; an error does not stop the launch (C6),
         // except `StopLaunch` (W-C9, FIX-32 B3).
         if let Some(call) = on_session
@@ -1358,6 +1396,7 @@ impl Launcher {
                 work_size: opts.work_size.as_deref(),
                 role_effort: &opts.role_effort,
                 compact: opts.compact,
+                handoff: opts.session_handoff.as_deref().filter(|v| zygo_config::handoff::resolve_handoff(&[("session", v)]).1.is_empty()).or(opts.handoff.as_deref()),
                 statusline_program: opts.statusline_program.as_deref(),
                 learn_capture: opts.learn_capture,
                 yolo: opts.yolo,
@@ -2016,6 +2055,9 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
         Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),
         Some(WindowArg::Off) => v.extend(["--compact".to_string(), "off".to_string()]),
         None => {}
+    }
+    if let Some(value) = &opts.handoff {
+        v.extend(["--handoff".to_string(), value.clone()]);
     }
     if let Some(p) = &opts.statusline_program {
         v.extend(["--statusline-program".to_string(), p.clone()]);
