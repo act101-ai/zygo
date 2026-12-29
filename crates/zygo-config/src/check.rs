@@ -185,6 +185,32 @@ pub fn check_contributed(cfg: &Config, repository: RepositoryLoadout, other: &dy
             None => out.extend(other(name)),
         }
     }
+    out.extend(handoff_violations(cfg));
+    out
+}
+
+fn handoff_violations(cfg: &Config) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for fault in &cfg.handoff_faults {
+        let path = fault.split_once(':').map_or(fault.as_str(), |(path, _)| path);
+        out.push(error(path.to_string(), "must be off or a positive integer".into()));
+    }
+    let mut check = |path: String, value: Option<&String>| {
+        if value.is_some_and(|v| !crate::handoff::resolve_handoff(&[(&path, v)]).1.is_empty()) {
+            out.push(error(path, "must be off or a positive integer".into()));
+        }
+    };
+    check("user.handoff".into(), cfg.user.handoff.as_ref());
+    for (name, profile) in &cfg.profile {
+        check(format!("profile.{}.handoff", seg(name)), profile.handoff.as_ref());
+    }
+    for (name, loadout) in &cfg.loadout {
+        for (wi, window) in loadout.window.iter().enumerate() {
+            for (pi, pane) in window.pane.iter().enumerate() {
+                check(format!("loadout.{}.window[{wi}].pane[{pi}].handoff", seg(name)), pane.handoff.as_ref());
+            }
+        }
+    }
     out
 }
 
