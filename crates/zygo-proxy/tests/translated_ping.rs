@@ -194,6 +194,28 @@ fn rows(t: &T, g: &SessionGrant, n: u64) -> Vec<RequestRow> {
 }
 
 #[test]
+fn collected_response_has_no_ping() {
+    let t = setup();
+    let g = grant(&t);
+    t.cx.answer(200, "text/event-stream", &[], "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}}\n\n");
+    let (status, _, body) = post(&t, &g, &mb("code", false));
+    assert_eq!(status, 200);
+    assert!(!String::from_utf8_lossy(&body).contains("event: ping"));
+    assert_eq!(rows(&t, &g, 1).len(), 1);
+}
+
+#[test]
+fn error_response_has_no_ping() {
+    let t = setup();
+    let g = grant(&t);
+    t.cx.answer(400, "application/json", &[], r#"{"error":{"message":"bad request"}}"#);
+    let (status, _, body) = post(&t, &g, &mb("code", true));
+    assert_ne!(status, 200);
+    assert!(!String::from_utf8_lossy(&body).contains("event: ping"));
+    assert_eq!(rows(&t, &g, 1).len(), 1);
+}
+
+#[test]
 fn terminal_event_has_no_ping() {
     let t = setup();
     let g = grant(&t);
