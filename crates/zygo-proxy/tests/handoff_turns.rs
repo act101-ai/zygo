@@ -10,10 +10,7 @@ fn handoff_client_exposes_conversation_counter() {
 
 #[test]
 fn recorded_lead_shapes_are_positively_classified() {
-    let samples: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/claude-code/requests/handoff-lead.json"
-    ))
-    .unwrap();
+    let samples: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/claude-code/requests/handoff-lead.json")).unwrap();
     let samples = samples.as_array().unwrap();
     assert_eq!(samples.len(), 4);
     for mode in ["outside", "inside"] {
