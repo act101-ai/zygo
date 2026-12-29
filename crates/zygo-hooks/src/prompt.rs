@@ -51,10 +51,7 @@ pub fn run_in_env(
         && input.event.as_deref() == Some("UserPromptSubmit")
         && prompt == Some(zygo_workspace::handoff::RESUME_PROMPT)
     {
-        if let (Some(id), Some(dir)) = (
-            input.raw.get("session_id").and_then(Value::as_str),
-            env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()),
-        ) {
+        if let (Some(id), Some(dir)) = (input.raw.get("session_id").and_then(Value::as_str), env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty())) {
             let dir = zygo_core::session_dir::SessionDir::new(PathBuf::from(dir));
             let _ = zygo_workspace::handoff::complete(&dir, id, prompt.unwrap_or_default());
         }

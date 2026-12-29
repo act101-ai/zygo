@@ -10,9 +10,14 @@ fn live_clear_and_resume_same_pane() {
     for mode in ["outside", "inside"] {
         let dir = std::env::temp_dir().join(format!("zygo-handoff-runner-{}-{mode}", std::process::id()));
         std::fs::create_dir(&dir).expect("create isolated runner directory");
-        let child = Command::new("python3").arg(&script).arg(mode)
-            .env("HANDOFF_SOCKET_DIR", &dir).env("TMPDIR", &dir)
-            .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let child = Command::new("python3")
+            .arg(&script)
+            .arg(mode)
+            .env("HANDOFF_SOCKET_DIR", &dir)
+            .env("TMPDIR", &dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
         cases.push((mode, dir, child));
     }
     let mut failures = Vec::new();
@@ -44,8 +49,7 @@ fn live_clear_and_resume_same_pane() {
                 failures.push(mode);
             }
         }
-        let _ = Command::new("tmux").arg("-S").arg(dir.join("tmux.sock"))
-            .arg("kill-server").stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = Command::new("tmux").arg("-S").arg(dir.join("tmux.sock")).arg("kill-server").stdout(Stdio::null()).stderr(Stdio::null()).status();
         if std::fs::remove_dir_all(&dir).is_err() {
             eprintln!("{mode}: failed to remove disposable state");
             failures.push(mode);
