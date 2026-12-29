@@ -82,6 +82,7 @@ pub struct PlanPane {
     pub work_size: Option<String>,
     pub pane_role_effort: std::collections::BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<String>,
+    pub handoff: Option<String>,
     /// The pane's `statusline_program` (status line design SL§6.6), copied.
     pub statusline_program: Option<String>,
     /// `[[loadout.<name>.window.pane]] learn_capture` / `[members.<name>] learn_capture` (D12).
@@ -316,6 +317,7 @@ fn plan_of(
                 work_size,
                 pane_role_effort,
                 compact: p.compact.clone(),
+                handoff: p.handoff.clone(),
                 statusline_program: p.statusline_program.clone(),
                 learn_capture,
                 config_dir: p.config_dir.clone(),

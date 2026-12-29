@@ -1765,6 +1765,9 @@ mod tests {
         let mut l = Launch::new("claude-code".parse::<Agent>().unwrap());
         l.args = ["--model", "lead", "--resume", "x"].map(String::from).to_vec();
         l.compact = Some("600000".into());
+        l.pane_handoff = Some("200k".into());
+        l.handoff = Some("100k".into());
+        r.handoff = Some("off".into());
         let start = |zs: &str| Start {
             zygo_session: zs.into(),
             agent_session: Some("U1".into()),
@@ -1777,6 +1780,9 @@ mod tests {
         assert_eq!(r.pending, Some(Pending { zygo_session: "S1".into(), agent_session: Some("U1".into()), started_at: 7, ..Default::default() }));
         assert_eq!(r.launch.args, ["--model", "lead"]);
         assert_eq!(r.launch.compact.as_deref(), Some("600000"));
+        assert_eq!(r.launch.pane_handoff.as_deref(), Some("200k"));
+        assert_eq!(r.launch.handoff.as_deref(), Some("100k"));
+        assert_eq!(r.handoff.as_deref(), Some("off"));
         assert!(r.dropped_flags.is_empty()); // D4
         assert_eq!((r.config_dir.clone(), r.program.clone()), (Some("/c".into()), Some("/b/claude".into())));
         assert_eq!((r.zygo_session.clone(), r.state), (None, MemberState::Ended));
