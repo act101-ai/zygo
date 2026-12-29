@@ -57,3 +57,4 @@
 | 2026-12-28 | H1 attempt 5: outside passed, inside verified successor action then exited 1 after pass (1.13s). Success printed before cleanup; possible scratch teardown race. Wait for pane exit, report sanitized errors, print success only after cleanup. |
 | 2026-12-28 | H4 attempt 1: repository input was removed before resolution. Triage confirmed the user-key filter must retain handoff; added repo_file.rs to the file list. Keep inherited values non-authorizing. |
 | 2026-12-28 | H5 attempt 1: keep failed: acceptance exit 101 |
+| 2026-12-28 | H5 attempt 1: shared build output replaced zygo_core with a module from another checkout; no handoff export. Triage confirmed unconditional export. Use an isolated build and retain winning source during a single resolution. |
