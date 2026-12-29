@@ -38,6 +38,11 @@ pub fn on_start(input: &HookInput, dir: &SessionDir) -> anyhow::Result<Option<St
         if let Some(c) = client(dir) {
             let _ = c.start_conversation(id);
         }
+        if input.raw.get("source").and_then(|v| v.as_str()) == Some("clear") {
+            if let Some(nonce) = zygo_core::handoff::confirmed(dir, id)? {
+                schedule(dir, id, &nonce, zygo_workspace::handoff::Step::Resume)?;
+            }
+        }
     }
     Ok(None)
 }
@@ -97,6 +102,8 @@ struct Scheduled {
     id: String,
     nonce: String,
     hook_pid: u32,
+    #[serde(default)]
+    resume: bool,
 }
 
 #[cfg(unix)]
@@ -113,7 +120,11 @@ pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::h
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     use std::process::Stdio;
-    if step != zygo_workspace::handoff::Step::Clear || !zygo_core::handoff::claimed(dir, id, nonce)? {
+    let valid = match step {
+        zygo_workspace::handoff::Step::Clear => zygo_core::handoff::claimed(dir, id, nonce)?,
+        zygo_workspace::handoff::Step::Resume => zygo_workspace::handoff::successor_owner(dir, id, nonce)?.is_some(),
+    };
+    if !valid {
         return Ok(());
     }
     dir.check_handoff_dir()?;
@@ -122,7 +133,10 @@ pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::h
     let temp = dir.root.join(format!(".{name}.{}", std::process::id()));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
     let result = (|| -> anyhow::Result<bool> {
-        serde_json::to_writer(&mut file, &Scheduled { id: id.into(), nonce: nonce.into(), hook_pid: std::process::id() })?;
+        serde_json::to_writer(
+            &mut file,
+            &Scheduled { id: id.into(), nonce: nonce.into(), hook_pid: std::process::id(), resume: step == zygo_workspace::handoff::Step::Resume },
+        )?;
         file.flush()?;
         file.sync_all()?;
         match std::fs::hard_link(&temp, &path) {
@@ -135,7 +149,7 @@ pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::h
     })();
     let _ = std::fs::remove_file(temp);
     if result? {
-        if !zygo_workspace::handoff::reserve(dir, id, nonce)? {
+        if step == zygo_workspace::handoff::Step::Clear && !zygo_workspace::handoff::reserve(dir, id, nonce)? {
             return Ok(());
         }
         let spawned = (|| -> anyhow::Result<()> {
@@ -150,7 +164,7 @@ pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::h
                 .spawn()?;
             Ok(())
         })();
-        if spawned.is_err() {
+        if spawned.is_err() && step == zygo_workspace::handoff::Step::Clear {
             zygo_workspace::handoff::release(dir, id, nonce);
         }
         spawned?;
@@ -192,12 +206,15 @@ pub fn run_scheduled(dir: &SessionDir, id: &str, nonce: &str) -> anyhow::Result<
             break;
         }
         if Instant::now() >= deadline {
-            zygo_workspace::handoff::release(dir, id, nonce);
+            if !job.resume {
+                zygo_workspace::handoff::release(dir, id, nonce);
+            }
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = zygo_workspace::handoff::send(dir, id, nonce, zygo_workspace::handoff::Step::Clear);
+    let step = if job.resume { zygo_workspace::handoff::Step::Resume } else { zygo_workspace::handoff::Step::Clear };
+    let _ = zygo_workspace::handoff::send(dir, id, nonce, step);
     Ok(())
 }
 

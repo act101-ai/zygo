@@ -224,6 +224,27 @@ pub fn sent_clear(_dir: &SessionDir, _old_id: &str, _nonce: &str) -> io::Result<
     Ok(false)
 }
 
+/// Find the active owner of a confirmed successor.
+#[cfg(unix)]
+pub fn successor_owner(dir: &SessionDir, id: &str, nonce: &str) -> io::Result<Option<String>> {
+    let _lock = lock(dir)?;
+    let Some(state) = load(dir)? else { return Ok(None) };
+    if state.phase != "clear_enter"
+        || state.nonce != nonce
+        || state.old_id == id
+        || !matches_owner(dir, &state.old_id, nonce)?
+        || zygo_core::handoff::confirmed(dir, id)?.as_deref() != Some(nonce)
+    {
+        return Ok(None);
+    }
+    Ok(Some(state.old_id))
+}
+
+#[cfg(not(unix))]
+pub fn successor_owner(_dir: &SessionDir, _id: &str, _nonce: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+
 /// Complete only the confirmed successor's submitted prompt.
 #[cfg(unix)]
 pub fn complete(dir: &SessionDir, id: &str, text: &str) -> io::Result<bool> {
@@ -265,9 +286,10 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
     use zygo_core::{paths::Paths, session_view::SessionView};
 
     fn run(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Option<Outcome> {
-        if step != Step::Clear {
-            return None;
-        }
+        let old_id = match step {
+            Step::Clear => id.to_owned(),
+            Step::Resume => successor_owner(dir, id, nonce).ok()??,
+        };
         let view = SessionView::load(dir).ok()?;
         if view.agent.as_str() != "claude-code" {
             return None;
@@ -314,7 +336,7 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
         wake.try_lock().ok()?;
         {
             let _owner_lock = lock(dir).ok()?;
-            if !matches_owner(dir, id, nonce).ok()? {
+            if !matches_owner(dir, &old_id, nonce).ok()? {
                 return None;
             }
         }
@@ -322,11 +344,16 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
             mux.switch_client(&ws.tmux_session).ok()?;
         }
         let mut entered = false;
-        let outcome = send_with(dir, id, nonce, &mux, &target, || {
-            if !matches_owner(dir, id, nonce).unwrap_or(false) {
+        let expected_text = match step {
+            Step::Clear => "/clear",
+            Step::Resume => RESUME_PROMPT,
+        };
+        let typed_prompt = format!("❯ {expected_text}");
+        let mut ready = || {
+            if !matches_owner(dir, &old_id, nonce).unwrap_or(false) {
                 return false;
             }
-            let expected = if entered { "❯ /clear" } else { "❯" };
+            let expected = if entered { typed_prompt.as_str() } else { "❯" };
             entered = true;
             let Ok(root) = dir.root.canonicalize() else { return false };
             if store.live_session(record).and_then(|p| p.canonicalize().ok()).as_ref() != Some(&root) {
@@ -355,12 +382,21 @@ pub fn send(dir: &SessionDir, id: &str, nonce: &str, step: Step) -> Outcome {
             }
             let prompts: Vec<_> = output.stdout.lines().map(str::trim).filter(|line| line.starts_with('❯')).collect();
             prompts.as_slice() == [expected]
-        });
-        Some(outcome)
+        };
+        Some(match step {
+            Step::Clear => send_with(dir, id, nonce, &mux, &target, &mut ready),
+            Step::Resume => send_resume_with(dir, &old_id, id, nonce, &mux, &target, &mut ready),
+        })
     }
+    let owner_id = match step {
+        Step::Clear => Some(id.to_owned()),
+        Step::Resume => successor_owner(dir, id, nonce).ok().flatten(),
+    };
     let outcome = run(dir, id, nonce, step).unwrap_or(Outcome::Manual);
     if outcome == Outcome::Manual {
-        release(dir, id, nonce);
+        if let Some(owner_id) = owner_id {
+            release(dir, &owner_id, nonce);
+        }
     }
     outcome
 }
