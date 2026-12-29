@@ -88,7 +88,8 @@ fn verb_files() -> Vec<PathBuf> {
     let text = read(&cmd.join("verbs.rs"));
     let mods: Vec<String> = handler.captures_iter(&text).map(|c| c[1].to_string()).collect();
     assert_eq!(mods.len(), zygo_core::verbs::VERB_SPECS.len(), "{mods:?}");
-    assert_eq!(mods.len(), 22, "{mods:?}");
+    assert_eq!(mods.len(), 23, "{mods:?}");
+    assert!(mods.iter().any(|m| m == "handoff"), "{mods:?}");
     let mut v = vec![cmd.join("verbs.rs")];
     v.extend(mods.iter().map(|m| cmd.join(format!("{m}.rs"))));
     v.push(ws_root().join("crates/zygo-launch/src/serve_client.rs"));
@@ -874,11 +875,12 @@ mod unix {
     }
 
     /// `zygo hook prompt` with the prompt `/zygo:<verb>` (`crates/zygo-hooks/src/prompt.rs:22`) for each verb of
-    /// `VERB_SPECS`, in order: each slash verb runs in the hook process (`cmd/mod.rs` `slash`; review F3).
+    /// `VERB_SPECS` with `slash_command` set, in order: each slash verb runs in the hook process (`cmd/mod.rs` `slash`; review F3).
     fn verb_rows(fx: &Fx) -> Vec<Row> {
         let base: Value = serde_json::from_slice(&cc(fx, "UserPromptSubmit-main.json")).unwrap();
         zygo_core::verbs::VERB_SPECS
             .iter()
+            .filter(|s| s.slash_command)
             .map(|s| {
                 let mut v = base.clone();
                 v["prompt"] = json!(format!("/zygo:{}", s.name));
@@ -1420,7 +1422,7 @@ mod unix {
         // Control: the hook's `load` ran git through `bin/git`, so a definition read would be in the log.
         assert!(log_of(&ran, "hook guard < PreToolUse-Bash-main.json").iter().any(|l| l.contains(LOAD_READ)));
         // Control: each verb ran and replied (the prompt hook blocks the line with the verb's reply).
-        for s in zygo_core::verbs::VERB_SPECS {
+        for s in zygo_core::verbs::VERB_SPECS.iter().filter(|s| s.slash_command) {
             let out = &ran_of(&ran, &format!("hook prompt < /zygo:{}", s.name)).1;
             let v: Value = serde_json::from_str(out).unwrap_or_else(|e| panic!("/zygo:{}: {e}: {out}", s.name));
             assert_eq!(v["decision"], "block", "/zygo:{}: {out}", s.name);
