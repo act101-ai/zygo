@@ -31,7 +31,7 @@
 | C2 | Record final provider and transport failures | C1 | TODO | judgment | size=13 |
 | C3 | Classify failed live and collected streams once | C2 | TODO | judgment | size=13 |
 | C4 | Ping silent translated Messages streams | C3 | TODO | judgment | size=8 |
-| C5 | Document manual recovery without editing history | — | TODO | judgment | size=2 |
+| C5 | Document manual recovery without editing history | — | IN-PROGRESS | judgment | wt .worktrees/session-handoff/C5; attempts=0 |
 | H1 | Prove clear and successor action outside and inside tmux | — | TODO | judgment | size=13 · Missing or failed live evidence can reshape automation. |
 | H2 | Install and use a private manual prompt | H1 | TODO | judgment | size=8 |
 | H3 | Count successful main requests per conversation | H1, C4 | TODO | judgment | size=8 |
