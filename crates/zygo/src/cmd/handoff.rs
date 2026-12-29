@@ -7,6 +7,15 @@ use zygo_workspace::{snapshot, state::Store};
 
 use super::verbs::VerbCtx;
 
+pub fn run_scheduled(dir: &std::path::Path, id: &str, nonce: &str) -> i32 {
+    let session = zygo_core::session_dir::SessionDir::new(dir.to_path_buf());
+    if zygo_hooks::handoff::run_scheduled(&session, id, nonce).is_ok() {
+        0
+    } else {
+        1
+    }
+}
+
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     if ctx.save || args.len() != 1 {
         bail!("use: zygo handoff <count|off>");

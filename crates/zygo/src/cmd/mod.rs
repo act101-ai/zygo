@@ -23,8 +23,8 @@ pub mod doctor;
 pub mod down;
 pub mod gc;
 pub mod guards;
-pub mod handoff_file;
 mod handoff;
+pub mod handoff_file;
 pub mod help;
 mod hook;
 pub mod init;
@@ -544,6 +544,9 @@ enum Cmd {
         #[arg(long)]
         event: Option<String>,
     },
+    /// Internal: a previously scheduled handoff sender.
+    #[command(hide = true, name = "handoff-send")]
+    HandoffSend { dir: std::path::PathBuf, id: String, nonce: String },
     /// Internal: the mark line of a subagent's background command records its process group (D70)
     #[command(hide = true, name = "bg-mark")]
     BgMark { file: std::path::PathBuf },
@@ -879,6 +882,9 @@ pub fn run() -> i32 {
     };
     if matches!(cli.command, Cmd::HandoffFile) {
         return handoff_file::run();
+    }
+    if let Cmd::HandoffSend { dir, id, nonce } = &cli.command {
+        return handoff::run_scheduled(dir, id, nonce);
     }
     // K§6.2.7: a refused `zygo <verb>` ends here, before any sweep (its file deletes) and any other step.
     if let Some(code) = verb_gate(&cli.command) {

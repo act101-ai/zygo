@@ -62,8 +62,11 @@ pub fn on_event(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutpu
         }
         return Ok(HookOutput::None);
     }
-    if input.event.as_deref() == Some("Stop") && zygo_core::handoff::stopped(dir, id)?.is_some() {
-        return Ok(HookOutput::None);
+    if input.event.as_deref() == Some("Stop") {
+        if let Some(nonce) = zygo_core::handoff::stopped(dir, id)? {
+            schedule(dir, id, &nonce, zygo_workspace::handoff::Step::Clear)?;
+            return Ok(HookOutput::None);
+        }
     }
     let Some(threshold) = zygo_core::handoff::threshold(dir).ok().flatten() else { return Ok(HookOutput::None) };
     let Some(turns) = client(dir).and_then(|c| c.handoff_turns().ok().flatten()) else { return Ok(HookOutput::None) };
@@ -86,4 +89,108 @@ pub fn on_event(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutpu
         _ => return Ok(HookOutput::None),
     };
     Ok(HookOutput::Json((input.agent.spec().hook_output)(&reply)))
+}
+
+#[cfg(unix)]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Scheduled {
+    id: String,
+    nonce: String,
+    hook_pid: u32,
+}
+
+#[cfg(unix)]
+fn schedule_name(id: &str, nonce: &str) -> String {
+    let mut hash = DefaultHasher::new();
+    id.hash(&mut hash);
+    nonce.hash(&mut hash);
+    format!("handoff-job-{:016x}", hash.finish())
+}
+
+/// Publish one deferred clear before starting its child process.
+#[cfg(unix)]
+pub fn schedule(dir: &SessionDir, id: &str, nonce: &str, step: zygo_workspace::handoff::Step) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::process::Stdio;
+    if step != zygo_workspace::handoff::Step::Clear || !zygo_core::handoff::claimed(dir, id, nonce)? {
+        return Ok(());
+    }
+    dir.check_handoff_dir()?;
+    let name = schedule_name(id, nonce);
+    let path = dir.root.join(&name);
+    let temp = dir.root.join(format!(".{name}.{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+    let result = (|| -> anyhow::Result<bool> {
+        serde_json::to_writer(&mut file, &Scheduled { id: id.into(), nonce: nonce.into(), hook_pid: std::process::id() })?;
+        file.flush()?;
+        file.sync_all()?;
+        match std::fs::hard_link(&temp, &path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(e) => return Err(e.into()),
+        }
+        std::fs::File::open(&dir.root)?.sync_all()?;
+        Ok(true)
+    })();
+    let _ = std::fs::remove_file(temp);
+    if result? {
+        std::process::Command::new(std::env::current_exe()?)
+            .arg("handoff-send")
+            .arg(&dir.root)
+            .arg(id)
+            .arg(nonce)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn schedule(_dir: &SessionDir, _id: &str, _nonce: &str, _step: zygo_workspace::handoff::Step) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// Consume a published job once, after its originating hook process has exited.
+#[cfg(unix)]
+pub fn run_scheduled(dir: &SessionDir, id: &str, nonce: &str) -> anyhow::Result<()> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::time::{Duration, Instant};
+    dir.check_handoff_dir()?;
+    let name = schedule_name(id, nonce);
+    let file =
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(dir.root.join(&name))?;
+    let m = file.metadata()?;
+    anyhow::ensure!(m.is_file() && m.nlink() == 1 && m.mode() & 0o077 == 0 && m.uid() == unsafe { libc::geteuid() }, "invalid handoff schedule");
+    let mut data = Vec::new();
+    file.take(16385).read_to_end(&mut data)?;
+    anyhow::ensure!(data.len() <= 16384, "handoff schedule too large");
+    let job: Scheduled = serde_json::from_slice(&data)?;
+    anyhow::ensure!(job.id == id && job.nonce == nonce && job.hook_pid > 1 && job.hook_pid <= i32::MAX as u32, "handoff schedule mismatch");
+    let _claim = match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dir.root.join(format!("{name}.claimed"))) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let rc = unsafe { libc::kill(job.hook_pid as i32, 0) };
+        if rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = zygo_workspace::handoff::send(dir, id, nonce, zygo_workspace::handoff::Step::Clear);
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn run_scheduled(_dir: &SessionDir, _id: &str, _nonce: &str) -> anyhow::Result<()> {
+    Ok(())
 }
