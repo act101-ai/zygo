@@ -25,7 +25,7 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
         bail!("use: zygo handoff <count|off>");
     }
     let value = &args[0];
-    let (count, warnings) = zygo_config::handoff::resolve_handoff(&[("handoff", value)]);
+    let (count, warnings) = zygo_config::handoff::resolve_handoff(&[(zygo_core::handoff::KEY, value)]);
     if !warnings.is_empty() {
         bail!("invalid handoff threshold: use a positive count or off");
     }

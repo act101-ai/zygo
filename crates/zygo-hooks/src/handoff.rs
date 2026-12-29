@@ -54,7 +54,10 @@ fn prepared(dir: &SessionDir, id: &str) -> bool {
 /// Add a threshold notice without changing other hooks' replies.
 pub fn on_event(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput> {
     let Some(id) = main_id(input, dir) else { return Ok(HookOutput::None) };
-    if input.event.as_deref() == Some("PreToolUse") && input.tool_name.as_deref() == Some("mcp__zygo__handoff") {
+    if input.event.as_deref() == Some("PreToolUse")
+        && input.tool_name.as_deref()
+            == Some((Agent::DEFAULT.spec().mcp_tool)(zygo_core::module::tools::SERVER, zygo_core::module::tools::HANDOFF).as_str())
+    {
         if let Some(args) = input.raw.get("tool_input").and_then(|v| v.as_object()) {
             if args.len() == 2 && args.get("session_id").and_then(|v| v.as_str()) == Some(id) {
                 if let Some(nonce) = args.get("nonce").and_then(|v| v.as_str()) {

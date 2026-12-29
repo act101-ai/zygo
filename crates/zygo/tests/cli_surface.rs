@@ -167,6 +167,7 @@ fn verbs_match_spec() {
         ("status", ""),
         ("usage", ""),
         ("compact", "<tokens|on|off>"),
+        ("handoff", "<count|off>"),
         ("results", "on|off|threshold <bytes>"),
         ("redaction", "[content on|off]"),
         ("guards", "[<guard> <level>]"),
@@ -185,7 +186,6 @@ fn verbs_match_spec() {
         ("decision", "ls|show|deps|check …"),
         ("mail", "send|read|ls …"),
         ("work-size", "[<id>|none|--json]"),
-        ("handoff", "<count|off>"),
     ];
     let specs = zygo_core::verbs::VERB_SPECS;
     assert_eq!(specs.len(), want.len());
@@ -200,6 +200,7 @@ fn verbs_match_spec() {
             "status",
             "usage",
             "compact",
+            "handoff",
             "results",
             "redaction",
             "guards",
@@ -217,8 +218,7 @@ fn verbs_match_spec() {
             "workspace",
             "decision",
             "mail",
-            "work-size",
-            "handoff"
+            "work-size"
         ]
     );
     let verbs = zygo::cmd::verbs::VERBS;

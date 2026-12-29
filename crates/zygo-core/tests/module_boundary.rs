@@ -21,7 +21,7 @@ const ALLOWED: [&str; 2] = ["crates/zygo-core/src/module/", "crates/zygo-mcp/src
 /// The exception list, relative to the workspace root.
 const LIST: &str = "docs/conformance/module-boundary-exceptions.toml";
 
-/// The six sites of HC§6.11 (file, item, reason): each holds the literal `"compact"`, which is not the tool there.
+/// The exception sites of HC§6.11 (file, item, reason): `compact` and `handoff` also name verbs or launch options.
 /// The help.rs site is gone since 2026-12-01 (FM-12, D44); the cmd/mod.rs site too (FM-13: the dispatch finds a verb
 /// by the name of the parsed subcommand); the four status line style sites too (SL-2: the styles are removed). The
 /// statusline.rs site is new since 2026-12-02 (SL-7: the first word of a removed style gives the line of SL§6.2). The
@@ -120,18 +120,24 @@ fn tree_without_the_list_fails_on_the_exception_sites_only() {
     let v = scan(&files, &[]);
     let mut files_hit: Vec<&str> = v.iter().map(|v| v.file.as_str()).collect();
     let mut sites: Vec<&str> = SITES.iter().map(|s| s.0).collect();
+    sites.extend(["crates/zygo-core/src/verbs.rs", "crates/zygo/src/cmd/client/claude_code.rs"]);
     files_hit.sort();
     sites.sort();
-    assert_eq!(files_hit, sites, "the violations with no list are not the eight sites:\n{}", render(&v));
-    assert!(v.iter().all(|v| v.literal == "\"compact\""), "a violation that is not `\"compact\"`:\n{}", render(&v));
+    assert_eq!(files_hit, sites, "the violations with no list are not the expected sites:\n{}", render(&v));
+    for violation in &v {
+        let handoff_site = matches!(violation.file.as_str(), "crates/zygo-core/src/verbs.rs" | "crates/zygo/src/cmd/client/claude_code.rs");
+        assert!(violation.literal == "\"compact\"" || (handoff_site && violation.literal == "\"handoff\""), "unexpected violation:\n{}", render(&v));
+    }
+    assert_eq!(v.iter().filter(|v| v.literal == "\"handoff\"").count(), 2, "{}", render(&v));
 
-    // Each entry allows exactly one of the eight literals: the list less that entry fails on one literal of its file.
+    // Two entries each cover both verb or launch option names; the others cover one literal.
     // An entry can allow a literal only in its own file, so only the files that the list names are scanned here.
     let listed: Vec<(String, String)> = files.iter().filter(|(p, _)| list.iter().any(|e| e.file == *p)).cloned().collect();
     for (i, e) in list.iter().enumerate() {
         let rest: Vec<Exception> = list.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, e)| e.clone()).collect();
         let v = scan(&listed, &rest);
-        assert!(v.len() == 1 && v[0].file == e.file, "the list less {} {:?}:\n{}", e.file, e.item, render(&v));
+        let expected = if matches!(e.file.as_str(), "crates/zygo-core/src/verbs.rs" | "crates/zygo/src/cmd/client/claude_code.rs") { 2 } else { 1 };
+        assert!(v.len() == expected && v.iter().all(|v| v.file == e.file), "the list less {} {:?}:\n{}", e.file, e.item, render(&v));
     }
 }
 

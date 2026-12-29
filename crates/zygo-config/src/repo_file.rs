@@ -405,7 +405,7 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
                 continue;
             };
             let mut selected = Table::new();
-            for key in ["output_style", "handoff"] {
+            for key in ["output_style", zygo_core::handoff::KEY] {
                 if let Some(value) = user.remove(key) {
                     selected.insert(key.into(), value);
                 }

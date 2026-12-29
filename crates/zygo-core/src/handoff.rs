@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::session_dir::SessionDir;
 
+/// The configuration key for the handoff threshold.
+pub const KEY: &str = crate::module::tools::HANDOFF;
+/// The hook event for handoff tool calls.
+pub const EVENT: &str = crate::module::tools::HANDOFF;
+
 #[derive(Default, Deserialize, Serialize)]
 struct State {
     launch_threshold: Option<u64>,

@@ -24,7 +24,7 @@ pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
 }
 
 pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput> {
-    if input.cli_event.as_deref() == Some("handoff") {
+    if input.cli_event.as_deref() == Some(zygo_core::handoff::EVENT) {
         return crate::handoff::on_event(input, dir);
     }
     // T§6.3 item 2: one branch for every input with `agent_id`; the member part never runs for it.
@@ -569,7 +569,7 @@ fn agent_session_id(raw: &Value) -> Option<&str> {
 /// `HookOutput::None`; an OpenCode member's item 8 is fixed per OpenCode session id there (`fixed_item`, FX-9). A `view.json` that is a FIFO is a load error of `SessionView::load` (`<path>: is a FIFO`), with
 /// no wait, for every launch (FIX-22).
 pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Path, out: &mut dyn Write) -> anyhow::Result<HookOutput> {
-    if input.cli_event.as_deref() == Some("handoff") {
+    if input.cli_event.as_deref() == Some(zygo_core::handoff::EVENT) {
         return crate::handoff::on_event(input, dir);
     }
     if zygo_workspace::selection::identity_pending(dir) {

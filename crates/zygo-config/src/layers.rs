@@ -601,9 +601,9 @@ fn inherit_bad_profile_handoffs(base: &Table, top: &mut Table, layer: &str, faul
         if !faults.iter().any(|fault| fault.starts_with(&prefix)) {
             continue;
         }
-        let lower = base.get("profile").and_then(|v| v.get(name)).and_then(|v| v.get("handoff")).cloned();
+        let lower = base.get("profile").and_then(|v| v.get(name)).and_then(|v| v.get(zygo_core::handoff::KEY)).cloned();
         if let (Some(profile), Some(value)) = (profile.as_table_mut(), lower) {
-            profile.insert("handoff".into(), value);
+            profile.insert(zygo_core::handoff::KEY.into(), value);
         }
     }
 }

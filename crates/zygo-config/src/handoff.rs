@@ -32,10 +32,10 @@ pub fn resolve_handoff_with_source<'a>(values: &[(&'a str, &str)]) -> (Option<u6
 /// Drop invalid raw settings before layers merge, so a bad higher value cannot hide a lower value.
 pub(crate) fn sanitize(table: &mut toml::Table, layer: &str) -> Vec<String> {
     fn one(table: &mut toml::Table, path: &str, warnings: &mut Vec<String>) {
-        if let Some(value) = table.get("handoff") {
+        if let Some(value) = table.get(zygo_core::handoff::KEY) {
             let valid = value.as_str().is_some_and(|s| resolve_handoff(&[(path, s)]).1.is_empty());
             if !valid {
-                table.remove("handoff");
+                table.remove(zygo_core::handoff::KEY);
                 warnings.push(format!("{path}: invalid handoff threshold; skipped"));
             }
         }
