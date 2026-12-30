@@ -490,6 +490,11 @@ impl Callback {
                 }
             }
         }
+        if self.hand.is_some()
+            && let Some(name) = ws.members.get(&self.pane).and_then(MemberRecord::valid_name)
+        {
+            name_window(&ws, &self.pane, name);
+        }
         // W§7.3 writer check, the test gate (D9), then the snapshot at agent start (W§7.4).
         after_write(&self.paths, &ws, &self.ws_id);
         gate("callback");
@@ -1223,6 +1228,25 @@ pub(crate) enum HandStart {
     Refused(String),
 }
 
+/// Gives the window of the hand-started member `key` its name, when the pane is alone in the window and the window has
+/// its automatic name or the earlier `@zygo-name` of the pane. A name that the user chose stays. Best effort: a tmux
+/// failure is ignored.
+fn name_window(ws: &Workspace, key: &str, name: &str) {
+    let mux = mux_of(ws);
+    let Ok(lines) = mux.list_panes(&ws.tmux_session) else { return };
+    let rows: Vec<_> = lines.iter().filter_map(|l| mux::parse_pane_line(l).ok()).collect();
+    let Some((window, pane)) = rows.iter().find(|(_, p)| p.key == key) else { return };
+    if rows.iter().filter(|(w, _)| w.index == window.index).count() != 1 {
+        return;
+    }
+    let earlier = mux.show_pane_option(&pane.id, NAME_OPTION).ok().flatten();
+    if (window.automatic_rename || earlier.as_deref() == Some(window.name.as_str()))
+        && mux.rename_window(&ws.tmux_session, window.index, name).is_ok()
+    {
+        let _ = mux.set_pane_option(&pane.id, NAME_OPTION, name);
+    }
+}
+
 /// The not-saved line of W§8.4 with `reason`.
 fn not_saved(reason: &str) {
     print_err(&format!("{NOT_SAVED}{reason}\n"));
@@ -1338,7 +1362,7 @@ pub(crate) fn hand_start(
         keeps.is_none() && (r.pending.is_some() || r.zygo_session.is_some() || r.agent_session.is_some() || r.first_started_at.is_some())
     });
     let mut marker = name.clone().or_else(|| keeps.and_then(|r| r.valid_name().map(String::from)));
-    let (mut derived, mut back, mut renew) = (false, None, earlier.is_some_and(|r| r.name_derived));
+    let (mut derived, mut back) = (false, None);
     // Else the earlier name of a resumed session.
     if marker.is_none()
         && let Some(own) = &resume
@@ -1346,7 +1370,6 @@ pub(crate) fn hand_start(
     {
         if r.held {
             print_err(&format!("{}\n", enlist::name_gone_line(&r.name)));
-            renew = true;
         } else {
             (marker, derived, back) = (Some(r.name), r.name_derived, Some((own.clone(), r.name_derived)));
         }
@@ -1356,14 +1379,13 @@ pub(crate) fn hand_start(
         let pane_name = ws.members.get(&key).filter(|r| !r.name_derived).and_then(|r| r.valid_name());
         marker = pane_name.filter(|n| name_holder(&ws, &key, n).is_none()).map(String::from);
     }
-    // Else the name that the launcher of a wrapped window chose. A name that a record or a listed session has was
-    // chosen for an earlier session of this pane, so this one gets a new name.
+    // Else the name that the launcher of a wrapped window chose, unless a record or a listed session has it (it was
+    // chosen for an earlier session of this pane); else a new derived name (D14, D15). None when each name is held.
     if marker.is_none() {
         let chosen = mux.show_pane_option(pane, NAME_OPTION).ok().flatten().filter(|n| valid_member_name(n));
         let used = |n: &str| ws.members.values().any(|r| r.valid_name() == Some(n)) || ws.identities.iter().any(|i| i.name == n);
-        renew |= chosen.as_deref().is_some_and(used);
         marker = chosen.filter(|n| !used(n));
-        if marker.is_none() && renew {
+        if marker.is_none() {
             let _ = store.update_existing(WRAPPER_WAIT, &mut |ws| {
                 marker = enlist::next_name(ws, &enlist::name_candidates(&ws.name, id));
                 Ok(())

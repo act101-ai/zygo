@@ -458,8 +458,10 @@ fn au9_an_opencode_hand_start_gets_the_member_plugin() {
     assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(key.as_str())));
     let plugin = json_file(&out.join("ocdir.json"))["plugins/zygo/index.js"].as_str().unwrap().to_string();
     assert!(plugin.contains("process.env.ZYGO_WORKSPACE"));
-    assert_eq!(view(&out)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": key}));
     let m = member(&h, &key).unwrap();
+    // D14, D15: a hand start with no `--name` has a derived name.
+    assert!(m.name_derived && m.name.as_deref().is_some_and(|n| n.starts_with("app-")), "{:?}", m.name);
+    assert_eq!(view(&out)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": key, "name": m.name}));
     assert_eq!((m.launch.kind, m.state, m.agent_session.clone()), ("opencode".parse::<Agent>().unwrap(), MemberState::Ended, None));
     assert_eq!(m.zygo_session.as_deref(), e["ZYGO_SESSION"].as_str());
 }
