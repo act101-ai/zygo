@@ -590,6 +590,57 @@ fn soft_end_turn_main_rewritten() {
 }
 
 #[test]
+fn soft_limit_change_after_signal_stops_further_rewrites() {
+    let t = setup("claude-t-1");
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
+    let body = reply(S0(), &TEXT(), "end_turn", U15());
+    for change in [json!("off"), json!(180000)] {
+        compact(&t, &g, json!(120000));
+        assert_eq!(run(&t, &g, "/c", &body, "lead", &[MAIN]).1, reply(S0(), &TEXT(), "end_turn", R15()));
+        assert_eq!(codes(&last(&t, &g)), ["context_signal"]);
+        compact(&t, &g, change);
+        assert_eq!(run(&t, &g, "/c", &body, "lead", &[MAIN]).1, body);
+        assert!(codes(&last(&t, &g)).is_empty());
+    }
+}
+
+#[test]
+fn soft_limit_change_while_response_is_pending() {
+    let t = setup("claude-t-1");
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
+    let body = reply(S0(), &TEXT(), "end_turn", U15());
+    for change in [json!("off"), json!(180000)] {
+        compact(&t, &g, json!(120000));
+        t.up.script("/c", vec![sse_reply(&body)]);
+        let before = t.up.st.got.lock().unwrap().len();
+        std::thread::scope(|scope| {
+            // Stop the upstream between receipt of the request and release of its reply.
+            let gate = t.up.st.script.lock().unwrap();
+            let pending = scope.spawn(|| {
+                let mut headers = auth(&g);
+                headers.push(MAIN);
+                send(&t.h, "POST", M, &headers, Some(req_body("lead").to_string().into_bytes()))
+            });
+            let start = std::time::Instant::now();
+            while t.up.st.got.lock().unwrap().len() == before {
+                if start.elapsed() > Duration::from_secs(2) {
+                    drop(gate);
+                    panic!("upstream did not receive the request");
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            compact(&t, &g, change);
+            drop(gate);
+            let (status, _, bytes) = pending.join().unwrap();
+            assert_eq!(status, 200);
+            assert_eq!(bytes, body.as_bytes());
+        });
+        t.n.set(t.n.get() + 1);
+        assert!(codes(&last(&t, &g)).is_empty());
+    }
+}
+
+#[test]
 fn soft_iterations_last_entry_rewritten() {
     let t = setup("claude-t-1");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap());
