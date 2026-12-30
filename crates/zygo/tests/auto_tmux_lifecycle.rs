@@ -296,6 +296,10 @@ fn a_hand_start_in_a_grouped_view_is_a_member() {
     let m = members(&h);
     assert_eq!(m.len(), 1, "{pane} {}", err_of(&h, "hand"));
     assert!(!m[0].direct);
+    // The window takes the name through the view too.
+    assert!(m[0].name.is_some());
+    let shown = tmux(&h, &["list-windows", "-t", "=zygo-app:", "-F", "#{window_name}"]);
+    assert!(shown.lines().any(|w| Some(w) == m[0].name.as_deref()), "{shown} {:?}", m[0].name);
 }
 
 /// A grouped view that `attach_grouped` made, attached by a control-mode client that reads a fifo.
@@ -532,6 +536,106 @@ fn hand_in_an_ended_pane(h: &Harness, name: &str, derived: bool, session_id: &st
     go(h, "hand");
     assert!(until(BOUND, || out.join("argv.json").exists()), "{}", err_of(h, "hand"));
     (pane, out, msg)
+}
+
+// ---- The name and the window of a hand start (D14, D15) ----
+
+/// A workspace session with `ZYGO_WORKSPACE`, on an up state of `app`.
+fn hand_session(h: &Harness) {
+    h.seed(WS_ID, &mut |_| {});
+    session(h, "zygo-app", true);
+    tmux(h, &["set-environment", "-t", "=zygo-app:", "ZYGO_WORKSPACE", WS_ID]);
+}
+
+/// A new window that runs `zygo <args>` by hand once [`go`] is called with `name`; the pane stays when the launch ends.
+fn waiting_hand_window(h: &Harness, name: &str, args: &[&str]) -> (String, PathBuf) {
+    let (out, env) = h.stub(claude(), name);
+    let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    let pane = window(h, "zygo-app", name, &h.repo(), args, &extra);
+    tmux(h, &["set-option", "-p", "-t", &pane, "remain-on-exit", "on"]);
+    (pane, out)
+}
+
+/// Runs the start of [`waiting_hand_window`] to its end and gives the member record of the pane.
+fn run_hand(h: &Harness, name: &str, pane: &str) -> MemberRecord {
+    go(h, name);
+    let key = || tmux(h, &["display-message", "-p", "-t", pane, "#{@zygo-pane}"]);
+    let record = || h.store(WS_ID).read().unwrap().unwrap().members.get(&key()).cloned();
+    assert!(until(BOUND, || record().is_some_and(|m| m.state == MemberState::Ended)), "{}", err_of(h, name));
+    record().unwrap()
+}
+
+/// `#{window_name}` of the window of `pane`, and `@zygo-name` of `pane`.
+fn window_and_pane_name(h: &Harness, pane: &str) -> (String, String) {
+    let get = |f: &str| tmux(h, &["display-message", "-p", "-t", pane, f]);
+    (get("#{window_name}"), get("#{@zygo-name}"))
+}
+
+#[test] // D14: a first hand start gets a derived name, and its own automatic window takes it
+fn a_first_hand_start_gets_a_derived_name_and_names_its_window() {
+    let Some(h) = Harness::new() else { return };
+    hand_session(&h);
+    let (pane, _) = waiting_hand_window(&h, "a", &["claude"]);
+    assert_eq!(tmux(&h, &["display-message", "-p", "-t", &pane, "#{automatic-rename}"]), "1");
+    let m = run_hand(&h, "a", &pane);
+    let name = m.name.clone().unwrap_or_default();
+    assert!(m.name_derived && name.starts_with("app-"), "{m:?}");
+    assert_eq!(window_and_pane_name(&h, &pane), (name.clone(), name));
+}
+
+#[test] // D15: each new session gets another name; `--name` names the window too
+fn two_hand_starts_get_different_names() {
+    let Some(h) = Harness::new() else { return };
+    hand_session(&h);
+    let names: Vec<String> = [("a", &["claude"][..]), ("b", &["claude"]), ("c", &["claude", "--name", "elena"])]
+        .into_iter()
+        .map(|(start, args)| {
+            let (pane, _) = waiting_hand_window(&h, start, args);
+            let name = run_hand(&h, start, &pane).name.unwrap_or_default();
+            assert_eq!(window_and_pane_name(&h, &pane), (name.clone(), name.clone()));
+            name
+        })
+        .collect();
+    assert!(names[0] != names[1] && names[2] == "elena", "{names:?}");
+}
+
+#[test] // a window name that the user chose stays; a name that zygo gave the window is replaced
+fn a_hand_start_keeps_a_window_name_that_the_user_chose() {
+    let Some(h) = Harness::new() else { return };
+    hand_session(&h);
+    let (pane, _) = waiting_hand_window(&h, "a", &["claude"]);
+    tmux(&h, &["rename-window", "-t", &pane, "mine"]);
+    let m = run_hand(&h, "a", &pane);
+    assert!(m.name_derived && m.name.is_some(), "{m:?}");
+    assert_eq!(window_and_pane_name(&h, &pane), ("mine".to_string(), String::new()));
+    // The window has the name of an earlier session of this pane.
+    let (pane, _) = waiting_hand_window(&h, "b", &["claude"]);
+    h.store(WS_ID)
+        .update_existing(BOUND, &mut |ws| {
+            let mut old = MemberRecord::new(claude());
+            old.name = Some("app-old".into());
+            ws.members.insert("kaaaaaaab".into(), old);
+            Ok(())
+        })
+        .unwrap();
+    tmux(&h, &["rename-window", "-t", &pane, "app-old"]);
+    tmux(&h, &["set-option", "-p", "-t", &pane, "@zygo-name", "app-old"]);
+    let name = run_hand(&h, "b", &pane).name.unwrap_or_default();
+    assert_ne!(name, "app-old");
+    assert_eq!(window_and_pane_name(&h, &pane), (name.clone(), name));
+}
+
+#[test] // a window with other panes keeps its name
+fn a_hand_start_in_a_split_window_does_not_rename_it() {
+    let Some(h) = Harness::new() else { return };
+    hand_session(&h);
+    let (pane, _) = waiting_hand_window(&h, "a", &["claude"]);
+    tmux(&h, &["split-window", "-d", "-t", &pane, "--", "sleep 60"]);
+    let m = run_hand(&h, "a", &pane);
+    let name = m.name.unwrap_or_default();
+    assert!(name.starts_with("app-"), "{name}");
+    let (window, on_pane) = window_and_pane_name(&h, &pane);
+    assert!(window != name && on_pane.is_empty(), "{window} {on_pane}");
 }
 
 const EARLIER: &str = "22222222-2222-4222-8222-222222222222";

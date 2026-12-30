@@ -267,6 +267,13 @@ fn silent_stream_emits_ping_on_deadline() {
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
+        // Each upstream read waits on the clock again, so the same deadline can be queued more than once.
+        let next_deadline = |old| loop {
+            let next = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            if next != old {
+                break next;
+            }
+        };
         let deadline = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
         for _ in 0..2 {
             clock.advance(Duration::from_secs(5));
@@ -276,7 +283,7 @@ fn silent_stream_emits_ping_on_deadline() {
         clock.advance(Duration::from_secs(5));
         let chunk = tokio::time::timeout(Duration::from_secs(3), response.chunk()).await.unwrap().unwrap().unwrap();
         assert_eq!(&chunk[..], b"event: ping\ndata: {\"type\":\"ping\"}\n\n");
-        let ping_deadline = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let ping_deadline = next_deadline(deadline);
         assert_eq!(ping_deadline, deadline + Duration::from_secs(15));
         clock.advance(Duration::from_secs(5));
         let stream = support::stream("hello");
@@ -284,12 +291,7 @@ fn silent_stream_emits_ping_on_deadline() {
         data_tx.send(format!("{first}\n\n")).unwrap();
         let visible = tokio::time::timeout(Duration::from_secs(3), response.chunk()).await.unwrap().unwrap().unwrap();
         assert!(String::from_utf8_lossy(&visible).contains("event: message_start"));
-        let reset_deadline = loop {
-            let next = waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-            if next != ping_deadline {
-                break next;
-            }
-        };
+        let reset_deadline = next_deadline(ping_deadline);
         assert_eq!(reset_deadline, ping_deadline + Duration::from_secs(5));
         drop(response);
     });
